@@ -66,7 +66,8 @@ Result Decompile(std::span<const uint8_t> dxbc_bytes, const Options& options) {
 
   dxbc::DebugInfo debug_info;
   if (options.emit_debug_names && !container.spdb.empty()) {
-    dxbc::ParseDebugInfo(container.spdb, container.spdb_four_cc, debug_info);
+    dxbc::ParseDebugInfo(container.spdb, container.spdb_four_cc, debug_info,
+                         true);
   }
 
   const auto layout = analysis::BuildShaderLayout(shader, rdef);

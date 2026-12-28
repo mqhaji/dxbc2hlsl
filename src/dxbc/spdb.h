@@ -16,6 +16,10 @@ struct DebugInfo {
   std::string compiler_info;
   std::string entry_point;
   std::string profile;
+  // Optional per-instruction innermost function scope (indexed by SHEX instruction index).
+  // Each entry is an index into `function_names`, or `0xFFFFFFFFu` if absent.
+  std::vector<std::string> function_names;
+  std::vector<uint32_t> inst_function_ids;
 };
 
 struct DebugSourceChunkFile {
@@ -25,7 +29,7 @@ struct DebugSourceChunkFile {
 
 // Best-effort SDBG / SPDB parser. Never throws or fails decompilation.
 bool ParseDebugInfo(std::span<const uint8_t> chunk, uint32_t fourcc,
-                    DebugInfo& out);
+                    DebugInfo& out, bool parse_inst_scopes = false);
 
 // Extracts embedded original HLSL source files from an SDBG chunk.
 bool ExtractSdbgSources(std::span<const uint8_t> chunk, uint32_t fourcc,

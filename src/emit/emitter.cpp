@@ -103,16 +103,73 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
   out += copies;
 }
 
+bool TryEmitDebugFunctionComment(const dxbc::Instruction& inst,
+                                 uint32_t inst_idx, EmitContext& ctx,
+                                 uint32_t& out_fn_id) {
+  if (!ctx.emit_debug_names || (ctx.mode != Mode::READABLE && !ctx.emit_comments)) {
+    return false;
+  }
+  if (!ctx.debug_info || ctx.phase_idx != 0) return false;
+  const auto& dbg = *ctx.debug_info;
+  if (dbg.inst_function_ids.empty() || dbg.inst_function_ids.size() != ctx.shader.phases[0].insts.size() || inst_idx >= dbg.inst_function_ids.size()) {
+    return false;
+  }
+  if (dbg.function_names.size() == 1 && dbg.function_names[0] == dbg.entry_point) {
+    return false;
+  }
+  if (ctx.body.empty()) {
+    ctx.last_emitted_fn_id = 0xFFFFFFFFu;
+  }
+  using Op = dxbc::Opcode;
+  switch (inst.opcode) {
+    case Op::NOP:
+    case Op::ELSE:
+    case Op::END_IF:
+    case Op::END_LOOP:
+    case Op::END_SWITCH:
+    case Op::CASE:
+    case Op::DEFAULT:
+    case Op::LABEL:
+      return false;
+    case Op::IF:
+      if (inst_idx < ctx.is_else_if_head.size() && ctx.is_else_if_head[inst_idx] == 2) {
+        return false;
+      }
+      break;
+    default:
+      break;
+  }
+  const uint32_t fn_id = dbg.inst_function_ids[inst_idx];
+  if (fn_id >= dbg.function_names.size() || fn_id == ctx.last_emitted_fn_id) {
+    return false;
+  }
+  if (!ctx.body.empty() && !ctx.body.ends_with("{\n") && !ctx.body.ends_with(":\n") && !ctx.body.ends_with("\n\n")) {
+    ctx.body.push_back('\n');
+  }
+  ctx.Line("// " + dbg.function_names[fn_id]);
+  out_fn_id = fn_id;
+  return true;
+}
+
 }  // namespace
 
 bool EmitSingleInstAll(const dxbc::Instruction& inst, uint32_t inst_idx,
                        EmitContext& ctx, std::string& error) {
-  if (EmitCollapsedInst(inst_idx, ctx)) return true;
-  if (EmitAluInst(inst, inst_idx, ctx)) return true;
-  if (EmitDoubleInst(inst, inst_idx, ctx)) return true;
-  if (EmitFlowInst(inst, inst_idx, ctx)) return true;
-  if (EmitTexInst(inst, inst_idx, ctx)) return true;
-  if (EmitMemInst(inst, inst_idx, ctx)) return true;
+  const size_t body_before = ctx.body.size();
+  uint32_t emitted_fn_id = ctx.last_emitted_fn_id;
+  const bool emitted_comment =
+      TryEmitDebugFunctionComment(inst, inst_idx, ctx, emitted_fn_id);
+  const size_t body_after_comment = ctx.body.size();
+
+  bool ok = EmitCollapsedInst(inst_idx, ctx) || EmitAluInst(inst, inst_idx, ctx) || EmitDoubleInst(inst, inst_idx, ctx) || EmitFlowInst(inst, inst_idx, ctx) || EmitTexInst(inst, inst_idx, ctx) || EmitMemInst(inst, inst_idx, ctx);
+  if (emitted_comment) {
+    if (!ok || ctx.body.size() == body_after_comment) {
+      ctx.body.resize(body_before);
+    } else {
+      ctx.last_emitted_fn_id = emitted_fn_id;
+    }
+  }
+  if (ok) return true;
   error = "Unhandled opcode " + std::to_string(static_cast<uint32_t>(inst.opcode)) + " at inst " + std::to_string(inst_idx);
   return false;
 }

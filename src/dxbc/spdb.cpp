@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string_view>
+#include <unordered_map>
 
 namespace dxbc2hlsl::dxbc {
 
@@ -46,12 +47,16 @@ bool LooksLikeSourcePath(std::string_view s) {
   return has_ext(".hlsl") || has_ext(".hlsli") || has_ext(".fx") || has_ext(".fxh") || has_ext(".shdr") || has_ext(".usf") || has_ext(".ush") || has_ext(".cginc") || has_ext(".shader");
 }
 
-bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
+bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
+               bool parse_inst_scopes) {
   // SDBG header is 21 uint32s (84 bytes):
   //   w[0]  = headerSize (offset to data section, typically 84)
   //   w[1]  = compiler version string offset relative to asciiBase
   //   w[2]  = entry point name offset relative to asciiBase
   //   w[3]  = target profile string offset relative to asciiBase
+  //   w[7]  = instruction count, w[8]  = instructions offset relative to headerSize
+  //   w[15] = scope count,       w[16] = scopes offset relative to headerSize
+  //   w[19] = int32 table offset relative to headerSize
   //   w[20] = asciiDataOffset relative to headerSize
   if (chunk.size() < 84) return false;
   const uint32_t header_size = ReadU32(chunk, 0);
@@ -60,6 +65,7 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
   const uint32_t ascii_rel = ReadU32(chunk, 20u * 4u);
   if (ascii_rel >= chunk.size() - header_size) return false;
   const size_t ascii_base = static_cast<size_t>(header_size) + ascii_rel;
+  const size_t ascii_len = chunk.size() - ascii_base;
 
   auto read_ascii_at = [&](uint32_t rel) -> std::string {
     if (rel >= chunk.size() - ascii_base) return {};
@@ -129,7 +135,79 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
     out.profile = prof;
   }
 
-  out.valid = !out.source_file.empty() || !out.entry_point.empty() || !out.compiler_info.empty();
+  if (parse_inst_scopes) {
+    const uint32_t n_insts = ReadU32(chunk, 7u * 4u);
+    const uint32_t insts_rel = ReadU32(chunk, 8u * 4u);
+    const uint32_t n_scopes = ReadU32(chunk, 15u * 4u);
+    const uint32_t scopes_rel = ReadU32(chunk, 16u * 4u);
+    const uint32_t ints_rel = ReadU32(chunk, 19u * 4u);
+    const size_t data_len = chunk.size() - header_size;
+    if (n_insts > 0 && n_insts <= 65536u && n_scopes > 0 && n_scopes <= 65536u && insts_rel <= data_len && scopes_rel <= data_len && ints_rel <= data_len) {
+      const size_t insts_off = static_cast<size_t>(header_size) + insts_rel;
+      const size_t scopes_off = static_cast<size_t>(header_size) + scopes_rel;
+      const size_t ints_off = static_cast<size_t>(header_size) + ints_rel;
+      const size_t ints_len = chunk.size() - ints_off;
+      constexpr size_t SCOPE_STRIDE = 20u;
+      constexpr size_t INST_STRIDE = 396u;
+      if (static_cast<size_t>(n_scopes) * SCOPE_STRIDE <= chunk.size() - scopes_off && static_cast<size_t>(n_insts) * INST_STRIDE <= chunk.size() - insts_off) {
+        std::vector<uint32_t> scope_to_fn(n_scopes, 0xFFFFFFFFu);
+        std::unordered_map<std::string, uint32_t> name_to_id;
+        for (uint32_t s = 0; s < n_scopes; ++s) {
+          const size_t so = scopes_off + static_cast<size_t>(s) * SCOPE_STRIDE;
+          const uint32_t scope_type = ReadU32(chunk, so + 0u);
+          if (scope_type != 4u) continue;
+          const uint32_t name_off = ReadU32(chunk, so + 4u);
+          const uint32_t name_len = ReadU32(chunk, so + 8u);
+          if (name_len == 0 || name_len > 256u || name_off > ascii_len || name_len > ascii_len - name_off) {
+            continue;
+          }
+          bool printable = true;
+          for (uint32_t k = 0; k < name_len; ++k) {
+            if (!IsPrintablePathChar(chunk[ascii_base + name_off + k])) {
+              printable = false;
+              break;
+            }
+          }
+          if (!printable) continue;
+          std::string name(
+              reinterpret_cast<const char*>(chunk.data() + ascii_base + name_off),
+              name_len);
+          auto it = name_to_id.find(name);
+          uint32_t fn_id = 0;
+          if (it != name_to_id.end()) {
+            fn_id = it->second;
+          } else {
+            fn_id = static_cast<uint32_t>(out.function_names.size());
+            name_to_id.emplace(name, fn_id);
+            out.function_names.push_back(std::move(name));
+          }
+          scope_to_fn[s] = fn_id;
+        }
+        if (!out.function_names.empty()) {
+          out.inst_function_ids.assign(n_insts, 0xFFFFFFFFu);
+          for (uint32_t k = 0; k < n_insts; ++k) {
+            const size_t io = insts_off + static_cast<size_t>(k) * INST_STRIDE;
+            const uint32_t num_scopes = ReadU32(chunk, io + 95u * 4u);
+            const uint32_t scope_list_off = ReadU32(chunk, io + 96u * 4u);
+            if (num_scopes == 0 || num_scopes > 64u || scope_list_off > ints_len || static_cast<size_t>(num_scopes) * 4u > ints_len - scope_list_off) {
+              continue;
+            }
+            uint32_t innermost_fn = 0xFFFFFFFFu;
+            for (uint32_t s = 0; s < num_scopes; ++s) {
+              const uint32_t sid =
+                  ReadU32(chunk, ints_off + scope_list_off + static_cast<size_t>(s) * 4u);
+              if (sid < n_scopes && scope_to_fn[sid] != 0xFFFFFFFFu) {
+                innermost_fn = scope_to_fn[sid];
+              }
+            }
+            out.inst_function_ids[k] = innermost_fn;
+          }
+        }
+      }
+    }
+  }
+
+  out.valid = !out.source_file.empty() || !out.entry_point.empty() || !out.compiler_info.empty() || !out.inst_function_ids.empty();
   return out.valid;
 }
 
@@ -174,11 +252,11 @@ bool ParseSpdb(std::span<const uint8_t> chunk, DebugInfo& out) {
 }  // namespace
 
 bool ParseDebugInfo(std::span<const uint8_t> chunk, uint32_t fourcc,
-                    DebugInfo& out) {
+                    DebugInfo& out, bool parse_inst_scopes) {
   out = {};
   if (chunk.empty()) return false;
   if (fourcc == FOURCC_SDBG) {
-    return ParseSdbg(chunk, out);
+    return ParseSdbg(chunk, out, parse_inst_scopes);
   }
   if (fourcc == FOURCC_SPDB) {
     return ParseSpdb(chunk, out);

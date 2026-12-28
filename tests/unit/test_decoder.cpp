@@ -113,6 +113,143 @@ void TestSdbgParser() {
   std::vector<uint8_t> small(12, 0);
   CHECK(!ParseDebugInfo(small, FOURCC_SDBG, info));
   CHECK(!info.valid);
+
+  // Synthetic SDBG with 3 scopes (Globals=0, ps_main=4, GammaDecode=4) and 3 instructions.
+  auto make_scoped_sdbg = [](uint32_t n_insts,
+                             const std::string& fn0,
+                             const std::string& fn1,
+                             uint32_t split_idx) -> std::vector<uint8_t> {
+    const std::string globals = "Globals";
+    const std::string src_line = "shaders/test_scope.hlsl\n";
+    const std::string ascii = src_line + globals + fn0 + fn1;
+    const uint32_t globals_off = static_cast<uint32_t>(src_line.size());
+    const uint32_t fn0_off = globals_off + static_cast<uint32_t>(globals.size());
+    const uint32_t fn1_off = fn0_off + static_cast<uint32_t>(fn0.size());
+    const uint32_t hdr_sz = 84u;
+    const uint32_t insts_rel = 0u;
+    const uint32_t insts_sz = n_insts * 396u;
+    const uint32_t scopes_rel = insts_rel + insts_sz;
+    const uint32_t n_scopes = 3u;
+    const uint32_t scopes_sz = n_scopes * 20u;
+    const uint32_t ints_rel = scopes_rel + scopes_sz;
+    const uint32_t ints_bytes = 16u;  // [0, 1, 0, 2]
+    const uint32_t ascii_rel = ints_rel + ints_bytes;
+    std::vector<uint8_t> b(hdr_sz + ascii_rel + ascii.size(), 0);
+    auto put = [&](size_t off, uint32_t v) {
+      b[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+      b[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+      b[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+      b[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+    put(0, hdr_sz);
+    put(7u * 4u, n_insts);
+    put(8u * 4u, insts_rel);
+    put(15u * 4u, n_scopes);
+    put(16u * 4u, scopes_rel);
+    put(19u * 4u, ints_rel);
+    put(20u * 4u, ascii_rel);
+    // scopes[0] = Globals (type 0), scopes[1] = fn0 (type 4), scopes[2] = fn1 (type 4)
+    put(hdr_sz + scopes_rel + 0u, 0u);
+    put(hdr_sz + scopes_rel + 4u, globals_off);
+    put(hdr_sz + scopes_rel + 8u, static_cast<uint32_t>(globals.size()));
+    put(hdr_sz + scopes_rel + 20u + 0u, 4u);
+    put(hdr_sz + scopes_rel + 20u + 4u, fn0_off);
+    put(hdr_sz + scopes_rel + 20u + 8u, static_cast<uint32_t>(fn0.size()));
+    put(hdr_sz + scopes_rel + 40u + 0u, 4u);
+    put(hdr_sz + scopes_rel + 40u + 4u, fn1_off);
+    put(hdr_sz + scopes_rel + 40u + 8u, static_cast<uint32_t>(fn1.size()));
+    // int32 table: [0, 1, 0, 2]
+    put(hdr_sz + ints_rel + 0u, 0u);
+    put(hdr_sz + ints_rel + 4u, 1u);
+    put(hdr_sz + ints_rel + 8u, 0u);
+    put(hdr_sz + ints_rel + 12u, 2u);
+    for (uint32_t k = 0; k < n_insts; ++k) {
+      const size_t io = hdr_sz + insts_rel + static_cast<size_t>(k) * 396u;
+      put(io + 0u, k);
+      put(io + 95u * 4u, 2u);
+      put(io + 96u * 4u, (k == split_idx) ? 8u : 0u);
+    }
+    std::copy(ascii.begin(), ascii.end(), b.begin() + hdr_sz + ascii_rel);
+    return b;
+  };
+
+  auto scoped = make_scoped_sdbg(3u, "ps_main", "GammaDecode", 1u);
+  CHECK(ParseDebugInfo(scoped, FOURCC_SDBG, info, false));
+  CHECK(info.inst_function_ids.empty());
+  CHECK(ParseDebugInfo(scoped, FOURCC_SDBG, info, true));
+  CHECK(info.function_names.size() == 2u);
+  CHECK(info.function_names[0] == "ps_main");
+  CHECK(info.function_names[1] == "GammaDecode");
+  CHECK(info.inst_function_ids.size() == 3u);
+  CHECK(info.inst_function_ids[0] == 0u);
+  CHECK(info.inst_function_ids[1] == 1u);
+  CHECK(info.inst_function_ids[2] == 0u);
+
+  // Out-of-bounds scope list offset must not crash and leaves id unset.
+  auto bad_scoped = scoped;
+  const size_t io1 = 84u + 396u;
+  bad_scoped[io1 + 96u * 4u + 0] = 0xFFu;
+  bad_scoped[io1 + 96u * 4u + 1] = 0xFFu;
+  bad_scoped[io1 + 96u * 4u + 2] = 0xFFu;
+  bad_scoped[io1 + 96u * 4u + 3] = 0xFFu;
+  CHECK(ParseDebugInfo(bad_scoped, FOURCC_SDBG, info, true));
+  CHECK(info.inst_function_ids[1] == 0xFFFFFFFFu);
+
+  // End-to-end emission: attach synthetic SDBG chunk to asm_edge_ops fixture.
+  std::ifstream in("tests/fixtures/asm_edge_ops-cs_5_0-full.cso",
+                   std::ios::binary | std::ios::ate);
+  CHECK(static_cast<bool>(in));
+  if (in) {
+    const auto sz = in.tellg();
+    std::vector<uint8_t> orig(static_cast<size_t>(sz));
+    in.seekg(0, std::ios::beg);
+    in.read(reinterpret_cast<char*>(orig.data()), sz);
+    const auto inspected = dxbc2hlsl::Inspect(orig);
+    CHECK(inspected.ok && inspected.instruction_count >= 2u);
+    auto sdbg = make_scoped_sdbg(inspected.instruction_count, "EntryFn",
+                                 "HelperFn", inspected.instruction_count / 2u);
+    const uint32_t old_count = ReadU32(orig, 28u);
+    std::vector<uint8_t> patched;
+    patched.resize(32u + (old_count + 1u) * 4u, 0);
+    auto put32 = [&](std::vector<uint8_t>& v, size_t off, uint32_t val) {
+      v[off + 0] = static_cast<uint8_t>(val & 0xFFu);
+      v[off + 1] = static_cast<uint8_t>((val >> 8) & 0xFFu);
+      v[off + 2] = static_cast<uint8_t>((val >> 16) & 0xFFu);
+      v[off + 3] = static_cast<uint8_t>((val >> 24) & 0xFFu);
+    };
+    std::copy(orig.begin(), orig.begin() + 28, patched.begin());
+    put32(patched, 28u, old_count + 1u);
+    for (uint32_t i = 0; i < old_count; ++i) {
+      const uint32_t old_off = ReadU32(orig, 32u + i * 4u);
+      const uint32_t c_sz = ReadU32(orig, old_off + 4u);
+      const uint32_t new_off = static_cast<uint32_t>(patched.size());
+      put32(patched, 32u + i * 4u, new_off);
+      patched.insert(patched.end(), orig.begin() + old_off,
+                     orig.begin() + old_off + 8u + c_sz);
+    }
+    const uint32_t sdbg_off = static_cast<uint32_t>(patched.size());
+    put32(patched, 32u + old_count * 4u, sdbg_off);
+    patched.resize(patched.size() + 8u, 0);
+    put32(patched, sdbg_off, FOURCC_SDBG);
+    put32(patched, sdbg_off + 4u, static_cast<uint32_t>(sdbg.size()));
+    patched.insert(patched.end(), sdbg.begin(), sdbg.end());
+    put32(patched, 24u, static_cast<uint32_t>(patched.size()));
+
+    dxbc2hlsl::Options on_opts;
+    on_opts.mode = dxbc2hlsl::Mode::READABLE;
+    on_opts.emit_debug_names = true;
+    const auto r_on = dxbc2hlsl::Decompile(patched, on_opts);
+    CHECK(r_on.ok);
+    CHECK(r_on.hlsl.find("// EntryFn\n") != std::string::npos);
+    CHECK(r_on.hlsl.find("// HelperFn\n") != std::string::npos);
+
+    dxbc2hlsl::Options off_opts = on_opts;
+    off_opts.emit_debug_names = false;
+    const auto r_off = dxbc2hlsl::Decompile(patched, off_opts);
+    CHECK(r_off.ok);
+    CHECK(r_off.hlsl.find("// EntryFn\n") == std::string::npos);
+    CHECK(r_off.hlsl.find("// HelperFn\n") == std::string::npos);
+  }
 }
 
 void TestWave3SdbgExtractInspectAndCAbi() {
