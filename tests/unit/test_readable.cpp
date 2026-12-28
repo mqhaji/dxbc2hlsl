@@ -1039,7 +1039,7 @@ void TestPhase2ReadabilityPolish() {
     CHECK(hlsl_single.find("struct VSOut {") == std::string::npos);
     CHECK(hlsl_single.find("float4 main(") != std::string::npos);
     CHECK(hlsl_single.find(") : SV_Position {") != std::string::npos);
-    CHECK(hlsl_single.find("float4 r0 = 0, r1 = 0;") != std::string::npos);
+    CHECK(hlsl_single.find("float4 r0, r1 = 0;") != std::string::npos);
   }
 
   // 2. Folded StructuredBuffer dword index + negative loop-with-continue test
@@ -1749,6 +1749,120 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
     CHECK(hlsl.find("dot(r3, icb[0])") != std::string::npos);
     CHECK(hlsl.find("mLights[0].pos.x - mLights[0].color.x >= 0.0") != std::string::npos);
     CHECK(hlsl.find("? 1.0 : -1.0;") != std::string::npos);
-    CHECK(hlsl.find("bool4 r1_b = false;\n\n  ") != std::string::npos);
+    CHECK(hlsl.find("bool4 r1_b;\n\n  ") != std::string::npos);
+  }
+
+  // Selective zero-initialization: omit `= 0` when definitely initialized,
+  // keep `= 0` when a lane is conditionally written or partially output.
+  {
+    auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false, uint8_t lane = 0) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::TEMP;
+      op.num_components = 4;
+      op.index_dims = 1;
+      op.indices[0].imm = reg;
+      if (is_src) {
+        op.sel_mode = dxbc::OperandSelectionMode::SELECT1;
+        op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+      } else {
+        op.sel_mode = dxbc::OperandSelectionMode::MASK;
+        op.write_mask = mask;
+      }
+      return op;
+    };
+    auto make_imm = [](uint32_t v) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::IMMEDIATE32;
+      op.num_components = 4;
+      op.sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = v;
+      return op;
+    };
+    auto run_ps = [&](std::vector<dxbc::Instruction> insts) {
+      dxbc::DecodedShader ps;
+      ps.stage = dxbc::ShaderStage::PIXEL;
+      ps.major = 5;
+      ps.minor = 0;
+      ps.temp_count = 3;
+      dxbc::Phase ph;
+      ph.temp_count = 3;
+      ph.insts = std::move(insts);
+      ps.phases.push_back(ph);
+      dxbc::SignatureElement ie;
+      ie.semantic_name = "TEXCOORD";
+      ie.component_type = dxbc::RegisterComponentType::FLOAT32;
+      ie.reg = 0;
+      ie.mask = 0xF;
+      dxbc::SignatureElement oe;
+      oe.semantic_name = "SV_Target";
+      oe.system_value = dxbc::SystemValue::TARGET;
+      oe.component_type = dxbc::RegisterComponentType::FLOAT32;
+      oe.reg = 0;
+      oe.mask = 0xF;
+      dxbc::ReflectionInfo rdef;
+      const auto layout = analysis::BuildShaderLayout(ps, rdef);
+      const auto sigs = analysis::BuildSignatureLayout(ps, {ie}, {oe}, {}, Mode::READABLE, &layout);
+      const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::READABLE);
+      dxbc::IfceInfo ifce;
+      dxbc::DebugInfo dbg;
+      Options opts;
+      opts.mode = Mode::READABLE;
+      std::string hlsl, err;
+      CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+      return hlsl;
+    };
+
+    // Case A: straight-line full write -> neither o0 nor r0 needs `= 0`.
+    dxbc::Instruction add0;
+    add0.opcode = dxbc::Opcode::ADD;
+    add0.num_operands = 3;
+    add0.operands[0] = make_temp(0, 0xFu);
+    add0.operands[1] = make_imm(0x3F800000u);
+    add0.operands[2] = make_imm(0x40000000u);
+    dxbc::Instruction add1;
+    add1.opcode = dxbc::Opcode::ADD;
+    add1.num_operands = 3;
+    add1.operands[0].type = dxbc::OperandType::OUTPUT;
+    add1.operands[0].num_components = 4;
+    add1.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+    add1.operands[0].write_mask = 0xFu;
+    add1.operands[0].index_dims = 1;
+    add1.operands[0].indices[0].imm = 0;
+    add1.operands[1] = make_temp(0, 0, true, 0);
+    add1.operands[2] = make_imm(0x3F800000u);
+    const std::string h_full = run_ps({add0, add1});
+    CHECK(h_full.find("float4 o0;\n") != std::string::npos);
+    CHECK(h_full.find("float4 r0;\n") != std::string::npos);
+
+    // Case B: conditional temp write & partial output write -> both keep `= 0`.
+    dxbc::Instruction if_i;
+    if_i.opcode = dxbc::Opcode::IF;
+    if_i.test_non_zero = true;
+    if_i.num_operands = 1;
+    if_i.operands[0].type = dxbc::OperandType::INPUT;
+    if_i.operands[0].num_components = 4;
+    if_i.operands[0].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+    if_i.operands[0].index_dims = 1;
+    if_i.operands[0].indices[0].imm = 0;
+    dxbc::Instruction mv_cond;
+    mv_cond.opcode = dxbc::Opcode::MOV;
+    mv_cond.num_operands = 2;
+    mv_cond.operands[0] = make_temp(1, 1);
+    mv_cond.operands[1] = make_imm(0x3F800000u);
+    dxbc::Instruction ei;
+    ei.opcode = dxbc::Opcode::END_IF;
+    dxbc::Instruction out_part;
+    out_part.opcode = dxbc::Opcode::MOV;
+    out_part.num_operands = 2;
+    out_part.operands[0].type = dxbc::OperandType::OUTPUT;
+    out_part.operands[0].num_components = 4;
+    out_part.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+    out_part.operands[0].write_mask = 0x3u;  // .xy only
+    out_part.operands[0].index_dims = 1;
+    out_part.operands[0].indices[0].imm = 0;
+    out_part.operands[1] = make_temp(1, 0, true, 0);
+    const std::string h_part = run_ps({if_i, mv_cond, ei, out_part});
+    CHECK(h_part.find("float4 o0 = 0;\n") != std::string::npos);
+    CHECK(h_part.find("float4 r1 = 0;\n") != std::string::npos);
   }
 }

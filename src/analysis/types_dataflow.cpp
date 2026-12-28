@@ -163,4 +163,391 @@ void SolveReachingDefsAndMadPrecise(
   }
 }
 
+namespace {
+
+bool IsSkippedNoOpSelfMov(const dxbc::Instruction& inst, uint32_t inst_idx,
+                          const PhaseTypeInfo& info) {
+  if (inst.opcode != dxbc::Opcode::MOV || inst.saturate || inst.precise_mask != 0 || inst.num_operands < 2) {
+    return false;
+  }
+  const auto& dst = inst.operands[0];
+  const auto& src = inst.operands[1];
+  if (dst.type != dxbc::OperandType::TEMP || src.type != dxbc::OperandType::TEMP || dst.Reg() != src.Reg() || src.modifier != dxbc::OperandModifier::NONE || dst.min_precision != dxbc::MinPrecision::DEFAULT || src.min_precision != dxbc::MinPrecision::DEFAULT) {
+    return false;
+  }
+  const uint8_t mask = MaskForOperandWrite(dst);
+  if (mask == 0) return false;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    if (src.SourceLane(c) != c || info.GetFusedDefInst(inst_idx, 1, c) >= 0 || info.GetDefBank(inst_idx, 0, c) != info.GetUseBank(inst_idx, 1, c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool MapOutputOperandBit(dxbc::OperandType t, uint32_t& out_bit) {
+  switch (t) {
+    case dxbc::OperandType::OUTPUT_DEPTH:               out_bit = 32; return true;
+    case dxbc::OperandType::OUTPUT_DEPTH_GREATER_EQUAL: out_bit = 33; return true;
+    case dxbc::OperandType::OUTPUT_DEPTH_LESS_EQUAL:    out_bit = 34; return true;
+    case dxbc::OperandType::OUTPUT_COVERAGE_MASK:       out_bit = 35; return true;
+    case dxbc::OperandType::OUTPUT_STENCIL_REF:         out_bit = 36; return true;
+    default:                                            return false;
+  }
+}
+
+bool MapOutputSysValBit(dxbc::SystemValue sv, uint32_t& out_bit) {
+  switch (sv) {
+    case dxbc::SystemValue::DEPTH:               out_bit = 32; return true;
+    case dxbc::SystemValue::DEPTH_GREATER_EQUAL: out_bit = 33; return true;
+    case dxbc::SystemValue::DEPTH_LESS_EQUAL:    out_bit = 34; return true;
+    case dxbc::SystemValue::COVERAGE:            out_bit = 35; return true;
+    case dxbc::SystemValue::STENCIL_REF:         out_bit = 36; return true;
+    default:                                     return false;
+  }
+}
+
+}  // namespace
+
+void ComputeDefiniteInit(
+    const dxbc::DecodedShader& shader, const dxbc::Phase& phase, const Cfg& cfg,
+    const SignatureLayout& sigs, const std::vector<TypeDefRec>& defs,
+    const std::vector<TypeUseRec>& uses,
+    const std::vector<StorageBank>& def_banks,
+    const std::vector<uint8_t>& collapse_claimed,
+    const std::vector<uint64_t>& collapse_arg_keys, uint32_t temp_count,
+    PhaseTypeInfo& info) {
+  info.temp_bank_needs_init.assign(temp_count, 0);
+  info.output_needs_init = true;
+  const uint32_t num_blocks = static_cast<uint32_t>(cfg.blocks.size());
+  if (info.has_subroutines || num_blocks == 0) {
+    info.temp_bank_needs_init = info.temp_bank_used;
+    return;
+  }
+
+  // Forward reachability from entry block 0.
+  std::vector<uint8_t> reachable(num_blocks, 0);
+  std::vector<uint32_t> stack;
+  stack.reserve(num_blocks);
+  reachable[0] = 1;
+  stack.push_back(0);
+  while (!stack.empty()) {
+    const uint32_t b = stack.back();
+    stack.pop_back();
+    for (uint32_t s : cfg.blocks[b].succ) {
+      if (s < num_blocks && !reachable[s]) {
+        reachable[s] = 1;
+        stack.push_back(s);
+      }
+    }
+  }
+
+  // Build flat CSR of emitted uses per instruction.
+  const uint32_t n = static_cast<uint32_t>(phase.insts.size());
+  auto is_emitted_use = [&](const TypeUseRec& u) -> bool {
+    if (!u.is_rel_index && info.GetFusedDefInst(u.inst_idx, u.op_idx, u.lane) >= 0) {
+      return false;
+    }
+    if (u.inst_idx < collapse_claimed.size() && collapse_claimed[u.inst_idx]) {
+      const uint64_t arg_key =
+          (static_cast<uint64_t>(u.inst_idx) << 8) | u.op_idx;
+      if (!std::binary_search(collapse_arg_keys.begin(), collapse_arg_keys.end(),
+                              arg_key)) {
+        return false;
+      }
+    }
+    return u.reg < temp_count;
+  };
+  std::vector<uint32_t> use_off(n + 1u, 0);
+  for (const auto& u : uses) {
+    if (is_emitted_use(u)) use_off[u.inst_idx + 1u]++;
+  }
+  for (uint32_t i = 0; i < n; ++i) use_off[i + 1u] += use_off[i];
+  std::vector<uint32_t> use_csr(use_off[n]);
+  std::vector<uint32_t> cursor = use_off;
+  for (uint32_t ui = 0; ui < uses.size(); ++ui) {
+    if (is_emitted_use(uses[ui])) {
+      use_csr[cursor[uses[ui].inst_idx]++] = ui;
+    }
+  }
+
+  // Build flat CSR of emitted defs per instruction.
+  std::vector<uint32_t> def_off(n + 1u, 0);
+  std::vector<uint8_t> skip_noop_mov(n, 0);
+  for (uint32_t i = 0; i < n; ++i) {
+    if (!info.fused_def_skip[i] && IsSkippedNoOpSelfMov(phase.insts[i], i, info)) {
+      skip_noop_mov[i] = 1;
+    }
+  }
+  for (uint32_t di = 0; di < defs.size(); ++di) {
+    const uint32_t ii = defs[di].inst_idx;
+    if (!info.fused_def_skip[ii] && !skip_noop_mov[ii] && defs[di].reg < temp_count) {
+      def_off[ii + 1u]++;
+    }
+  }
+  for (uint32_t i = 0; i < n; ++i) def_off[i + 1u] += def_off[i];
+  std::vector<uint32_t> def_csr(def_off[n]);
+  cursor = def_off;
+  for (uint32_t di = 0; di < defs.size(); ++di) {
+    const uint32_t ii = defs[di].inst_idx;
+    if (!info.fused_def_skip[ii] && !skip_noop_mov[ii] && defs[di].reg < temp_count) {
+      def_csr[cursor[ii]++] = di;
+    }
+  }
+
+  // Which banks actually have any used temp register?
+  uint8_t used_bank_mask = 0;
+  for (uint8_t m : info.temp_bank_used) used_bank_mask |= m;
+
+  const uint32_t num_lanes = temp_count * 4u;
+  const size_t words = (static_cast<size_t>(num_lanes) + 63u) / 64u;
+  const uint64_t tail_mask =
+      (num_lanes & 63u) == 0 ? ~0ULL : ((1ULL << (num_lanes & 63u)) - 1ULL);
+
+  struct UpwardRead {
+    uint32_t block;
+    uint32_t lane;
+  };
+  std::vector<uint64_t> block_gen;
+  std::vector<uint64_t> def_in;
+  std::vector<uint64_t> def_out;
+  std::vector<uint64_t> local_def(words, 0ULL);
+  std::vector<uint64_t> tmp_in(words, 0ULL);
+  std::vector<UpwardRead> upward_reads;
+
+  if (words > 0) {
+    block_gen.resize(static_cast<size_t>(num_blocks) * words, 0ULL);
+    def_in.resize(static_cast<size_t>(num_blocks) * words, 0ULL);
+    def_out.resize(static_cast<size_t>(num_blocks) * words, 0ULL);
+
+    for (uint8_t b_idx = 0; b_idx < 7; ++b_idx) {
+      if ((used_bank_mask & (1u << b_idx)) == 0) continue;
+      const StorageBank target_bank = static_cast<StorageBank>(b_idx);
+      std::fill(block_gen.begin(), block_gen.end(), 0ULL);
+      upward_reads.clear();
+
+      for (uint32_t b = 0; b < num_blocks; ++b) {
+        if (!reachable[b]) continue;
+        std::fill(local_def.begin(), local_def.end(), 0ULL);
+        const auto& blk = cfg.blocks[b];
+        for (uint32_t i = blk.start; i < blk.end; ++i) {
+          for (uint32_t p = use_off[i]; p < use_off[i + 1u]; ++p) {
+            const auto& u = uses[use_csr[p]];
+            const StorageBank ub =
+                u.is_rel_index ? info.GetRelUseBank(u.inst_idx, u.op_idx, u.rel_dim, u.lane)
+                               : info.GetUseBank(u.inst_idx, u.op_idx, u.lane);
+            if (ub != target_bank) continue;
+            const uint32_t l = u.reg * 4u + u.lane;
+            if ((local_def[l >> 6] & (1ULL << (l & 63u))) == 0) {
+              upward_reads.push_back({b, l});
+            }
+          }
+          for (uint32_t p = def_off[i]; p < def_off[i + 1u]; ++p) {
+            const uint32_t di = def_csr[p];
+            if (def_banks[di] != target_bank) continue;
+            const uint32_t l = defs[di].reg * 4u + defs[di].lane;
+            local_def[l >> 6] |= (1ULL << (l & 63u));
+          }
+        }
+        const size_t base = static_cast<size_t>(b) * words;
+        for (size_t w = 0; w < words; ++w) block_gen[base + w] = local_def[w];
+      }
+
+      if (upward_reads.empty()) continue;
+
+      for (uint32_t b = 0; b < num_blocks; ++b) {
+        const size_t base = static_cast<size_t>(b) * words;
+        if (b == 0) {
+          for (size_t w = 0; w < words; ++w) {
+            def_in[base + w] = 0ULL;
+            def_out[base + w] = block_gen[base + w];
+          }
+        } else if (reachable[b]) {
+          for (size_t w = 0; w < words; ++w) {
+            def_in[base + w] = (w + 1u == words) ? tail_mask : ~0ULL;
+            def_out[base + w] = (w + 1u == words) ? tail_mask : ~0ULL;
+          }
+        } else {
+          for (size_t w = 0; w < words; ++w) {
+            def_in[base + w] = 0ULL;
+            def_out[base + w] = 0ULL;
+          }
+        }
+      }
+
+      bool changed = true;
+      int iter = 0;
+      while (changed && iter < 64) {
+        changed = false;
+        ++iter;
+        for (uint32_t b = 1; b < num_blocks; ++b) {
+          if (!reachable[b]) continue;
+          const size_t base = static_cast<size_t>(b) * words;
+          bool any_pred = false;
+          for (size_t w = 0; w < words; ++w) {
+            tmp_in[w] = (w + 1u == words) ? tail_mask : ~0ULL;
+          }
+          for (uint32_t pr : cfg.blocks[b].pred) {
+            if (!reachable[pr]) continue;
+            any_pred = true;
+            const size_t pbase = static_cast<size_t>(pr) * words;
+            for (size_t w = 0; w < words; ++w) tmp_in[w] &= def_out[pbase + w];
+          }
+          if (!any_pred) std::fill(tmp_in.begin(), tmp_in.end(), 0ULL);
+          for (size_t w = 0; w < words; ++w) {
+            if (tmp_in[w] != def_in[base + w]) {
+              def_in[base + w] = tmp_in[w];
+              changed = true;
+            }
+            const uint64_t new_out = tmp_in[w] | block_gen[base + w];
+            if (new_out != def_out[base + w]) {
+              def_out[base + w] = new_out;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      for (const auto& ur : upward_reads) {
+        const size_t base = static_cast<size_t>(ur.block) * words;
+        if ((def_in[base + (ur.lane >> 6)] & (1ULL << (ur.lane & 63u))) == 0) {
+          info.temp_bank_needs_init[ur.lane >> 2] |= static_cast<uint8_t>(1u << b_idx);
+        }
+      }
+    }
+  }
+
+  // Output definite-init check for VS/PS.
+  if ((shader.stage != dxbc::ShaderStage::VERTEX && shader.stage != dxbc::ShaderStage::PIXEL) || sigs.outputs.empty()) {
+    return;
+  }
+  uint64_t required_out_mask = 0ULL;
+  for (const auto& f : sigs.outputs) {
+    if (f.is_array1) return;
+    if (f.reg < 8u) {
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((f.mask & (1u << c)) != 0) {
+          required_out_mask |= (1ULL << (f.reg * 4u + c));
+        }
+      }
+    } else {
+      uint32_t bit = 0;
+      if (!MapOutputSysValBit(f.sys_val, bit)) return;
+      required_out_mask |= (1ULL << bit);
+    }
+  }
+  if (required_out_mask == 0ULL) return;
+
+  std::vector<uint64_t> out_gen(num_blocks, 0ULL);
+  std::vector<uint64_t> out_in(num_blocks, 0ULL);
+  std::vector<uint64_t> out_out(num_blocks, 0ULL);
+  std::vector<std::pair<uint32_t, uint32_t>> upward_out_reads;
+  std::vector<std::pair<uint32_t, uint64_t>> ret_checks;
+
+  for (uint32_t b = 0; b < num_blocks; ++b) {
+    if (!reachable[b]) continue;
+    uint64_t local_out = 0ULL;
+    const auto& blk = cfg.blocks[b];
+    for (uint32_t i = blk.start; i < blk.end; ++i) {
+      const auto& inst = phase.insts[i];
+      const uint32_t nd = NumDestOperands(inst);
+      if (!info.fused_def_skip[i]) {
+        for (uint32_t si = nd; si < inst.num_operands; ++si) {
+          const auto& src = inst.operands[si];
+          uint32_t sys_bit = 0;
+          if (src.type == dxbc::OperandType::OUTPUT) {
+            if (src.Reg() >= 8u) return;
+            const uint8_t rm = ReadLaneMaskForOperand(src, 0xFu, false);
+            for (uint8_t c = 0; c < 4; ++c) {
+              if ((rm & (1u << c)) == 0) continue;
+              const uint32_t bit = src.Reg() * 4u + c;
+              if ((local_out & (1ULL << bit)) == 0) {
+                upward_out_reads.push_back({b, bit});
+              }
+            }
+          } else if (MapOutputOperandBit(src.type, sys_bit)) {
+            if ((local_out & (1ULL << sys_bit)) == 0) {
+              upward_out_reads.push_back({b, sys_bit});
+            }
+          }
+        }
+      }
+      if (inst.opcode == dxbc::Opcode::RET || inst.opcode == dxbc::Opcode::RET_C) {
+        ret_checks.push_back({b, local_out});
+      }
+      if (!info.fused_def_skip[i]) {
+        for (uint32_t di = 0; di < nd; ++di) {
+          const auto& dst = inst.operands[di];
+          uint32_t sys_bit = 0;
+          if (dst.type == dxbc::OperandType::OUTPUT && dst.Reg() < 8u) {
+            const uint8_t wm = (dst.num_components == 1) ? 1u
+                               : (dst.sel_mode == dxbc::OperandSelectionMode::MASK)
+                                   ? (dst.write_mask & 0xFu)
+                                   : 0xFu;
+            for (uint8_t c = 0; c < 4; ++c) {
+              if ((wm & (1u << c)) != 0) {
+                local_out |= (1ULL << (dst.Reg() * 4u + c));
+              }
+            }
+          } else if (MapOutputOperandBit(dst.type, sys_bit)) {
+            local_out |= (1ULL << sys_bit);
+          }
+        }
+      }
+    }
+    out_gen[b] = local_out;
+  }
+
+  for (uint32_t b = 0; b < num_blocks; ++b) {
+    if (b == 0) {
+      out_in[b] = 0ULL;
+      out_out[b] = out_gen[b];
+    } else if (reachable[b]) {
+      out_in[b] = ~0ULL;
+      out_out[b] = ~0ULL;
+    }
+  }
+  bool changed = true;
+  int iter = 0;
+  while (changed && iter < 64) {
+    changed = false;
+    ++iter;
+    for (uint32_t b = 1; b < num_blocks; ++b) {
+      if (!reachable[b]) continue;
+      bool any_pred = false;
+      uint64_t ni = ~0ULL;
+      for (uint32_t pr : cfg.blocks[b].pred) {
+        if (!reachable[pr]) continue;
+        any_pred = true;
+        ni &= out_out[pr];
+      }
+      if (!any_pred) ni = 0ULL;
+      if (ni != out_in[b]) {
+        out_in[b] = ni;
+        changed = true;
+      }
+      const uint64_t no = ni | out_gen[b];
+      if (no != out_out[b]) {
+        out_out[b] = no;
+        changed = true;
+      }
+    }
+  }
+
+  for (const auto& r : upward_out_reads) {
+    if ((out_in[r.first] & (1ULL << r.second)) == 0) return;
+  }
+  for (const auto& rc : ret_checks) {
+    if (((out_in[rc.first] | rc.second) & required_out_mask) != required_out_mask) {
+      return;
+    }
+  }
+  for (uint32_t b = 0; b < num_blocks; ++b) {
+    if (!reachable[b] || !cfg.blocks[b].succ.empty()) continue;
+    if ((out_out[b] & required_out_mask) != required_out_mask) return;
+  }
+  info.output_needs_init = false;
+}
+
 }  // namespace dxbc2hlsl::analysis

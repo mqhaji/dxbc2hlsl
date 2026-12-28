@@ -40,7 +40,9 @@ struct PhaseTypeInfo {
 
   // Per-temp register -> bit mask indexed by StorageBank.
   std::vector<uint8_t> temp_bank_used;
+  std::vector<uint8_t> temp_bank_needs_init;
   std::vector<uint8_t> temp_bank_precise;
+  bool output_needs_init = true;
 
   // Flat bank tables indexed by instruction / operand / lane:
   // defBank index = (instIdx << 3) | ((dstSlot & 1u) << 2) | (lane & 3u)
@@ -74,6 +76,7 @@ struct PhaseTypeInfo {
   bool MadNeedsPrecise(uint32_t inst_idx) const;
   int32_t GetFusedDefInst(uint32_t inst_idx, uint32_t op_idx, uint8_t lane) const;
   bool IsTempBankUsed(uint32_t reg, StorageBank bank) const;
+  bool IsTempBankNeedsInit(uint32_t reg, StorageBank bank) const;
   bool IsTempBankPrecise(uint32_t reg, StorageBank bank) const;
 };
 

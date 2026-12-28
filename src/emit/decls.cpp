@@ -3,7 +3,6 @@
 
 #include "emit/writer.h"
 
-#include <sstream>
 #include <unordered_set>
 
 namespace dxbc2hlsl::emit {
@@ -150,21 +149,25 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
       const std::string vt = VectorTypeName(BankToValueType(b), 4);
       const char* zero = (b == StorageBank::BOOL) ? "false" : "0";
       auto emit_group = [&](bool want_precise) {
-        std::vector<std::string> names;
+        std::vector<std::pair<uint32_t, std::string>> vars;
         for (uint32_t r = 0; r < pt.temp_bank_used.size(); ++r) {
           if (!pt.IsTempBankUsed(r, b)) continue;
           if (pt.IsTempBankPrecise(r, b) != want_precise) continue;
-          names.push_back(TempName(r, b));
+          vars.push_back({r, TempName(r, b)});
         }
-        for (size_t i = 0; i < names.size(); i += k_per_line) {
+        for (size_t i = 0; i < vars.size(); i += k_per_line) {
           out += indent_str;
           out += prefix;
           if (want_precise) out += "precise ";
           out += vt + " ";
-          const size_t end = std::min(names.size(), i + k_per_line);
+          const size_t end = std::min(vars.size(), i + k_per_line);
           for (size_t j = i; j < end; ++j) {
             if (j > i) out += ", ";
-            out += names[j] + " = " + zero;
+            out += vars[j].second;
+            if (pt.IsTempBankNeedsInit(vars[j].first, b)) {
+              out += " = ";
+              out += zero;
+            }
           }
           out += ";\n";
         }
@@ -627,12 +630,21 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   out += " {\n";
 
   const size_t locals_start = out.size();
+  const bool need_out_init =
+      (ctx.mode != Mode::READABLE || ctx.PhaseTypes().output_needs_init);
   if (ctx.returns_struct) {
-    out += "  " + out_struct + " o = (" + out_struct + ")0;\n";
+    out += "  " + out_struct + " o";
+    if (need_out_init) out += " = (" + out_struct + ")0";
+    out += ";\n";
   } else if (ctx.single_return_output) {
     const auto& f = ctx.sigs.outputs[0];
     const char* zero = (f.type == ValueType::BOOL) ? "false" : "0";
-    out += "  " + FormatSigType(f) + " " + f.field_name + " = " + zero + ";\n";
+    out += "  " + FormatSigType(f) + " " + f.field_name;
+    if (need_out_init) {
+      out += " = ";
+      out += zero;
+    }
+    out += ";\n";
   }
 
   // 9. Local typed temp declarations + 10. Indexable temps (xN)

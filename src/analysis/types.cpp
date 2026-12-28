@@ -756,6 +756,18 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     }
   }
 
+  if (mode == Mode::READABLE && !info.has_subroutines) {
+    std::vector<StorageBank> final_def_banks(defs.size(), StorageBank::FLOAT32);
+    for (uint32_t d = 0; d < defs.size(); ++d) {
+      final_def_banks[d] = web_bank[uf.Find(d)];
+    }
+    ComputeDefiniteInit(shader, phase, cfg, sigs, defs, uses, final_def_banks,
+                        collapse_claimed, collapse_arg_keys, temp_count, info);
+  } else {
+    info.temp_bank_needs_init = info.temp_bank_used;
+    info.output_needs_init = true;
+  }
+
   return info;
 }
 
@@ -799,6 +811,11 @@ int32_t PhaseTypeInfo::GetFusedDefInst(uint32_t inst_idx, uint32_t op_idx,
 bool PhaseTypeInfo::IsTempBankUsed(uint32_t reg, StorageBank bank) const {
   if (reg >= temp_bank_used.size()) return false;
   return (temp_bank_used[reg] & (1u << static_cast<uint8_t>(bank))) != 0;
+}
+
+bool PhaseTypeInfo::IsTempBankNeedsInit(uint32_t reg, StorageBank bank) const {
+  if (reg >= temp_bank_needs_init.size()) return true;
+  return (temp_bank_needs_init[reg] & (1u << static_cast<uint8_t>(bank))) != 0;
 }
 
 bool PhaseTypeInfo::IsTempBankPrecise(uint32_t reg, StorageBank bank) const {

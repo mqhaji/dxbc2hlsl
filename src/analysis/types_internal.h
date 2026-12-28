@@ -100,6 +100,15 @@ void SolveReachingDefsAndMadPrecise(
     std::vector<TypeDefRec>& defs, std::vector<TypeUseRec>& uses,
     PhaseTypeInfo& info);
 
+void ComputeDefiniteInit(
+    const dxbc::DecodedShader& shader, const dxbc::Phase& phase, const Cfg& cfg,
+    const SignatureLayout& sigs, const std::vector<TypeDefRec>& defs,
+    const std::vector<TypeUseRec>& uses,
+    const std::vector<StorageBank>& def_banks,
+    const std::vector<uint8_t>& collapse_claimed,
+    const std::vector<uint64_t>& collapse_arg_keys, uint32_t temp_count,
+    PhaseTypeInfo& info);
+
 void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
                    const ShaderLayout& layout, const SignatureLayout& sigs,
                    const std::vector<FusionDefInfo>& defs,
