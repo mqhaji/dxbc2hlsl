@@ -11,10 +11,13 @@
 namespace dxbc2hlsl::analysis {
 
 enum class StorageBank : uint8_t {
-  Float32 = 0,  // rN
-  Uint32 = 1,   // rN_u
-  Sint32 = 2,   // rN_i
-  Bool = 3,     // rN_b
+  Float32 = 0,     // rN
+  Uint32 = 1,      // rN_u
+  Sint32 = 2,      // rN_i
+  Bool = 3,        // rN_b
+  Min16Float = 4,  // rN_f16
+  Min16Int = 5,    // rN_i16
+  Min16Uint = 6,   // rN_u16
 };
 
 struct RegLaneKey {
@@ -49,6 +52,8 @@ struct PhaseTypeInfo {
 
   // (instIdx, opIdx, dim, srcLane) -> StorageBank for relative index operands.
   std::unordered_map<uint64_t, StorageBank> relUseBank;
+
+  bool hasSubroutines = false;
 
   StorageBank GetDefBank(uint32_t instIdx, uint32_t dstSlot, uint8_t lane) const;
   StorageBank GetUseBank(uint32_t instIdx, uint32_t opIdx, uint8_t lane) const;

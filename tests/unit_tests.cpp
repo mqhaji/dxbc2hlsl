@@ -278,6 +278,51 @@ void TestAtomicUavAndTgsmLayout() {
         g0->signedDwordSlots[0] && !g0->signedDwordSlots[1]);
 }
 
+void TestSm51ResourceAccessAndMin16() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Pixel;
+  shader.major = 5;
+  shader.minor = 1;
+  shader.tempCount = 1;
+
+  dxbc::Phase phase;
+  phase.tempCount = 1;
+  // min16float add: r0.x = r0.x + r0.x
+  dxbc::Instruction add;
+  add.opcode = dxbc::Opcode::Add;
+  add.numOperands = 3;
+  add.operands[0].type = dxbc::OperandType::Temp;
+  add.operands[0].numComponents = 4;
+  add.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+  add.operands[0].writeMask = 1;
+  add.operands[0].indexDims = 1;
+  add.operands[0].indices[0].imm = 0;
+  add.operands[0].minPrecision = dxbc::MinPrecision::Float16;
+  add.operands[1] = add.operands[0];
+  add.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+  add.operands[2] = add.operands[1];
+  phase.insts.push_back(add);
+  shader.phases.push_back(phase);
+
+  analysis::ShaderLayout layout;
+  analysis::SignatureLayout sigs;
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
+  CHECK(types.phases[0].GetDefBank(0, 0, 0) == analysis::StorageBank::Min16Float);
+
+  emit::EmitContext ctx{shader, layout, sigs, types};
+  dxbc::Operand resOp;
+  resOp.type = dxbc::OperandType::Resource;
+  resOp.indexDims = 2;
+  resOp.indices[0].imm = 0;
+  resOp.indices[1].rep = dxbc::IndexRep::Imm32;
+  resOp.indices[1].imm = 7;  // lowerBound = 5 -> array index 2u
+  resOp.nonUniform = true;
+  const std::string acc =
+      emit::FormatResourceAccess("texArr", resOp, 5, 12, 0, 0, ctx);
+  CHECK(acc == "texArr[NonUniformResourceIndex(2u)]");
+}
+
 }  // namespace
 
 int main() {
@@ -287,6 +332,7 @@ int main() {
   TestLiveRangeSplittingAndNoOpCoerce();
   TestDoubleStructSizing();
   TestAtomicUavAndTgsmLayout();
+  TestSm51ResourceAccessAndMin16();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

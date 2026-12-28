@@ -46,6 +46,8 @@ struct EmitContext {
   bool needFirstBitLo = false;
   bool returnsStruct = false;
   bool isMainEntry = true;
+  bool inSubroutine = false;
+  bool hasSubroutines = false;
 
   std::string Indent() const;
   void Line(std::string_view text);
@@ -76,6 +78,12 @@ TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
 // Numeric (value-converting) cast only when needed (e.g. float <-> int).
 std::string ApplyModifier(const std::string& expr, dxbc::OperandModifier mod,
                           ValueType type, bool isAtomic);
+
+// Central SM 5.1 bounded/unbounded resource array + NonUniformResourceIndex helper
+std::string FormatResourceAccess(const std::string& baseName,
+                                 const dxbc::Operand& op, uint32_t lowerBound,
+                                 uint32_t upperBound, uint32_t instIdx,
+                                 uint32_t opIdx, EmitContext& ctx);
 
 // Central typed operand lowering
 TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,

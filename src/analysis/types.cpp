@@ -27,6 +27,30 @@ uint64_t RelUseKey(uint32_t instIdx, uint32_t opIdx, uint32_t dim, uint8_t lane)
          static_cast<uint64_t>(lane & 3u);
 }
 
+bool IsTiledStatusOpcode(dxbc::Opcode op) {
+  using Op = dxbc::Opcode;
+  switch (op) {
+    case Op::Gather4S:
+    case Op::Gather4CS:
+    case Op::Gather4PoS:
+    case Op::Gather4PoCS:
+    case Op::LdS:
+    case Op::LdMsS:
+    case Op::LdUavTypedS:
+    case Op::LdRawS:
+    case Op::LdStructuredS:
+    case Op::SampleLS:
+    case Op::SampleCLzS:
+    case Op::SampleClS:
+    case Op::SampleBClS:
+    case Op::SampleDClS:
+    case Op::SampleCClS:
+      return true;
+    default:
+      return false;
+  }
+}
+
 bool IsTwoDestOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   switch (op) {
@@ -39,7 +63,7 @@ bool IsTwoDestOpcode(dxbc::Opcode op) {
     case Op::SwapC:
       return true;
     default:
-      return false;
+      return IsTiledStatusOpcode(op);
   }
 }
 
@@ -137,6 +161,23 @@ constexpr uint8_t kF = 1;
 constexpr uint8_t kU = 2;
 constexpr uint8_t kS = 4;
 constexpr uint8_t kB = 8;
+constexpr uint8_t kMF = 16;
+constexpr uint8_t kMI = 32;
+constexpr uint8_t kMU = 64;
+
+uint8_t MinPrecToFlag(dxbc::MinPrecision mp) {
+  switch (mp) {
+    case dxbc::MinPrecision::Float16:
+    case dxbc::MinPrecision::Float2_8:
+      return kMF;
+    case dxbc::MinPrecision::Sint16:
+      return kMI;
+    case dxbc::MinPrecision::Uint16:
+      return kMU;
+    default:
+      return 0;
+  }
+}
 
 OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
@@ -245,7 +286,21 @@ OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
     case Op::Msad:
     case Op::BufInfo:
     case Op::SampleInfo:
+      h.defFlags = kU;
+      h.useFlags = kU;
+      break;
     case Op::CheckAccessFullyMapped:
+      h.defFlags = kB;
+      h.useFlags = kU;
+      h.isCmp = true;
+      break;
+    case Op::DAdd:
+    case Op::DMul:
+    case Op::DMin:
+    case Op::DMax:
+    case Op::DDiv:
+    case Op::DRcp:
+    case Op::DFma:
       h.defFlags = kU;
       h.useFlags = kU;
       break;
@@ -725,6 +780,13 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   const uint32_t n = static_cast<uint32_t>(phase.insts.size());
   if (n == 0 || tempCount == 0) return info;
 
+  for (const auto& inst : phase.insts) {
+    if (inst.opcode == dxbc::Opcode::Label) {
+      info.hasSubroutines = true;
+      break;
+    }
+  }
+
   const uint32_t numLanes = tempCount * 4u;
 
   struct DefRec {
@@ -773,11 +835,18 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         dr.reg = dst.Reg();
         dr.lane = c;
         dr.flags = hints.defFlags;
+        if (d == 0 && dst.minPrecision != dxbc::MinPrecision::Default) {
+          dr.flags = MinPrecToFlag(dst.minPrecision);
+        }
         dr.isPrecise = (inst.preciseMask & (1u << c)) != 0;
         dr.isCmp = hints.isCmp;
 
-        // Immediate/source-based hints for mov / movc / ld_structured / resinfo
-        if (inst.opcode == dxbc::Opcode::Mov && inst.numOperands >= 2) {
+        // Tiled status feedback opcodes: dst1 is ALWAYS Uint32 status!
+        if (d == 1 && IsTiledStatusOpcode(inst.opcode)) {
+          dr.flags = kU;
+          dr.hasRawBits = true;
+          dr.isCmp = false;
+        } else if (inst.opcode == dxbc::Opcode::Mov && inst.numOperands >= 2) {
           const auto& src = inst.operands[1];
           if (src.type == dxbc::OperandType::Immediate32) {
             const uint32_t bits = src.imm32[src.SourceLane(c)];
@@ -892,6 +961,14 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         } else if (inst.opcode == dxbc::Opcode::LdRaw ||
                    inst.opcode == dxbc::Opcode::LdRawS ||
                    inst.opcode == dxbc::Opcode::F32toF16) {
+          dr.hasRawBits = true;
+        } else if (inst.opcode == dxbc::Opcode::DAdd ||
+                   inst.opcode == dxbc::Opcode::DMul ||
+                   inst.opcode == dxbc::Opcode::DMin ||
+                   inst.opcode == dxbc::Opcode::DMax ||
+                   inst.opcode == dxbc::Opcode::DDiv ||
+                   inst.opcode == dxbc::Opcode::DRcp ||
+                   inst.opcode == dxbc::Opcode::DFma) {
           dr.hasRawBits = true;
         } else if (hints.defFlags == kU || hints.defFlags == kS) {
           dr.hasRawBits = true;
@@ -1016,7 +1093,8 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           auto curIt = curDef.find(l);
           if (curIt != curDef.end()) {
             ur.reachingDefs.push_back(curIt->second);
-          } else if (laneDefs[l].size() == 1) {
+          } else if (laneDefs[l].size() == 1 ||
+                     (info.hasSubroutines && !laneDefs[l].empty())) {
             ur.reachingDefs.push_back(laneDefs[l][0]);
           } else if (!inSets[l].empty()) {
             ur.reachingDefs = inSets[l][b];
@@ -1053,6 +1131,10 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           case Op::SamplePos: case Op::SampleInfo:
           case Op::EvalCentroid: case Op::EvalSampleIndex: case Op::EvalSnapped:
           case Op::DtoF: case Op::DMov:
+          case Op::DAdd: case Op::DMul: case Op::DMin: case Op::DMax:
+          case Op::DDiv: case Op::DRcp: case Op::DFma:
+          case Op::DEq: case Op::DGe: case Op::DLt: case Op::DNe:
+          case Op::DMovC: case Op::DtoI: case Op::DtoU:
             return true;
           default:
             return false;
@@ -1089,6 +1171,10 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           } else if (dt == ValueType::Float32 || dt == ValueType::Min16Float) {
             uFlags = kF;
           }
+        }
+        if (src.minPrecision != dxbc::MinPrecision::Default) {
+          uFlags = MinPrecToFlag(src.minPrecision);
+          rawBits = false;
         }
         if (inst.opcode == dxbc::Opcode::StoreRaw ||
             inst.opcode == dxbc::Opcode::StoreStructured) {
@@ -1145,9 +1231,18 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
   // Step 4: Union reaching defs per use into live-range Webs!
   UnionFind uf(defs.size());
-  for (const auto& u : uses) {
-    for (size_t k = 1; k < u.reachingDefs.size(); ++k) {
-      uf.Union(u.reachingDefs[0], u.reachingDefs[k]);
+  if (info.hasSubroutines) {
+    // Subroutines share global registers across calls: unify all defs per (reg, lane).
+    for (uint32_t l = 0; l < numLanes; ++l) {
+      for (size_t k = 1; k < laneDefs[l].size(); ++k) {
+        uf.Union(laneDefs[l][0], laneDefs[l][k]);
+      }
+    }
+  } else {
+    for (const auto& u : uses) {
+      for (size_t k = 1; k < u.reachingDefs.size(); ++k) {
+        uf.Union(u.reachingDefs[0], u.reachingDefs[k]);
+      }
     }
   }
 
@@ -1228,6 +1323,15 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     } else if (w.allDefsCmp && w.hasAnyDef && w.anyNonBoolUse) {
       // Comparison result reused as integer/float bit mask -> Uint32
       webBank[d] = StorageBank::Uint32;
+    } else if (!w.hasRawBits && w.defFlags == kMF &&
+               (w.useFlags == 0 || w.useFlags == kMF)) {
+      webBank[d] = StorageBank::Min16Float;
+    } else if (!w.hasRawBits && w.defFlags == kMI &&
+               (w.useFlags == 0 || w.useFlags == kMI)) {
+      webBank[d] = StorageBank::Min16Int;
+    } else if (!w.hasRawBits && w.defFlags == kMU &&
+               (w.useFlags == 0 || w.useFlags == kMU)) {
+      webBank[d] = StorageBank::Min16Uint;
     } else if (w.hasRawBits || (allFlags & kU) != 0) {
       // Purely signed int with no unsigned/float/raw-bit conflict -> Sint32
       if ((allFlags & kS) != 0 && (allFlags & kU) == 0 && (allFlags & kF) == 0 &&
@@ -1268,6 +1372,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
   // Step 5: Detect single-use comparison fusion (within the same basic block,
   // with no intervening write to any source lane of the comparison).
+  if (!info.hasSubroutines)
   for (uint32_t b = 0; b < numBlocks; ++b) {
     for (const auto& u : uses) {
       if (u.instIdx < blocks[b].start || u.instIdx >= blocks[b].end) continue;
@@ -1373,6 +1478,7 @@ bool IsComparisonOpcode(dxbc::Opcode op) {
     case Op::ILt:
     case Op::UGe:
     case Op::ULt:
+    case Op::CheckAccessFullyMapped:
       return true;
     default:
       return false;

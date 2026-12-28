@@ -64,7 +64,7 @@ std::string FormatOffsetArg(const dxbc::Instruction& inst, uint8_t lanes) {
   std::string s = lanes == 1 ? "int(" : ("int" + std::to_string(lanes) + "(");
   for (uint8_t i = 0; i < lanes; ++i) {
     if (i > 0) s += ", ";
-    s += std::to_string(static_cast<int>(inst.sampleOffset[i]));
+    s += std::to_string(inst.hasSampleOffset ? static_cast<int>(inst.sampleOffset[i]) : 0);
   }
   s.push_back(')');
   return s;
@@ -80,17 +80,29 @@ std::string SwizzleForDst(const dxbc::Operand& resOp, uint8_t dstMask) {
   return s;
 }
 
-std::string ResExpr(const dxbc::Operand& op, const analysis::SrvLayout* srv) {
-  return srv ? srv->name : ("t" + std::to_string(op.Reg()));
+std::string ResExpr(const dxbc::Operand& op, const analysis::SrvLayout* srv,
+                    uint32_t instIdx, uint32_t opIdx, EmitContext& ctx) {
+  const std::string name = srv ? srv->name : ("t" + std::to_string(op.Reg()));
+  if (!srv) return name;
+  return FormatResourceAccess(name, op, srv->bindSlot, srv->upperBound,
+                              instIdx, opIdx, ctx);
 }
 
-std::string UavExpr(const dxbc::Operand& op, const analysis::UavLayout* uav) {
-  return uav ? uav->name : ("u" + std::to_string(op.Reg()));
+std::string UavExpr(const dxbc::Operand& op, const analysis::UavLayout* uav,
+                    uint32_t instIdx, uint32_t opIdx, EmitContext& ctx) {
+  const std::string name = uav ? uav->name : ("u" + std::to_string(op.Reg()));
+  if (!uav) return name;
+  return FormatResourceAccess(name, op, uav->bindSlot, uav->upperBound,
+                              instIdx, opIdx, ctx);
 }
 
 std::string SampExpr(const dxbc::Operand& op,
-                     const analysis::SamplerLayout* samp) {
-  return samp ? samp->name : ("s" + std::to_string(op.Reg()));
+                     const analysis::SamplerLayout* samp,
+                     uint32_t instIdx, uint32_t opIdx, EmitContext& ctx) {
+  const std::string name = samp ? samp->name : ("s" + std::to_string(op.Reg()));
+  if (!samp) return name;
+  return FormatResourceAccess(name, op, samp->bindSlot, samp->upperBound,
+                              instIdx, opIdx, ctx);
 }
 
 ValueType ReturnTypeToValueType(dxbc::ReturnType rt) {
@@ -158,76 +170,26 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::SampleL:
     case Op::SampleD:
     case Op::SampleC:
-    case Op::SampleCLz: {
+    case Op::SampleCLz:
+    case Op::SampleClS:
+    case Op::SampleBClS:
+    case Op::SampleDClS:
+    case Op::SampleCClS:
+    case Op::SampleLS:
+    case Op::SampleCLzS: {
+      const bool isStatus =
+          (inst.opcode == Op::SampleClS || inst.opcode == Op::SampleBClS ||
+           inst.opcode == Op::SampleDClS || inst.opcode == Op::SampleCClS ||
+           inst.opcode == Op::SampleLS || inst.opcode == Op::SampleCLzS);
+      const bool hasClamp =
+          (inst.opcode == Op::SampleClS || inst.opcode == Op::SampleBClS ||
+           inst.opcode == Op::SampleDClS || inst.opcode == Op::SampleCClS);
+      const uint32_t shift = isStatus ? 1u : 0u;
       const auto& dst = inst.operands[0];
-      const auto& coordOp = inst.operands[1];
-      const auto& resOp = inst.operands[2];
-      const auto& sampOp = inst.operands[3];
-      const auto* srv = ctx.layout.FindSrv(resOp.Reg());
-      const auto* samp = ctx.layout.FindSampler(sampOp.Reg());
-      const dxbc::ResourceDim dim =
-          srv ? srv->dim : dxbc::ResourceDim::Texture2D;
-      const uint8_t coordLanes = TexCoordLanes(dim);
-      const uint8_t coordMask = static_cast<uint8_t>((1u << coordLanes) - 1u);
-      const auto coord =
-          ReadOperand(coordOp, coordMask, ValueType::Float32, instIdx, 1, ctx);
-      const bool isCmp = (inst.opcode == Op::SampleC ||
-                          inst.opcode == Op::SampleCLz);
-      std::string call = ResExpr(resOp, srv) + ".";
-      switch (inst.opcode) {
-        case Op::Sample:    call += "Sample("; break;
-        case Op::SampleB:   call += "SampleBias("; break;
-        case Op::SampleL:   call += "SampleLevel("; break;
-        case Op::SampleD:   call += "SampleGrad("; break;
-        case Op::SampleC:   call += "SampleCmp("; break;
-        case Op::SampleCLz: call += "SampleCmpLevelZero("; break;
-        default: break;
-      }
-      call += SampExpr(sampOp, samp) + ", " + coord.code;
-      if (inst.opcode == Op::SampleB || inst.opcode == Op::SampleL ||
-          inst.opcode == Op::SampleC || inst.opcode == Op::SampleCLz) {
-        const auto extra =
-            ReadOperandLane(inst.operands[4], 0, ValueType::Float32, instIdx, 4, ctx);
-        call += ", " + extra.code;
-      } else if (inst.opcode == Op::SampleD) {
-        const uint8_t gLanes = TexGradLanes(dim);
-        const uint8_t gMask = static_cast<uint8_t>((1u << gLanes) - 1u);
-        const auto ddx =
-            ReadOperand(inst.operands[4], gMask, ValueType::Float32, instIdx, 4, ctx);
-        const auto ddy =
-            ReadOperand(inst.operands[5], gMask, ValueType::Float32, instIdx, 5, ctx);
-        call += ", " + ddx.code + ", " + ddy.code;
-      }
-      if (inst.hasSampleOffset) {
-        const uint8_t offLanes = TexOffsetLanes(dim);
-        if (offLanes > 0) call += ", " + FormatOffsetArg(inst, offLanes);
-      }
-      call += ")";
-      const uint8_t dstMask = dst.writeMask & 0xFu;
-      const ValueType rt =
-          isCmp ? ValueType::Float32
-                : ReturnTypeToValueType(srv ? srv->returnType : dxbc::ReturnType::Float);
-      if (!isCmp) {
-        const std::string swiz = SwizzleForDst(resOp, dstMask);
-        if (swiz != "xyzw") call += "." + swiz;
-      }
-      WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
-                   instIdx, 0, inst.saturate, inst.preciseMask, ctx);
-      return true;
-    }
-
-    case Op::Gather4:
-    case Op::Gather4C:
-    case Op::Gather4Po:
-    case Op::Gather4PoC: {
-      const bool isPo = (inst.opcode == Op::Gather4Po ||
-                         inst.opcode == Op::Gather4PoC);
-      const bool isCmp = (inst.opcode == Op::Gather4C ||
-                          inst.opcode == Op::Gather4PoC);
-      const auto& dst = inst.operands[0];
-      const auto& coordOp = inst.operands[1];
-      const uint32_t resIdx = isPo ? 3u : 2u;
-      const uint32_t sampIdx = isPo ? 4u : 3u;
+      const uint32_t coordIdx = 1u + shift;
+      const uint32_t resIdx = 2u + shift;
+      const uint32_t sampIdx = 3u + shift;
+      const auto& coordOp = inst.operands[coordIdx];
       const auto& resOp = inst.operands[resIdx];
       const auto& sampOp = inst.operands[sampIdx];
       const auto* srv = ctx.layout.FindSrv(resOp.Reg());
@@ -237,12 +199,125 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const uint8_t coordLanes = TexCoordLanes(dim);
       const uint8_t coordMask = static_cast<uint8_t>((1u << coordLanes) - 1u);
       const auto coord =
-          ReadOperand(coordOp, coordMask, ValueType::Float32, instIdx, 1, ctx);
+          ReadOperand(coordOp, coordMask, ValueType::Float32, instIdx, coordIdx, ctx);
+      const bool isCmp = (inst.opcode == Op::SampleC ||
+                          inst.opcode == Op::SampleCLz ||
+                          inst.opcode == Op::SampleCClS ||
+                          inst.opcode == Op::SampleCLzS);
+      std::string call = ResExpr(resOp, srv, instIdx, resIdx, ctx) + ".";
+      switch (inst.opcode) {
+        case Op::Sample:
+        case Op::SampleClS:   call += "Sample("; break;
+        case Op::SampleB:
+        case Op::SampleBClS:  call += "SampleBias("; break;
+        case Op::SampleL:
+        case Op::SampleLS:    call += "SampleLevel("; break;
+        case Op::SampleD:
+        case Op::SampleDClS:  call += "SampleGrad("; break;
+        case Op::SampleC:
+        case Op::SampleCClS:  call += "SampleCmp("; break;
+        case Op::SampleCLz:
+        case Op::SampleCLzS:  call += "SampleCmpLevelZero("; break;
+        default: break;
+      }
+      call += SampExpr(sampOp, samp, instIdx, sampIdx, ctx) + ", " + coord.code;
+      uint32_t nextIdx = 4u + shift;
+      if (inst.opcode == Op::SampleB || inst.opcode == Op::SampleBClS ||
+          inst.opcode == Op::SampleL || inst.opcode == Op::SampleLS ||
+          inst.opcode == Op::SampleC || inst.opcode == Op::SampleCClS ||
+          inst.opcode == Op::SampleCLz || inst.opcode == Op::SampleCLzS) {
+        const auto extra =
+            ReadOperandLane(inst.operands[nextIdx], 0, ValueType::Float32, instIdx, nextIdx, ctx);
+        call += ", " + extra.code;
+        ++nextIdx;
+      } else if (inst.opcode == Op::SampleD || inst.opcode == Op::SampleDClS) {
+        const uint8_t gLanes = TexGradLanes(dim);
+        const uint8_t gMask = static_cast<uint8_t>((1u << gLanes) - 1u);
+        const auto ddx =
+            ReadOperand(inst.operands[nextIdx], gMask, ValueType::Float32, instIdx, nextIdx, ctx);
+        const auto ddy =
+            ReadOperand(inst.operands[nextIdx + 1u], gMask, ValueType::Float32, instIdx, nextIdx + 1u, ctx);
+        call += ", " + ddx.code + ", " + ddy.code;
+        nextIdx += 2u;
+      }
+      if (inst.hasSampleOffset || isStatus) {
+        const uint8_t offLanes = TexOffsetLanes(dim);
+        if (offLanes > 0) call += ", " + FormatOffsetArg(inst, offLanes);
+      }
+      if (hasClamp) {
+        const auto cl =
+            ReadOperandLane(inst.operands[nextIdx], 0, ValueType::Float32, instIdx, nextIdx, ctx);
+        call += ", " + cl.code;
+      }
+      if (isStatus) call += ", _ts";
+      call += ")";
+      const uint8_t dstMask = dst.writeMask & 0xFu;
+      const ValueType rt =
+          isCmp ? ValueType::Float32
+                : ReturnTypeToValueType(srv ? srv->returnType : dxbc::ReturnType::Float);
+      if (!isCmp) {
+        const std::string swiz = SwizzleForDst(resOp, dstMask);
+        if (swiz != "xyzw") call += "." + swiz;
+      }
+      if (isStatus) {
+        ctx.Line("{ uint _ts = 0u;");
+        ctx.indent++;
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+        WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
+                     instIdx, 1, false, inst.preciseMask, ctx);
+        ctx.indent--;
+        ctx.Line("}");
+      } else {
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
+      return true;
+    }
+
+    case Op::Gather4:
+    case Op::Gather4C:
+    case Op::Gather4Po:
+    case Op::Gather4PoC:
+    case Op::Gather4S:
+    case Op::Gather4CS:
+    case Op::Gather4PoS:
+    case Op::Gather4PoCS: {
+      const bool isStatus =
+          (inst.opcode == Op::Gather4S || inst.opcode == Op::Gather4CS ||
+           inst.opcode == Op::Gather4PoS || inst.opcode == Op::Gather4PoCS);
+      const bool isPo = (inst.opcode == Op::Gather4Po ||
+                         inst.opcode == Op::Gather4PoC ||
+                         inst.opcode == Op::Gather4PoS ||
+                         inst.opcode == Op::Gather4PoCS);
+      const bool isCmp = (inst.opcode == Op::Gather4C ||
+                          inst.opcode == Op::Gather4PoC ||
+                          inst.opcode == Op::Gather4CS ||
+                          inst.opcode == Op::Gather4PoCS);
+      const uint32_t shift = isStatus ? 1u : 0u;
+      const auto& dst = inst.operands[0];
+      const uint32_t coordIdx = 1u + shift;
+      const uint32_t offIdx = 2u + shift;
+      const uint32_t resIdx = (isPo ? 3u : 2u) + shift;
+      const uint32_t sampIdx = (isPo ? 4u : 3u) + shift;
+      const auto& coordOp = inst.operands[coordIdx];
+      const auto& resOp = inst.operands[resIdx];
+      const auto& sampOp = inst.operands[sampIdx];
+      const auto* srv = ctx.layout.FindSrv(resOp.Reg());
+      const auto* samp = ctx.layout.FindSampler(sampOp.Reg());
+      const dxbc::ResourceDim dim =
+          srv ? srv->dim : dxbc::ResourceDim::Texture2D;
+      const uint8_t coordLanes = TexCoordLanes(dim);
+      const uint8_t coordMask = static_cast<uint8_t>((1u << coordLanes) - 1u);
+      const auto coord =
+          ReadOperand(coordOp, coordMask, ValueType::Float32, instIdx, coordIdx, ctx);
       const uint8_t channel = sampOp.swizzle[0] & 3u;
-      std::string call = ResExpr(resOp, srv) + "." + GatherMethod(channel, isCmp) +
-                         "(" + SampExpr(sampOp, samp) + ", " + coord.code;
+      std::string call = ResExpr(resOp, srv, instIdx, resIdx, ctx) + "." +
+                         GatherMethod(channel, isCmp) + "(" +
+                         SampExpr(sampOp, samp, instIdx, sampIdx, ctx) + ", " +
+                         coord.code;
       if (isCmp) {
-        const uint32_t cmpIdx = isPo ? 5u : 4u;
+        const uint32_t cmpIdx = (isPo ? 5u : 4u) + shift;
         const auto cmpVal =
             ReadOperandLane(inst.operands[cmpIdx], 0, ValueType::Float32, instIdx, cmpIdx, ctx);
         call += ", " + cmpVal.code;
@@ -251,29 +326,47 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const uint8_t offLanes = TexOffsetLanes(dim);
         const uint8_t offMask = static_cast<uint8_t>((1u << (offLanes ? offLanes : 2)) - 1u);
         const auto off =
-            ReadOperand(inst.operands[2], offMask, ValueType::Sint32, instIdx, 2, ctx);
+            ReadOperand(inst.operands[offIdx], offMask, ValueType::Sint32, instIdx, offIdx, ctx);
         call += ", " + off.code;
-      } else if (inst.hasSampleOffset) {
+      } else if (inst.hasSampleOffset || isStatus) {
         const uint8_t offLanes = TexOffsetLanes(dim);
         if (offLanes > 0) call += ", " + FormatOffsetArg(inst, offLanes);
       }
+      if (isStatus) call += ", _ts";
       call += ")";
       const uint8_t dstMask = dst.writeMask & 0xFu;
       const std::string swiz = SwizzleForDst(resOp, dstMask);
       if (swiz != "xyzw") call += "." + swiz;
       const ValueType rt =
           ReturnTypeToValueType(srv ? srv->returnType : dxbc::ReturnType::Float);
-      WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
-                   instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (isStatus) {
+        ctx.Line("{ uint _ts = 0u;");
+        ctx.indent++;
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+        WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
+                     instIdx, 1, false, inst.preciseMask, ctx);
+        ctx.indent--;
+        ctx.Line("}");
+      } else {
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     }
 
     case Op::Ld:
-    case Op::LdMs: {
-      const bool isMs = (inst.opcode == Op::LdMs);
+    case Op::LdMs:
+    case Op::LdS:
+    case Op::LdMsS: {
+      const bool isStatus = (inst.opcode == Op::LdS || inst.opcode == Op::LdMsS);
+      const bool isMs = (inst.opcode == Op::LdMs || inst.opcode == Op::LdMsS);
+      const uint32_t shift = isStatus ? 1u : 0u;
       const auto& dst = inst.operands[0];
-      const auto& addrOp = inst.operands[1];
-      const auto& resOp = inst.operands[2];
+      const uint32_t addrIdx = 1u + shift;
+      const uint32_t resIdx = 2u + shift;
+      const auto& addrOp = inst.operands[addrIdx];
+      const auto& resOp = inst.operands[resIdx];
       const auto* srv = ctx.layout.FindSrv(resOp.Reg());
       const dxbc::ResourceDim dim =
           srv ? srv->dim : dxbc::ResourceDim::Texture2D;
@@ -283,40 +376,60 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
                                             : static_cast<uint8_t>(TexCoordLanes(dim) + 1));
       const uint8_t addrMask = static_cast<uint8_t>((1u << addrLanes) - 1u);
       const auto addr =
-          ReadOperand(addrOp, addrMask, ValueType::Sint32, instIdx, 1, ctx);
-      std::string call = ResExpr(resOp, srv) + ".Load(" + addr.code;
+          ReadOperand(addrOp, addrMask, ValueType::Sint32, instIdx, addrIdx, ctx);
+      std::string call = ResExpr(resOp, srv, instIdx, resIdx, ctx) + ".Load(" + addr.code;
       if (isMs) {
+        const uint32_t sIdxOp = 3u + shift;
         const auto sIdx =
-            ReadOperandLane(inst.operands[3], 0, ValueType::Sint32, instIdx, 3, ctx);
+            ReadOperandLane(inst.operands[sIdxOp], 0, ValueType::Sint32, instIdx, sIdxOp, ctx);
         call += ", " + sIdx.code;
       }
-      if (inst.hasSampleOffset && dim != dxbc::ResourceDim::Buffer) {
+      if ((inst.hasSampleOffset || isStatus) && dim != dxbc::ResourceDim::Buffer) {
         const uint8_t offLanes = TexOffsetLanes(dim);
         if (offLanes > 0) call += ", " + FormatOffsetArg(inst, offLanes);
       }
+      if (isStatus) call += ", _ts";
       call += ")";
       const ValueType rt =
           ReturnTypeToValueType(srv ? srv->returnType : dxbc::ReturnType::Float);
       const uint8_t dstMask = dst.writeMask & 0xFu;
       const std::string swiz = SwizzleForDst(resOp, dstMask);
       if (swiz != "xyzw") call += "." + swiz;
-      WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
-                   instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (isStatus) {
+        ctx.Line("{ uint _ts = 0u;");
+        ctx.indent++;
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+        WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
+                     instIdx, 1, false, inst.preciseMask, ctx);
+        ctx.indent--;
+        ctx.Line("}");
+      } else {
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     }
 
-    case Op::LdUavTyped: {
+    case Op::LdUavTyped:
+    case Op::LdUavTypedS: {
+      const bool isStatus = (inst.opcode == Op::LdUavTypedS);
+      const uint32_t shift = isStatus ? 1u : 0u;
       const auto& dst = inst.operands[0];
-      const auto& addrOp = inst.operands[1];
-      const auto& uavOp = inst.operands[2];
+      const uint32_t addrIdx = 1u + shift;
+      const uint32_t uavIdx = 2u + shift;
+      const auto& addrOp = inst.operands[addrIdx];
+      const auto& uavOp = inst.operands[uavIdx];
       const auto* uav = ctx.layout.FindUav(uavOp.Reg());
       const dxbc::ResourceDim dim =
           uav ? uav->dim : dxbc::ResourceDim::Texture2D;
       const uint8_t coordLanes = TexCoordLanes(dim);
       const uint8_t coordMask = static_cast<uint8_t>((1u << coordLanes) - 1u);
       const auto coord =
-          ReadOperand(addrOp, coordMask, ValueType::Uint32, instIdx, 1, ctx);
-      std::string call = UavExpr(uavOp, uav) + "[" + coord.code + "]";
+          ReadOperand(addrOp, coordMask, ValueType::Uint32, instIdx, addrIdx, ctx);
+      std::string call = isStatus
+                             ? (UavExpr(uavOp, uav, instIdx, uavIdx, ctx) + ".Load(" + coord.code + ", _ts)")
+                             : (UavExpr(uavOp, uav, instIdx, uavIdx, ctx) + "[" + coord.code + "]");
       ValueType rt =
           ReturnTypeToValueType(uav ? uav->returnType : dxbc::ReturnType::Float);
       if (uav && uav->isScalar && uav->hasSignedAtomic) rt = ValueType::Sint32;
@@ -325,8 +438,19 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const std::string swiz = SwizzleForDst(uavOp, dstMask);
         if (swiz != "xyzw") call += "." + swiz;
       }
-      WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
-                   instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (isStatus) {
+        ctx.Line("{ uint _ts = 0u;");
+        ctx.indent++;
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+        WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
+                     instIdx, 1, false, inst.preciseMask, ctx);
+        ctx.indent--;
+        ctx.Line("}");
+      } else {
+        WriteOperand(dst, {call, rt, MaskLaneCount(dstMask), true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     }
 
@@ -343,7 +467,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const ValueType rt = isUint ? ValueType::Uint32 : ValueType::Float32;
       const std::string st = isUint ? "uint" : "float";
       const std::string zero = isUint ? "0u" : "0.0";
-      const std::string name = ResExpr(resOp, srv);
+      const std::string name = ResExpr(resOp, srv, instIdx, 2, ctx);
       const auto mip =
           ReadOperandLane(mipOp, 0, ValueType::Uint32, instIdx, 1, ctx);
       std::string v[4] = {zero, zero, zero, zero};
@@ -429,11 +553,11 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       if (resOp.type == dxbc::OperandType::UnorderedAccessView) {
         const auto* uav = ctx.layout.FindUav(resOp.Reg());
         isStruct = uav && uav->isStructured;
-        name = UavExpr(resOp, uav);
+        name = UavExpr(resOp, uav, instIdx, 1, ctx);
       } else {
         const auto* srv = ctx.layout.FindSrv(resOp.Reg());
         isStruct = srv && srv->isStructured;
-        name = ResExpr(resOp, srv);
+        name = ResExpr(resOp, srv, instIdx, 1, ctx);
       }
       ctx.Line("{ uint _bi0 = 0u, _bi1 = 0u;");
       ctx.indent++;
@@ -474,8 +598,8 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const uint8_t gMask = static_cast<uint8_t>((1u << gLanes) - 1u);
       const auto coord =
           ReadOperand(coordOp, gMask, ValueType::Float32, instIdx, 1, ctx);
-      const std::string resName = ResExpr(resOp, srv);
-      const std::string sampName = SampExpr(sampOp, samp);
+      const std::string resName = ResExpr(resOp, srv, instIdx, 2, ctx);
+      const std::string sampName = SampExpr(sampOp, samp, instIdx, 3, ctx);
       const uint8_t dstMask = dst.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(dstMask);
       std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Float32, count) + "(");
@@ -510,7 +634,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
                      : "(float)GetRenderTargetSampleCount()";
       } else {
         const auto* srv = ctx.layout.FindSrv(srcOp.Reg());
-        const std::string name = ResExpr(srcOp, srv);
+        const std::string name = ResExpr(srcOp, srv, instIdx, 1, ctx);
         const bool isArr = srv && srv->dim == dxbc::ResourceDim::Texture2DMSArray;
         ctx.Line("{ uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
         ctx.indent++;
@@ -540,7 +664,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         call = "GetRenderTargetSamplePosition(" + idx.code + ")";
       } else {
         const auto* srv = ctx.layout.FindSrv(srcOp.Reg());
-        call = ResExpr(srcOp, srv) + ".GetSamplePosition(" + idx.code + ")";
+        call = ResExpr(srcOp, srv, instIdx, 1, ctx) + ".GetSamplePosition(" + idx.code + ")";
       }
       const uint8_t dstMask = dst.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(dstMask);

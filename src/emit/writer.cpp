@@ -27,13 +27,16 @@ std::string FormatImmediateLane(uint32_t bits, ValueType target,
     case ValueType::Bool:
       return bits != 0 ? "true" : "false";
     case ValueType::Uint32:
-    case ValueType::Min16Uint:
       return FormatUint32(bits);
     case ValueType::Sint32:
-    case ValueType::Min16Int:
       return FormatSint32(bits);
-    case ValueType::Float32:
     case ValueType::Min16Float:
+      return "(min16float)" + FormatFloat32(bits, ctx);
+    case ValueType::Min16Int:
+      return "(min16int)" + FormatSint32(bits);
+    case ValueType::Min16Uint:
+      return "(min16uint)" + FormatUint32(bits);
+    case ValueType::Float32:
     default:
       return FormatFloat32(bits, ctx);
   }
@@ -251,6 +254,12 @@ ValueType BankToValueType(StorageBank b) {
       return ValueType::Sint32;
     case StorageBank::Bool:
       return ValueType::Bool;
+    case StorageBank::Min16Float:
+      return ValueType::Min16Float;
+    case StorageBank::Min16Int:
+      return ValueType::Min16Int;
+    case StorageBank::Min16Uint:
+      return ValueType::Min16Uint;
     case StorageBank::Float32:
     default:
       return ValueType::Float32;
@@ -268,6 +277,15 @@ std::string TempName(uint32_t reg, StorageBank bank) {
       break;
     case StorageBank::Bool:
       s += "_b";
+      break;
+    case StorageBank::Min16Float:
+      s += "_f16";
+      break;
+    case StorageBank::Min16Int:
+      s += "_i16";
+      break;
+    case StorageBank::Min16Uint:
+      s += "_u16";
       break;
     case StorageBank::Float32:
     default:
@@ -331,6 +349,70 @@ TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
     return out;
   }
 
+  // Min16 conversions: asuint/asint/asfloat are illegal directly on min16* in FXC,
+  // so widen to 32-bit before bit-reinterpreting (and bit-reinterpret before narrowing)!
+  auto isMin16 = [](ValueType t) {
+    return t == ValueType::Min16Float || t == ValueType::Min16Int ||
+           t == ValueType::Min16Uint;
+  };
+  if (isMin16(expr.type) || isMin16(target)) {
+    if (target == ValueType::Bool) {
+      out.code = "(" + WrapParens(expr) + " != " +
+                 (expr.type == ValueType::Min16Float ? "0.0" : "0") + ")";
+      out.isAtomic = false;
+      return out;
+    }
+    if (expr.type == ValueType::Bool) {
+      out.code = "(" + WrapParens(expr) + " ? (" +
+                 ScalarTypeName(target) + ")1 : (" +
+                 ScalarTypeName(target) + ")0)";
+      out.isAtomic = false;
+      return out;
+    }
+    // Same-family numeric widen/narrow
+    if ((expr.type == ValueType::Min16Float && target == ValueType::Float32) ||
+        (expr.type == ValueType::Float32 && target == ValueType::Min16Float) ||
+        (expr.type == ValueType::Min16Int && target == ValueType::Sint32) ||
+        (expr.type == ValueType::Sint32 && target == ValueType::Min16Int) ||
+        (expr.type == ValueType::Min16Uint && target == ValueType::Uint32) ||
+        (expr.type == ValueType::Uint32 && target == ValueType::Min16Uint) ||
+        (expr.type == ValueType::Min16Int && target == ValueType::Min16Uint) ||
+        (expr.type == ValueType::Min16Uint && target == ValueType::Min16Int)) {
+      out.code = "((" + VectorTypeName(target, expr.lanes) + ")" +
+                 WrapParens(expr) + ")";
+      out.isAtomic = false;
+      return out;
+    }
+    // Cross-family bit reinterpretation: widen expr to its 32-bit peer first!
+    TypedExpr wide = expr;
+    if (expr.type == ValueType::Min16Float) {
+      wide.type = ValueType::Float32;
+      wide.code = "(" + VectorTypeName(ValueType::Float32, expr.lanes) + ")" + WrapParens(expr);
+      wide.isAtomic = false;
+    } else if (expr.type == ValueType::Min16Int) {
+      wide.type = ValueType::Sint32;
+      wide.code = "(" + VectorTypeName(ValueType::Sint32, expr.lanes) + ")" + WrapParens(expr);
+      wide.isAtomic = false;
+    } else if (expr.type == ValueType::Min16Uint) {
+      wide.type = ValueType::Uint32;
+      wide.code = "(" + VectorTypeName(ValueType::Uint32, expr.lanes) + ")" + WrapParens(expr);
+      wide.isAtomic = false;
+    }
+    const ValueType wideTarget =
+        target == ValueType::Min16Float ? ValueType::Float32
+        : target == ValueType::Min16Int ? ValueType::Sint32
+        : target == ValueType::Min16Uint ? ValueType::Uint32
+                                         : target;
+    TypedExpr bits = Coerce(wide, wideTarget, ctx, safeFloatBits);
+    if (isMin16(target)) {
+      bits.code = "((" + VectorTypeName(target, expr.lanes) + ")" +
+                  WrapParens(bits) + ")";
+      bits.type = target;
+      bits.isAtomic = false;
+    }
+    return bits;
+  }
+
   if (target == ValueType::Float32) {
     if (expr.type == ValueType::Uint32 || expr.type == ValueType::Sint32) {
       if (safeFloatBits) {
@@ -379,6 +461,49 @@ std::string ApplyModifier(const std::string& expr, dxbc::OperandModifier mod,
     default:
       return expr;
   }
+}
+
+std::string FormatResourceAccess(const std::string& baseName,
+                                 const dxbc::Operand& op, uint32_t lowerBound,
+                                 uint32_t upperBound, uint32_t instIdx,
+                                 uint32_t opIdx, EmitContext& ctx) {
+  if (!ctx.shader.IsSm51() || upperBound == lowerBound || op.indexDims < 2) {
+    return baseName;
+  }
+  const auto& idx = op.indices[1];
+  std::string idxCode;
+  if (idx.rep == dxbc::IndexRep::Imm32 || idx.rep == dxbc::IndexRep::Imm64) {
+    const uint64_t adj = idx.imm >= lowerBound ? (idx.imm - lowerBound) : 0u;
+    idxCode = std::to_string(adj) + "u";
+  } else {
+    const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
+    std::string relCode;
+    if (rel.type == dxbc::OperandType::Temp) {
+      const uint8_t lane = rel.SourceLane(0);
+      const StorageBank bank =
+          ctx.PhaseTypes().GetRelUseBank(instIdx, opIdx, 1, lane);
+      TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank),
+                   1, true, false, {}, false};
+      relCode = Coerce(te, ValueType::Uint32, ctx).code;
+    } else {
+      relCode =
+          ReadOperandLane(rel, 0, ValueType::Uint32, instIdx, opIdx, ctx).code;
+    }
+    if (idx.rep == dxbc::IndexRep::Relative) {
+      idxCode = lowerBound == 0
+                    ? relCode
+                    : ("(" + relCode + " - " + std::to_string(lowerBound) + "u)");
+    } else {
+      const uint64_t adj = idx.imm >= lowerBound ? (idx.imm - lowerBound) : 0u;
+      idxCode = adj == 0
+                    ? relCode
+                    : ("(" + relCode + " + " + std::to_string(adj) + "u)");
+    }
+  }
+  if (op.nonUniform) {
+    idxCode = "NonUniformResourceIndex(" + idxCode + ")";
+  }
+  return baseName + "[" + idxCode + "]";
 }
 
 static std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
@@ -479,9 +604,10 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
       const std::string rowIdx = ReadCBufferIndex(op, idxDim, instIdx, opIdx, ctx);
       res.type = ValueType::Float32;
-      if (ctx.shader.IsSm51() && cb && cb->upperBound > cb->lowerBound) {
-        const std::string arrIdx = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
-        res.code = cbName + "[" + arrIdx + "][" + rowIdx + "]." + LaneChar(srcLane);
+      if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
+        res.code = FormatResourceAccess(cbName, op, cb->lowerBound, cb->upperBound,
+                                        instIdx, opIdx, ctx) +
+                   ".d[" + rowIdx + "]." + LaneChar(srcLane);
       } else {
         res.code = cbName + "[" + rowIdx + "]." + LaneChar(srcLane);
       }
@@ -507,7 +633,11 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       const auto* xt = ctx.layout.FindIndexableTemp(op.Reg());
       const std::string rowIdx = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
       res.type = xt ? xt->storageType : ValueType::Float32;
-      res.code = "x" + std::to_string(op.Reg()) + "[" + rowIdx + "]." + LaneChar(srcLane);
+      res.code = "x" + std::to_string(op.Reg()) + "[" + rowIdx + "]";
+      if (!xt || xt->components > 1) {
+        res.code.push_back('.');
+        res.code.push_back(LaneChar(srcLane));
+      }
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -628,7 +758,13 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       const std::string cbName = cb ? cb->name : ("cb" + std::to_string(rangeId));
       const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
       const std::string rowIdx = ReadCBufferIndex(op, idxDim, instIdx, opIdx, ctx);
-      base = cbName + "[" + rowIdx + "]";
+      if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
+        base = FormatResourceAccess(cbName, op, cb->lowerBound, cb->upperBound,
+                                    instIdx, opIdx, ctx) +
+               ".d[" + rowIdx + "]";
+      } else {
+        base = cbName + "[" + rowIdx + "]";
+      }
     } else if (op.type == dxbc::OperandType::ImmediateConstantBuffer) {
       base = "icb[" + ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx) + "]";
       baseType = ctx.layout.icbStorageType;
@@ -639,6 +775,11 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       baseType = xt ? xt->storageType : ValueType::Float32;
     }
     std::string swiz;
+    bool isScalarXt = false;
+    if (op.type == dxbc::OperandType::IndexableTemp) {
+      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg());
+      isScalarXt = xt && xt->components == 1;
+    }
     for (uint8_t c = 0; c < 4; ++c) {
       if ((dstMask & (1u << c)) != 0) swiz.push_back(LaneChar(op.SourceLane(c)));
     }
@@ -646,7 +787,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     res.type = baseType;
     res.lanes = count;
     res.isAtomic = true;
-    res.code = base + "." + swiz;
+    res.code = isScalarXt ? base : (base + "." + swiz);
     res = Coerce(res, expected, ctx);
     if (op.modifier != dxbc::OperandModifier::None) {
       res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -677,6 +818,16 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
 
 TypedExpr FormatFusedComparison(uint32_t defInstIdx, EmitContext& ctx) {
   const auto& inst = ctx.shader.phases[ctx.phaseIdx].insts[defInstIdx];
+  if (inst.opcode == dxbc::Opcode::CheckAccessFullyMapped) {
+    const auto st = ReadOperandLane(inst.operands[1], 0, ValueType::Uint32,
+                                    defInstIdx, 1, ctx);
+    TypedExpr res;
+    res.type = ValueType::Bool;
+    res.lanes = 1;
+    res.isAtomic = true;
+    res.code = "CheckAccessFullyMapped(" + st.code + ")";
+    return res;
+  }
   const char* opStr = "==";
   ValueType cmpType = ValueType::Float32;
   switch (inst.opcode) {
@@ -890,8 +1041,11 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
                              (rhs.type == ValueType::Uint32 ||
                               rhs.type == ValueType::Sint32));
       const auto val = Coerce(rhs, targetType, ctx, safeBits);
-      ctx.Line("x" + std::to_string(dst.Reg()) + "[" + rowIdx + "]." +
-               MaskSuffix(dst.writeMask) + " = " + val.code + ";");
+      std::string lhs = "x" + std::to_string(dst.Reg()) + "[" + rowIdx + "]";
+      if (!xt || xt->components > 1) {
+        lhs += "." + MaskSuffix(dst.writeMask);
+      }
+      ctx.Line(lhs + " = " + val.code + ";");
       return;
     }
     default:

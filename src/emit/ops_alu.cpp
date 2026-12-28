@@ -79,15 +79,88 @@ bool EmitDot(const dxbc::Instruction& inst, uint32_t instIdx, uint8_t dim,
 
 }  // namespace
 
+static ValueType MinPrecToValueType(dxbc::MinPrecision mp, ValueType fallback) {
+  switch (mp) {
+    case dxbc::MinPrecision::Float16:
+    case dxbc::MinPrecision::Float2_8:
+      return ValueType::Min16Float;
+    case dxbc::MinPrecision::Sint16:
+      return ValueType::Min16Int;
+    case dxbc::MinPrecision::Uint16:
+      return ValueType::Min16Uint;
+    default:
+      return fallback;
+  }
+}
+
+static std::string ReadDoublePairExpr(const dxbc::Operand& op, uint8_t pair,
+                                      uint32_t instIdx, uint32_t opIdx,
+                                      EmitContext& ctx) {
+  std::string expr;
+  if (op.type == dxbc::OperandType::Immediate64) {
+    const uint64_t bits = op.imm64[pair & 1u];
+    const uint32_t lo = static_cast<uint32_t>(bits & 0xFFFFFFFFull);
+    const uint32_t hi = static_cast<uint32_t>(bits >> 32);
+    expr = "asdouble(" + FormatUint32(lo) + ", " + FormatUint32(hi) + ")";
+  } else {
+    // Strip operand modifier before reading the two uint32 halves!
+    dxbc::Operand rawOp = op;
+    rawOp.modifier = dxbc::OperandModifier::None;
+    const auto lo = ReadOperandLane(rawOp, static_cast<uint8_t>(pair * 2u),
+                                    ValueType::Uint32, instIdx, opIdx, ctx);
+    const auto hi = ReadOperandLane(rawOp, static_cast<uint8_t>(pair * 2u + 1u),
+                                    ValueType::Uint32, instIdx, opIdx, ctx);
+    expr = "asdouble(" + lo.code + ", " + hi.code + ")";
+  }
+  switch (op.modifier) {
+    case dxbc::OperandModifier::Neg:
+      return "(-" + expr + ")";
+    case dxbc::OperandModifier::Abs:
+      return "abs(" + expr + ")";
+    case dxbc::OperandModifier::AbsNeg:
+      return "(-abs(" + expr + "))";
+    default:
+      return expr;
+  }
+}
+
 bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx) {
   using Op = dxbc::Opcode;
   const auto& dst = inst.operands[0];
   const uint8_t mask = dst.writeMask & 0xFu;
   const uint8_t count = MaskLaneCount(mask);
+  const ValueType fType = MinPrecToValueType(dst.minPrecision, ValueType::Float32);
+  const ValueType sType = MinPrecToValueType(dst.minPrecision, ValueType::Sint32);
+  const ValueType uType = MinPrecToValueType(dst.minPrecision, ValueType::Uint32);
 
   switch (inst.opcode) {
     case Op::Mov: {
+      // Handle min16 precision narrowing/widening cleanly.
+      if (dst.minPrecision != dxbc::MinPrecision::Default ||
+          inst.operands[1].minPrecision != dxbc::MinPrecision::Default) {
+        const ValueType srcT =
+            MinPrecToValueType(inst.operands[1].minPrecision,
+                               dst.minPrecision == dxbc::MinPrecision::Sint16
+                                   ? ValueType::Sint32
+                               : dst.minPrecision == dxbc::MinPrecision::Uint16
+                                   ? ValueType::Uint32
+                                   : ValueType::Float32);
+        const ValueType dstT = MinPrecToValueType(dst.minPrecision, srcT);
+        auto src = ReadOperand(inst.operands[1], mask, srcT, instIdx, 1, ctx);
+        if (dst.minPrecision == dxbc::MinPrecision::Default) {
+          // Widening min16* -> def32
+          const ValueType wideT =
+              srcT == ValueType::Min16Int ? ValueType::Sint32
+              : srcT == ValueType::Min16Uint ? ValueType::Uint32
+                                             : ValueType::Float32;
+          src = Coerce(src, wideT, ctx);
+        } else {
+          src = Coerce(src, dstT, ctx);
+        }
+        WriteOperand(dst, src, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+        return true;
+      }
       // Determine desired read type matching destination storage to avoid
       // redundant asuint/asfloat casts on pure moves!
       ValueType readType = ValueType::Unknown;
@@ -123,6 +196,10 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       } else if (dst.type == dxbc::OperandType::OutputCoverageMask ||
                  dst.type == dxbc::OperandType::OutputStencilRef) {
         readType = ValueType::Uint32;
+      } else if (dst.type == dxbc::OperandType::IndexableTemp) {
+        if (const auto* xt = ctx.layout.FindIndexableTemp(dst.Reg())) {
+          readType = xt->storageType;
+        }
       }
       if (readType == ValueType::Unknown) readType = ValueType::Float32;
       const auto src = ReadOperand(inst.operands[1], mask, readType, instIdx, 1, ctx);
@@ -132,8 +209,9 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
 
     case Op::MovC: {
       const auto& pt = ctx.PhaseTypes();
-      ValueType dataType = ValueType::Float32;
-      if (dst.type == dxbc::OperandType::Temp && count > 0) {
+      ValueType dataType = MinPrecToValueType(dst.minPrecision, ValueType::Float32);
+      if (dst.minPrecision == dxbc::MinPrecision::Default &&
+          dst.type == dxbc::OperandType::Temp && count > 0) {
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) != 0) {
             dataType = BankToValueType(pt.GetDefBank(instIdx, 0, c));
@@ -189,21 +267,21 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       return true;
     }
 
-    // Float binary / ternary ops
+    // Float binary / ternary ops (precision-aware for min16float)
     case Op::Add:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", ValueType::Float32, ctx), ValueType::Float32, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
     case Op::Mul:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "*", ValueType::Float32, ctx), ValueType::Float32, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "*", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
     case Op::Div:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "/", ValueType::Float32, ctx), ValueType::Float32, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "/", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
     case Op::Mad: {
-      const auto a = ReadOperand(inst.operands[1], mask, ValueType::Float32, instIdx, 1, ctx);
-      const auto b = ReadOperand(inst.operands[2], mask, ValueType::Float32, instIdx, 2, ctx);
-      const auto c = ReadOperand(inst.operands[3], mask, ValueType::Float32, instIdx, 3, ctx);
-      TypedExpr res{"mad(" + a.code + ", " + b.code + ", " + c.code + ")", ValueType::Float32, count, true, false, {}, false};
+      const auto a = ReadOperand(inst.operands[1], mask, fType, instIdx, 1, ctx);
+      const auto b = ReadOperand(inst.operands[2], mask, fType, instIdx, 2, ctx);
+      const auto c = ReadOperand(inst.operands[3], mask, fType, instIdx, 3, ctx);
+      TypedExpr res{"mad(" + a.code + ", " + b.code + ", " + c.code + ")", fType, count, true, false, {}, false};
       WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
     }
@@ -214,39 +292,39 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::Dp4:
       return EmitDot(inst, instIdx, 4, ctx);
     case Op::Min:
-      return EmitCall2(inst, instIdx, "min", ValueType::Float32, ctx);
+      return EmitCall2(inst, instIdx, "min", fType, ctx);
     case Op::Max:
-      return EmitCall2(inst, instIdx, "max", ValueType::Float32, ctx);
+      return EmitCall2(inst, instIdx, "max", fType, ctx);
     case Op::Rcp:
-      return EmitCall1(inst, instIdx, "rcp", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "rcp", fType, fType, ctx);
     case Op::Rsq:
-      return EmitCall1(inst, instIdx, "rsqrt", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "rsqrt", fType, fType, ctx);
     case Op::Sqrt:
-      return EmitCall1(inst, instIdx, "sqrt", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "sqrt", fType, fType, ctx);
     case Op::Exp:
-      return EmitCall1(inst, instIdx, "exp2", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "exp2", fType, fType, ctx);
     case Op::Log:
-      return EmitCall1(inst, instIdx, "log2", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "log2", fType, fType, ctx);
     case Op::Frc:
-      return EmitCall1(inst, instIdx, "frac", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "frac", fType, fType, ctx);
     case Op::RoundNe:
-      return EmitCall1(inst, instIdx, "round", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "round", fType, fType, ctx);
     case Op::RoundNi:
-      return EmitCall1(inst, instIdx, "floor", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "floor", fType, fType, ctx);
     case Op::RoundPi:
-      return EmitCall1(inst, instIdx, "ceil", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "ceil", fType, fType, ctx);
     case Op::RoundZ:
-      return EmitCall1(inst, instIdx, "trunc", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "trunc", fType, fType, ctx);
     case Op::DerivRtx:
     case Op::DerivRtxCoarse:
-      return EmitCall1(inst, instIdx, "ddx_coarse", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "ddx_coarse", fType, fType, ctx);
     case Op::DerivRtxFine:
-      return EmitCall1(inst, instIdx, "ddx_fine", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "ddx_fine", fType, fType, ctx);
     case Op::DerivRty:
     case Op::DerivRtyCoarse:
-      return EmitCall1(inst, instIdx, "ddy_coarse", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "ddy_coarse", fType, fType, ctx);
     case Op::DerivRtyFine:
-      return EmitCall1(inst, instIdx, "ddy_fine", ValueType::Float32, ValueType::Float32, ctx);
+      return EmitCall1(inst, instIdx, "ddy_fine", fType, fType, ctx);
 
     case Op::SinCos: {
       const auto& d0 = inst.operands[0];
@@ -322,6 +400,10 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
         case Op::ULt: opStr = "<";  cmpType = ValueType::Uint32; break;
         default: break;
       }
+      const auto cmpMp = inst.operands[1].minPrecision != dxbc::MinPrecision::Default
+                             ? inst.operands[1].minPrecision
+                             : inst.operands[2].minPrecision;
+      cmpType = MinPrecToValueType(cmpMp, cmpType);
       const auto a = ReadOperand(inst.operands[1], mask, cmpType, instIdx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, cmpType, instIdx, 2, ctx);
       TypedExpr res{WrapParens(a) + " " + opStr + " " + WrapParens(b),
@@ -330,61 +412,70 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       return true;
     }
 
-    // Integer / bitwise ops
+    case Op::CheckAccessFullyMapped: {
+      const auto st =
+          ReadOperandLane(inst.operands[1], 0, ValueType::Uint32, instIdx, 1, ctx);
+      TypedExpr res{"CheckAccessFullyMapped(" + st.code + ")",
+                    ValueType::Bool, count, true, false, {}, false};
+      WriteOperand(dst, res, instIdx, 0, false, inst.preciseMask, ctx);
+      return true;
+    }
+
+    // Integer / bitwise ops (precision-aware for min16int/min16uint)
     case Op::IAdd:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", ValueType::Sint32, ctx), ValueType::Sint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", sType, ctx), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     case Op::IMad: {
-      const auto a = ReadOperand(inst.operands[1], mask, ValueType::Sint32, instIdx, 1, ctx);
-      const auto b = ReadOperand(inst.operands[2], mask, ValueType::Sint32, instIdx, 2, ctx);
-      const auto c = ReadOperand(inst.operands[3], mask, ValueType::Sint32, instIdx, 3, ctx);
-      TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), ValueType::Sint32, count, false, false, {}, false};
+      const auto a = ReadOperand(inst.operands[1], mask, sType, instIdx, 1, ctx);
+      const auto b = ReadOperand(inst.operands[2], mask, sType, instIdx, 2, ctx);
+      const auto c = ReadOperand(inst.operands[3], mask, sType, instIdx, 3, ctx);
+      TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), sType, count, false, false, {}, false};
       WriteOperand(dst, res, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     }
     case Op::UMad: {
-      const auto a = ReadOperand(inst.operands[1], mask, ValueType::Uint32, instIdx, 1, ctx);
-      const auto b = ReadOperand(inst.operands[2], mask, ValueType::Uint32, instIdx, 2, ctx);
-      const auto c = ReadOperand(inst.operands[3], mask, ValueType::Uint32, instIdx, 3, ctx);
-      TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), ValueType::Uint32, count, false, false, {}, false};
+      const auto a = ReadOperand(inst.operands[1], mask, uType, instIdx, 1, ctx);
+      const auto b = ReadOperand(inst.operands[2], mask, uType, instIdx, 2, ctx);
+      const auto c = ReadOperand(inst.operands[3], mask, uType, instIdx, 3, ctx);
+      TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), uType, count, false, false, {}, false};
       WriteOperand(dst, res, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     }
     case Op::IMin:
-      return EmitCall2(inst, instIdx, "min", ValueType::Sint32, ctx);
+      return EmitCall2(inst, instIdx, "min", sType, ctx);
     case Op::IMax:
-      return EmitCall2(inst, instIdx, "max", ValueType::Sint32, ctx);
+      return EmitCall2(inst, instIdx, "max", sType, ctx);
     case Op::UMin:
-      return EmitCall2(inst, instIdx, "min", ValueType::Uint32, ctx);
+      return EmitCall2(inst, instIdx, "min", uType, ctx);
     case Op::UMax:
-      return EmitCall2(inst, instIdx, "max", ValueType::Uint32, ctx);
+      return EmitCall2(inst, instIdx, "max", uType, ctx);
     case Op::INeg: {
-      const auto a = ReadOperand(inst.operands[1], mask, ValueType::Sint32, instIdx, 1, ctx);
-      WriteOperand(dst, {"-" + WrapParens(a), ValueType::Sint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      const auto a = ReadOperand(inst.operands[1], mask, sType, instIdx, 1, ctx);
+      WriteOperand(dst, {"-" + WrapParens(a), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     }
     case Op::And:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "&", ValueType::Uint32, ctx), ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "&", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     case Op::Or:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "|", ValueType::Uint32, ctx), ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "|", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     case Op::Xor:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "^", ValueType::Uint32, ctx), ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "^", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     case Op::Not: {
-      const auto a = ReadOperand(inst.operands[1], mask, ValueType::Uint32, instIdx, 1, ctx);
-      WriteOperand(dst, {"~" + WrapParens(a), ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      const auto a = ReadOperand(inst.operands[1], mask, uType, instIdx, 1, ctx);
+      WriteOperand(dst, {"~" + WrapParens(a), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     }
     case Op::IShl:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "<<", ValueType::Uint32, ctx, true), ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "<<", uType, ctx, true), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     case Op::UShr:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", ValueType::Uint32, ctx, true), ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", uType, ctx, true), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     case Op::IShr:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", ValueType::Sint32, ctx, true), ValueType::Sint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", sType, ctx, true), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
 
     case Op::IMul:
@@ -635,6 +726,36 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       if (count > 1) expr.push_back(')');
       WriteOperand(dst, {expr, ValueType::Float32, count, true, false, {}, false},
                    instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      return true;
+    }
+
+    case Op::DAdd:
+    case Op::DMul: {
+      const char* opStr = (inst.opcode == Op::DAdd) ? " + " : " * ";
+      const bool isPrecise = (inst.preciseMask != 0);
+      const std::string pfx = isPrecise ? "precise " : "";
+      const bool doLo = (mask & 0x3u) == 0x3u;
+      const bool doHi = (mask & 0xCu) == 0xCu;
+      const uint8_t pairs = static_cast<uint8_t>((doLo ? 1 : 0) + (doHi ? 1 : 0));
+      ctx.Line("{");
+      ctx.indent++;
+      uint8_t p = 0;
+      for (uint8_t slot = 0; slot < 2; ++slot) {
+        if ((slot == 0 && !doLo) || (slot == 1 && !doHi)) continue;
+        const std::string a = ReadDoublePairExpr(inst.operands[1], slot, instIdx, 1, ctx);
+        const std::string b = ReadDoublePairExpr(inst.operands[2], slot, instIdx, 2, ctx);
+        const std::string si = std::to_string(p);
+        ctx.Line(pfx + "double _dr" + si + " = " + a + opStr + b + ";");
+        ctx.Line(pfx + "uint _dl" + si + ", _dh" + si + "; asuint(_dr" + si + ", _dl" + si + ", _dh" + si + ");");
+        ++p;
+      }
+      if (pairs == 2) {
+        WriteOperand(dst, {"uint4(_dl0, _dh0, _dl1, _dh1)", ValueType::Uint32, 4, true, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      } else {
+        WriteOperand(dst, {"uint2(_dl0, _dh0)", ValueType::Uint32, 2, true, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
+      ctx.indent--;
+      ctx.Line("}");
       return true;
     }
 

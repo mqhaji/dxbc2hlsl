@@ -13,7 +13,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
 }
 
 void EmitReturnStmt(EmitContext& ctx) {
-  ctx.Line(ctx.returnsStruct ? "return o;" : "return;");
+  ctx.Line((ctx.returnsStruct && !ctx.inSubroutine) ? "return o;" : "return;");
 }
 
 }  // namespace
@@ -92,6 +92,13 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
       EmitReturnStmt(ctx);
       ctx.indent--;
       ctx.Line("}");
+      return true;
+    case Op::Call:
+      ctx.Line("sub_l" + std::to_string(inst.operands[0].Reg()) + "();");
+      return true;
+    case Op::CallC:
+      ctx.Line("if (" + FormatBoolCond(inst, instIdx, ctx) + ") sub_l" +
+               std::to_string(inst.operands[1].Reg()) + "();");
       return true;
     case Op::Abort:
       ctx.Line("/* abort */");

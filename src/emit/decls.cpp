@@ -355,6 +355,74 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
     out += "};\n\n";
   }
 
+  auto emitTempDecls = [&](const char* prefix, const char* indentStr) {
+    const auto& pt = ctx.PhaseTypes();
+    static constexpr StorageBank kBanks[7] = {
+        StorageBank::Float32,    StorageBank::Uint32,     StorageBank::Sint32,
+        StorageBank::Bool,       StorageBank::Min16Float, StorageBank::Min16Int,
+        StorageBank::Min16Uint};
+    for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
+      for (StorageBank b : kBanks) {
+        if (!pt.IsTempBankUsed(r, b)) continue;
+        std::string decl = indentStr;
+        decl += prefix;
+        if (pt.IsTempBankPrecise(r, b)) decl += "precise ";
+        const std::string vt = VectorTypeName(BankToValueType(b), 4);
+        decl += vt + " " + TempName(r, b) + " = (" + vt + ")0;\n";
+        out += decl;
+      }
+    }
+    for (const auto& xt : ctx.layout.indexableTemps) {
+      const std::string t =
+          VectorTypeName(xt.storageType, static_cast<uint8_t>(xt.components));
+      out += std::string(indentStr) + prefix + t + " x" +
+             std::to_string(xt.reg) + "[" + std::to_string(xt.count) +
+             "] = (" + t + "[" + std::to_string(xt.count) + "])0;\n";
+    }
+  };
+
+  // Emit static globals + subroutine forward decls if the phase has Label/Call.
+  if (ctx.hasSubroutines) {
+    if (ctx.returnsStruct) out += "static PSOut o;\n";
+    if (!isCs) {
+      for (const auto& f : ctx.sigs.inputs) {
+        out += "static " + FormatSigType(f) + " " + f.fieldName +
+               (f.isArray1 ? "[1]" : "") + ";\n";
+      }
+      if (HasSysValInput(ctx.shader, dxbc::OperandType::InputPrimitiveId)) {
+        out += "static uint vPrim;\n";
+      }
+      if (HasSysValInput(ctx.shader, dxbc::OperandType::InputCoverageMask)) {
+        out += "static uint vCoverage;\n";
+      }
+      if (HasSysValInput(ctx.shader, dxbc::OperandType::InnerCoverage)) {
+        out += "static uint vInnerCoverage;\n";
+      }
+    } else {
+      if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadId)) {
+        out += "static uint3 vThreadID;\n";
+      }
+      if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadGroupId)) {
+        out += "static uint3 vThreadGroupID;\n";
+      }
+      if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadIdInGroup)) {
+        out += "static uint3 vThreadIDInGroup;\n";
+      }
+      if (HasSysValInput(ctx.shader,
+                         dxbc::OperandType::InputThreadIdInGroupFlattened)) {
+        out += "static uint vThreadIDInGroupFlattened;\n";
+      }
+    }
+    emitTempDecls("static ", "");
+    for (const auto& inst : ctx.shader.phases[ctx.phaseIdx].insts) {
+      if (inst.opcode == dxbc::Opcode::Label && inst.numOperands > 0) {
+        out += "void sub_l" + std::to_string(inst.operands[0].Reg()) + "();\n";
+      }
+    }
+    out.push_back('\n');
+    return;
+  }
+
   // 8. Entry point attributes & signature
   if (isCs) {
     out += "[numthreads(" + std::to_string(ctx.shader.threadGroupSize[0]) +
@@ -404,6 +472,13 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
       }
       if (!already) addParam("uint vCoverage : SV_Coverage");
     }
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InnerCoverage)) {
+      bool already = false;
+      for (const auto& f : ctx.sigs.inputs) {
+        if (f.sysVal == dxbc::SystemValue::InnerCoverage) already = true;
+      }
+      if (!already) addParam("uint vInnerCoverage : SV_InnerCoverage");
+    }
   } else {
     if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadId)) {
       addParam("uint3 vThreadID : SV_DispatchThreadID");
@@ -425,31 +500,8 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
     out += "  PSOut o = (PSOut)0;\n";
   }
 
-  // 9. Local typed temp declarations (ONLY declare banks actually used!)
-  const auto& pt = ctx.PhaseTypes();
-  for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
-    const StorageBank banks[4] = {StorageBank::Float32, StorageBank::Uint32,
-                                  StorageBank::Sint32, StorageBank::Bool};
-    for (StorageBank b : banks) {
-      if (!pt.IsTempBankUsed(r, b)) continue;
-      std::string decl = "  ";
-      if (pt.IsTempBankPrecise(r, b) && b == StorageBank::Float32) {
-        decl += "precise ";
-      }
-      decl += VectorTypeName(BankToValueType(b), 4) + " " + TempName(r, b) +
-              " = (" + VectorTypeName(BankToValueType(b), 4) + ")0;\n";
-      out += decl;
-    }
-  }
-
-  // 10. Indexable temps (xN)
-  for (const auto& xt : ctx.layout.indexableTemps) {
-    const std::string t =
-        VectorTypeName(xt.storageType, static_cast<uint8_t>(xt.components));
-    out += "  " + t + " x" + std::to_string(xt.reg) + "[" +
-           std::to_string(xt.count) + "] = (" + t + "[" +
-           std::to_string(xt.count) + "])0;\n";
-  }
+  // 9. Local typed temp declarations + 10. Indexable temps (xN)
+  emitTempDecls("", "  ");
 }
 
 }  // namespace dxbc2hlsl::emit
