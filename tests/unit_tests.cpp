@@ -1477,6 +1477,228 @@ void TestWave5BroadcastCoordParenAndRdef() {
   CHECK(hlsl.find("mad(-v_pos.x, mScale, mBias)") != std::string::npos);
 }
 
+void TestWave6InstructionCollapses() {
+  using namespace dxbc2hlsl;
+  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t s0 = 0, uint8_t s1 = 1, uint8_t s2 = 2, uint8_t s3 = 3) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    if (isSrc) {
+      op.selMode = dxbc::OperandSelectionMode::Swizzle;
+      op.swizzle[0] = s0; op.swizzle[1] = s1; op.swizzle[2] = s2; op.swizzle[3] = s3;
+    } else {
+      op.selMode = dxbc::OperandSelectionMode::Mask;
+      op.writeMask = mask;
+    }
+    return op;
+  };
+  auto makeTempS1 = [&](uint32_t reg, uint8_t lane) {
+    auto op = makeTemp(reg, 0, true, lane, lane, lane, lane);
+    op.selMode = dxbc::OperandSelectionMode::Select1;
+    return op;
+  };
+  auto makeCb = [](uint32_t row, uint8_t s0 = 0, uint8_t s1 = 1, uint8_t s2 = 2, uint8_t s3 = 3) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::ConstantBuffer;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.swizzle[0] = s0; op.swizzle[1] = s1; op.swizzle[2] = s2; op.swizzle[3] = s3;
+    op.indexDims = 2;
+    op.indices[0].imm = 0;
+    op.indices[1].imm = row;
+    return op;
+  };
+  auto makeImm = [](uint32_t bits) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = bits;
+    return op;
+  };
+  auto makeOut = [](uint32_t reg, uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Output;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Mask;
+    op.writeMask = mask;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto emitFrom = [&](const std::vector<dxbc::Instruction>& insts, Mode mode,
+                      uint32_t numOuts = 1, uint32_t numTemps = 8) {
+    dxbc::DecodedShader sh;
+    sh.stage = dxbc::ShaderStage::Pixel;
+    sh.major = 5; sh.minor = 0; sh.tempCount = numTemps;
+    dxbc::Phase ph; ph.tempCount = numTemps;
+    dxbc::Declaration dcb;
+    dcb.opcode = dxbc::Opcode::DclConstantBuffer; dcb.cbVec4Size = 8; dcb.numOperands = 1;
+    dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+    dcb.operands[0].indexDims = 2; dcb.operands[0].indices[0].imm = 0; dcb.operands[0].indices[1].imm = 8;
+    ph.decls.push_back(dcb);
+    ph.insts = insts;
+    sh.phases.push_back(ph);
+    std::vector<dxbc::SignatureElement> osgn;
+    for (uint32_t i = 0; i < numOuts; ++i) {
+      dxbc::SignatureElement so;
+      so.semanticName = "SV_Target"; so.semanticIndex = i;
+      so.systemValue = dxbc::SystemValue::Target;
+      so.componentType = dxbc::RegisterComponentType::Float32;
+      so.reg = i; so.mask = 0xF;
+      osgn.push_back(so);
+    }
+    dxbc::ReflectionInfo rdef;
+    const auto layout = analysis::BuildShaderLayout(sh, rdef);
+    const auto sigs = analysis::BuildSignatureLayout(sh, {}, osgn, {}, mode, &layout);
+    const auto types = analysis::AnalyzeTypes(sh, layout, sigs, mode);
+    dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = mode;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(sh, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    return hlsl;
+  };
+
+  // 1. Saturate (in-place max -> min)
+  {
+    dxbc::Instruction mx; mx.opcode = dxbc::Opcode::Max; mx.numOperands = 3;
+    mx.operands[0] = makeTemp(0, 1); mx.operands[1] = makeCb(0, 0, 0, 0, 0); mx.operands[2] = makeImm(0u);
+    dxbc::Instruction mn; mn.opcode = dxbc::Opcode::Min; mn.numOperands = 3;
+    mn.operands[0] = makeOut(0, 1); mn.operands[1] = makeTempS1(0, 0); mn.operands[2] = makeImm(0x3F800000u);
+    const auto h = emitFrom({mx, mn}, Mode::Readable);
+    CHECK(h.find("saturate(cb0[0].x)") != std::string::npos);
+    // Negative test: Mode::Exact must NOT collapse
+    const auto hex = emitFrom({mx, mn}, Mode::Exact);
+    CHECK(hex.find("saturate(") == std::string::npos);
+  }
+  // 2. Negative test: max(min(x, 1.0), 0.0) must NOT collapse to saturate!
+  {
+    dxbc::Instruction mn; mn.opcode = dxbc::Opcode::Min; mn.numOperands = 3;
+    mn.operands[0] = makeTemp(0, 1); mn.operands[1] = makeCb(0, 0, 0, 0, 0); mn.operands[2] = makeImm(0x3F800000u);
+    dxbc::Instruction mx; mx.opcode = dxbc::Opcode::Max; mx.numOperands = 3;
+    mx.operands[0] = makeOut(0, 1); mx.operands[1] = makeTempS1(0, 0); mx.operands[2] = makeImm(0u);
+    const auto h = emitFrom({mn, mx}, Mode::Readable);
+    CHECK(h.find("saturate(") == std::string::npos && h.find("clamp(") == std::string::npos);
+  }
+  // 3. Clamp
+  {
+    dxbc::Instruction mx; mx.opcode = dxbc::Opcode::Max; mx.numOperands = 3;
+    mx.operands[0] = makeTemp(0, 15); mx.operands[1] = makeCb(0); mx.operands[2] = makeCb(1);
+    dxbc::Instruction mn; mn.opcode = dxbc::Opcode::Min; mn.numOperands = 3;
+    mn.operands[0] = makeOut(0, 15); mn.operands[1] = makeTemp(0, 0, true); mn.operands[2] = makeCb(2);
+    const auto h = emitFrom({mx, mn}, Mode::Readable);
+    CHECK(h.find("clamp(cb0[0].xyzw, cb0[1].xyzw, cb0[2].xyzw)") != std::string::npos);
+  }
+  // 4. Pow
+  {
+    dxbc::Instruction lg; lg.opcode = dxbc::Opcode::Log; lg.numOperands = 2;
+    lg.operands[0] = makeTemp(0, 7); lg.operands[1] = makeCb(0);
+    dxbc::Instruction ml; ml.opcode = dxbc::Opcode::Mul; ml.numOperands = 3;
+    ml.operands[0] = makeTemp(0, 7); ml.operands[1] = makeTemp(0, 0, true); ml.operands[2] = makeCb(1);
+    dxbc::Instruction ex; ex.opcode = dxbc::Opcode::Exp; ex.numOperands = 2;
+    ex.operands[0] = makeOut(0, 7); ex.operands[1] = makeTemp(0, 0, true);
+    const auto h = emitFrom({lg, ml, ex}, Mode::Readable);
+    CHECK(h.find("pow(cb0[0].xyz, cb0[1].xyz)") != std::string::npos);
+  }
+  // 5. Lerp
+  {
+    dxbc::Instruction ad; ad.opcode = dxbc::Opcode::Add; ad.numOperands = 3;
+    ad.operands[0] = makeTemp(0, 15);
+    ad.operands[1] = makeCb(0); ad.operands[1].modifier = dxbc::OperandModifier::Neg;
+    ad.operands[2] = makeCb(1);
+    dxbc::Instruction md; md.opcode = dxbc::Opcode::Mad; md.numOperands = 4;
+    md.operands[0] = makeOut(0, 15);
+    md.operands[1] = makeCb(2, 0, 0, 0, 0);
+    md.operands[2] = makeTemp(0, 0, true);
+    md.operands[3] = makeCb(0);
+    const auto h = emitFrom({ad, md}, Mode::Readable);
+    CHECK(h.find("lerp(cb0[0].xyzw, cb0[1].xyzw, cb0[2].xxxx)") != std::string::npos);
+  }
+  // 6. Negative test: lerp where c comes from Mul (MadNeedsPrecise) must NOT collapse
+  {
+    dxbc::Instruction mulA; mulA.opcode = dxbc::Opcode::Mul; mulA.numOperands = 3;
+    mulA.operands[0] = makeTemp(1, 1); mulA.operands[1] = makeCb(0, 0, 0, 0, 0); mulA.operands[2] = makeCb(1, 0, 0, 0, 0);
+    dxbc::Instruction ad; ad.opcode = dxbc::Opcode::Add; ad.numOperands = 3;
+    ad.operands[0] = makeTemp(0, 1);
+    ad.operands[1] = makeTempS1(1, 0); ad.operands[1].modifier = dxbc::OperandModifier::Neg;
+    ad.operands[2] = makeCb(2, 0, 0, 0, 0);
+    dxbc::Instruction md; md.opcode = dxbc::Opcode::Mad; md.numOperands = 4;
+    md.operands[0] = makeOut(0, 1);
+    md.operands[1] = makeCb(3, 0, 0, 0, 0);
+    md.operands[2] = makeTempS1(0, 0);
+    md.operands[3] = makeTempS1(1, 0);
+    const auto h = emitFrom({mulA, ad, md}, Mode::Readable);
+    CHECK(h.find("lerp(") == std::string::npos);
+  }
+  // 7. Length & Distance
+  {
+    dxbc::Instruction dp; dp.opcode = dxbc::Opcode::Dp3; dp.numOperands = 3;
+    dp.operands[0] = makeTemp(0, 1); dp.operands[1] = makeCb(0); dp.operands[2] = makeCb(0);
+    dxbc::Instruction sq; sq.opcode = dxbc::Opcode::Sqrt; sq.numOperands = 2;
+    sq.operands[0] = makeOut(0, 1); sq.operands[1] = makeTempS1(0, 0);
+    const auto h = emitFrom({dp, sq}, Mode::Readable);
+    CHECK(h.find("length(cb0[0].xyz)") != std::string::npos);
+
+    dxbc::Instruction ad; ad.opcode = dxbc::Opcode::Add; ad.numOperands = 3;
+    ad.operands[0] = makeTemp(1, 7); ad.operands[1] = makeCb(0);
+    ad.operands[2] = makeCb(1); ad.operands[2].modifier = dxbc::OperandModifier::Neg;
+    dp.operands[1] = makeTemp(1, 0, true); dp.operands[2] = makeTemp(1, 0, true);
+    const auto hd = emitFrom({ad, dp, sq}, Mode::Readable);
+    CHECK(hd.find("distance(cb0[0].xyz, cb0[1].xyz)") != std::string::npos);
+  }
+  // 8. Normalize
+  {
+    dxbc::Instruction dp; dp.opcode = dxbc::Opcode::Dp3; dp.numOperands = 3;
+    dp.operands[0] = makeTemp(0, 1); dp.operands[1] = makeCb(0); dp.operands[2] = makeCb(0);
+    dxbc::Instruction rq; rq.opcode = dxbc::Opcode::Rsq; rq.numOperands = 2;
+    rq.operands[0] = makeTemp(0, 1); rq.operands[1] = makeTempS1(0, 0);
+    dxbc::Instruction ml; ml.opcode = dxbc::Opcode::Mul; ml.numOperands = 3;
+    ml.operands[0] = makeOut(0, 7); ml.operands[1] = makeTempS1(0, 0); ml.operands[2] = makeCb(0);
+    const auto h = emitFrom({dp, rq, ml}, Mode::Readable);
+    CHECK(h.find("normalize(cb0[0].xyz)") != std::string::npos);
+  }
+  // 9. Step
+  {
+    dxbc::Instruction ge; ge.opcode = dxbc::Opcode::Ge; ge.numOperands = 3;
+    ge.operands[0] = makeTemp(0, 15); ge.operands[1] = makeCb(1); ge.operands[2] = makeCb(0);
+    dxbc::Instruction an; an.opcode = dxbc::Opcode::And; an.numOperands = 3;
+    an.operands[0] = makeOut(0, 15); an.operands[1] = makeTemp(0, 0, true); an.operands[2] = makeImm(0x3F800000u);
+    const auto h = emitFrom({ge, an}, Mode::Readable);
+    CHECK(h.find("step(cb0[0].xyzw, cb0[1].xyzw)") != std::string::npos);
+  }
+  // 10. Smoothstep (7-op FXC pattern)
+  {
+    dxbc::Instruction i0; i0.opcode = dxbc::Opcode::Add; i0.numOperands = 3;
+    i0.operands[0] = makeTemp(0, 15); i0.operands[1] = makeCb(0); i0.operands[1].modifier = dxbc::OperandModifier::Neg; i0.operands[2] = makeCb(1);
+    dxbc::Instruction i1; i1.opcode = dxbc::Opcode::Div; i1.numOperands = 3;
+    i1.operands[0] = makeTemp(0, 15); i1.operands[1] = makeImm(0x3F800000u); i1.operands[2] = makeTemp(0, 0, true);
+    dxbc::Instruction i2; i2.opcode = dxbc::Opcode::Add; i2.numOperands = 3;
+    i2.operands[0] = makeTemp(1, 15); i2.operands[1] = makeCb(0); i2.operands[1].modifier = dxbc::OperandModifier::Neg; i2.operands[2] = makeCb(2);
+    dxbc::Instruction i3; i3.opcode = dxbc::Opcode::Mul; i3.saturate = true; i3.numOperands = 3;
+    i3.operands[0] = makeTemp(0, 15); i3.operands[1] = makeTemp(0, 0, true); i3.operands[2] = makeTemp(1, 0, true);
+    dxbc::Instruction i4; i4.opcode = dxbc::Opcode::Mad; i4.numOperands = 4;
+    i4.operands[0] = makeTemp(1, 15); i4.operands[1] = makeTemp(0, 0, true); i4.operands[2] = makeImm(0xC0000000u); i4.operands[3] = makeImm(0x40400000u);
+    dxbc::Instruction i5; i5.opcode = dxbc::Opcode::Mul; i5.numOperands = 3;
+    i5.operands[0] = makeTemp(0, 15); i5.operands[1] = makeTemp(0, 0, true); i5.operands[2] = makeTemp(0, 0, true);
+    dxbc::Instruction i6; i6.opcode = dxbc::Opcode::Mul; i6.numOperands = 3;
+    i6.operands[0] = makeOut(0, 15); i6.operands[1] = makeTemp(0, 0, true); i6.operands[2] = makeTemp(1, 0, true);
+    const auto h = emitFrom({i0, i1, i2, i3, i4, i5, i6}, Mode::Readable);
+    CHECK(h.find("smoothstep(cb0[0].xyzw, cb0[1].xyzw, cb0[2].xyzw)") != std::string::npos);
+  }
+  // 11. Negative test: intermediate with extra live use must NOT collapse
+  {
+    dxbc::Instruction mx; mx.opcode = dxbc::Opcode::Max; mx.numOperands = 3;
+    mx.operands[0] = makeTemp(0, 1); mx.operands[1] = makeCb(0, 0, 0, 0, 0); mx.operands[2] = makeImm(0u);
+    dxbc::Instruction live; live.opcode = dxbc::Opcode::Mov; live.numOperands = 2;
+    live.operands[0] = makeOut(1, 1); live.operands[1] = makeTempS1(0, 0);
+    dxbc::Instruction mn; mn.opcode = dxbc::Opcode::Min; mn.numOperands = 3;
+    mn.operands[0] = makeOut(0, 1); mn.operands[1] = makeTempS1(0, 0); mn.operands[2] = makeImm(0x3F800000u);
+    const auto h = emitFrom({mx, live, mn}, Mode::Readable, 2);
+    CHECK(h.find("saturate(") == std::string::npos);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1499,6 +1721,7 @@ int main() {
   TestWave3SdbgExtractInspectAndCAbi();
   TestWave4PerfLookupsAndPolish();
   TestWave5BroadcastCoordParenAndRdef();
+  TestWave6InstructionCollapses();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

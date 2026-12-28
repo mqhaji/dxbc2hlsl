@@ -1,5 +1,6 @@
 #pragma once
 
+#include "analysis/collapse.h"
 #include "analysis/resources.h"
 #include "analysis/signatures.h"
 #include "dxbc/decoder.h"
@@ -50,6 +51,10 @@ struct PhaseTypeInfo {
   // Per-instruction flag: Op::Mad requires `precise` temp guard to avoid
   // driver/hardware FFMA reassociation against preceding mul/mad or phis.
   std::vector<uint8_t> madNeedsPrecise;
+
+  // Multi-instruction bit-exact intrinsic collapses (Mode::Readable only).
+  std::vector<uint8_t> hasCollapse;
+  std::unordered_map<uint32_t, CollapsedOp> collapsedOps;
 
   // (instIdx, opIdx, dim, srcLane) -> StorageBank for relative index operands.
   std::unordered_map<uint64_t, StorageBank> relUseBank;

@@ -103,6 +103,7 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
 
 bool EmitSingleInstAll(const dxbc::Instruction& inst, uint32_t instIdx,
                        EmitContext& ctx, std::string& error) {
+  if (EmitCollapsedInst(instIdx, ctx)) return true;
   if (EmitAluInst(inst, instIdx, ctx)) return true;
   if (EmitDoubleInst(inst, instIdx, ctx)) return true;
   if (EmitFlowInst(inst, instIdx, ctx)) return true;

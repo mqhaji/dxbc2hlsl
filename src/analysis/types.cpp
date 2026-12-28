@@ -604,8 +604,12 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     }
   }
 
-  // Step 5: Single-pass single-use fusion (delegated to types_fuse.cpp).
+  // Step 5: Bit-exact multi-op collapses + single-use fusion.
   if (!info.hasSubroutines) {
+    std::vector<uint8_t> collapseClaimed;
+    RunCollapsePass(phase, cfg, defIdTable, defs, uses, mode, info,
+                    collapseClaimed);
+
     std::vector<FusionDefInfo> fDefs;
     fDefs.reserve(defs.size());
     for (uint32_t d = 0; d < defs.size(); ++d) {
@@ -615,10 +619,15 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     std::vector<FusionUseInfo> fUses;
     fUses.reserve(uses.size());
     for (const auto& u : uses) {
+      if (collapseClaimed[u.instIdx]) continue;
       fUses.push_back({u.instIdx, u.blockIdx, u.reg,
                        u.reachingDefs.empty() ? 0u : u.reachingDefs[0],
                        static_cast<uint32_t>(u.reachingDefs.size()), u.opIdx,
                        u.lane, u.boolOnlyUse, u.isRelIndex});
+    }
+    // Suppress fusion of any def claimed by a collapse.
+    for (auto& fd : fDefs) {
+      if (collapseClaimed[fd.instIdx]) fd.useCount = 0;
     }
     RunFusionPass(shader, phase, fDefs, fUses, mode, info);
   }

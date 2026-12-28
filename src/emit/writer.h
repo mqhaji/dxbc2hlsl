@@ -157,6 +157,7 @@ bool EmitAluCall2(const dxbc::Instruction& inst, uint32_t instIdx,
                   const char* fn, ValueType type, EmitContext& ctx);
 bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx);
+bool EmitCollapsedInst(uint32_t instIdx, EmitContext& ctx);
 bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                     EmitContext& ctx);
 bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t instIdx,
