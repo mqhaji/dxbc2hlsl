@@ -64,6 +64,8 @@ struct EmitContext {
   const dxbc::DebugInfo* debugInfo = nullptr;
   std::vector<uint8_t> isElseIfHead;  // 1 = skip Else, 2 = emit "} else if (...) {"
   std::vector<uint8_t> skipEndIf;     // 1 = skip inner EndIf collapsed into outer
+  std::vector<int32_t> loopHeaderBreak;  // for Op::Loop -> BreakC instIdx (or -1)
+  std::vector<uint8_t> skipInst;         // 1 = skip emitted BreakC consumed by while header
   std::vector<ValueType> inputRegTypes;
   std::vector<ValueType> outputRegTypes;
   std::vector<ValueType> patchRegTypes;

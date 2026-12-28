@@ -23,8 +23,9 @@ std::string StripOuterBalancedParens(std::string s) {
 }
 
 std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
-                           EmitContext& ctx) {
-  if (ctx.mode == Mode::Readable && !inst.testNonZero &&
+                           EmitContext& ctx, bool invert = false) {
+  const bool testNonZero = invert ? !inst.testNonZero : inst.testNonZero;
+  if (ctx.mode == Mode::Readable && !testNonZero &&
       inst.operands[0].type == dxbc::OperandType::Temp) {
     const uint8_t sl = inst.operands[0].SourceLane(0);
     const int32_t fused = ctx.PhaseTypes().GetFusedDefInst(instIdx, 0, sl);
@@ -62,7 +63,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
       ReadOperandLane(inst.operands[0], 0, ValueType::Bool, instIdx, 0, ctx);
   if (ctx.mode == Mode::Readable) {
     const std::string inner = StripOuterBalancedParens(cond.code);
-    if (inst.testNonZero) return inner;
+    if (testNonZero) return inner;
     // Flip simple (x != 0u) -> x == 0u or (x != 0) -> x == 0 safely.
     const bool isSimple = (inner.find("&&") == std::string::npos &&
                            inner.find("||") == std::string::npos &&
@@ -79,7 +80,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
     }
     return "!(" + inner + ")";
   }
-  if (inst.testNonZero) return cond.code;
+  if (testNonZero) return cond.code;
   return "!(" + WrapParens(cond) + ")";
 }
 
@@ -125,7 +126,14 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
       ctx.Line("}");
       return true;
     case Op::Loop:
-      ctx.Line("[loop] while (true) {");
+      if (instIdx < ctx.loopHeaderBreak.size() &&
+          ctx.loopHeaderBreak[instIdx] >= 0) {
+        const uint32_t bcIdx = static_cast<uint32_t>(ctx.loopHeaderBreak[instIdx]);
+        const auto& bcInst = ctx.shader.phases[ctx.phaseIdx].insts[bcIdx];
+        ctx.Line("[loop] while (" + FormatBoolCond(bcInst, bcIdx, ctx, true) + ") {");
+      } else {
+        ctx.Line("[loop] while (true) {");
+      }
       ctx.indent++;
       return true;
     case Op::EndLoop:

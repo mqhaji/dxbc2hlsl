@@ -56,9 +56,10 @@ std::string EmitBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
         unwrapNegParen(a.code, inner)) {
       return WrapParens(b) + " - " + inner;
     }
-    if (ctx.mode == Mode::Readable && b.isImmediate && b.lanes == 1 &&
+    if (ctx.mode == Mode::Readable && b.isImmediate &&
         b.code.size() > 1 && b.code[0] == '-' && b.code[1] != '(' &&
-        b.code != "-0.0") {
+        b.code != "-0.0" && b.code != "-2147483648" &&
+        b.code.find(',') == std::string::npos) {
       return WrapParens(a) + " - " + b.code.substr(1);
     }
   }
@@ -136,8 +137,9 @@ bool TryEmitCompoundBinary(const dxbc::Instruction& inst, uint32_t instIdx,
         return true;
       }
     }
-    if (b.isImmediate && b.lanes == 1 && b.code.size() > 1 &&
-        b.code[0] == '-' && b.code[1] != '(' && b.code != "-0.0") {
+    if (b.isImmediate && b.code.size() > 1 &&
+        b.code[0] == '-' && b.code[1] != '(' && b.code != "-0.0" &&
+        b.code != "-2147483648" && b.code.find(',') == std::string::npos) {
       ctx.Line(lhs + " -= " + b.code.substr(1) + ";");
       return true;
     }
@@ -451,8 +453,8 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto b = ReadOperand(inst.operands[2], mask, fType, instIdx, 2, ctx);
       const auto c = ReadOperand(inst.operands[3], mask, fType, instIdx, 3, ctx);
       if (fType == ValueType::Float32 &&
-          inst.operands[3].type == dxbc::OperandType::Temp &&
-          dst.type != dxbc::OperandType::Null) {
+          dst.type != dxbc::OperandType::Null &&
+          ctx.PhaseTypes().MadNeedsPrecise(instIdx)) {
         const std::string vt = VectorTypeName(fType, count);
         ctx.Line("{ precise " + vt + " _m = mad(" + a.code + ", " + b.code +
                  ", " + c.code + ");");

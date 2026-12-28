@@ -88,8 +88,9 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
           unwrapNeg(lhs.code, inner)) {
         return finish({WrapParens(rhs) + " - " + inner, t, 1, false, false, {}, false});
       }
-      if (rhs.isImmediate && rhs.lanes == 1 && rhs.code.size() > 1 &&
-          rhs.code[0] == '-' && rhs.code[1] != '(' && rhs.code != "-0.0") {
+      if (rhs.isImmediate && rhs.code.size() > 1 &&
+          rhs.code[0] == '-' && rhs.code[1] != '(' && rhs.code != "-0.0" &&
+          rhs.code != "-2147483648" && rhs.code.find(',') == std::string::npos) {
         return finish({WrapParens(lhs) + " - " + rhs.code.substr(1), t, 1, false, false, {}, false});
       }
     }

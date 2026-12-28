@@ -122,6 +122,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   info.useBank.assign(static_cast<size_t>(n) * 32u, StorageBank::Float32);
   info.fusedDefSkip.assign(n, 0);
   info.instHasFusedUse.assign(n, 0);
+  info.madNeedsPrecise.assign(n, 0);
 
   if (n == 0 || tempCount == 0) return info;
 
@@ -606,6 +607,40 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     }
   }
 
+  // Step 3b: Narrow `precise` guard on Op::Mad to cases where operand 3 (c)
+  // may come from a preceding Mul/Mad, a multi-def phi, or explicit precise.
+  for (uint32_t i = 0; i < n; ++i) {
+    const auto& inst = phase.insts[i];
+    if (inst.opcode != dxbc::Opcode::Mad) continue;
+    if (inst.preciseMask != 0) {
+      info.madNeedsPrecise[i] = 1;
+      continue;
+    }
+    if (inst.numOperands >= 4 &&
+        inst.operands[3].type == dxbc::OperandType::Temp &&
+        info.hasSubroutines) {
+      info.madNeedsPrecise[i] = 1;
+    }
+  }
+  for (const auto& u : uses) {
+    if (u.isRelIndex || u.opIdx != 3) continue;
+    const auto& inst = phase.insts[u.instIdx];
+    if (inst.opcode != dxbc::Opcode::Mad) continue;
+    if (info.madNeedsPrecise[u.instIdx]) continue;
+    if (u.reachingDefs.size() >= 2) {
+      info.madNeedsPrecise[u.instIdx] = 1;
+      continue;
+    }
+    for (uint32_t rd : u.reachingDefs) {
+      const auto defOp = phase.insts[defs[rd].instIdx].opcode;
+      if (defOp == dxbc::Opcode::Mul || defOp == dxbc::Opcode::Mad ||
+          defs[rd].isPrecise) {
+        info.madNeedsPrecise[u.instIdx] = 1;
+        break;
+      }
+    }
+  }
+
   // Step 4: Union reaching defs per use into live-range Webs.
   UnionFind uf(defs.size());
   if (info.hasSubroutines) {
@@ -799,6 +834,10 @@ StorageBank PhaseTypeInfo::GetRelUseBank(uint32_t instIdx, uint32_t opIdx,
 
 bool PhaseTypeInfo::IsDefSkipped(uint32_t instIdx) const {
   return instIdx < fusedDefSkip.size() && fusedDefSkip[instIdx] != 0;
+}
+
+bool PhaseTypeInfo::MadNeedsPrecise(uint32_t instIdx) const {
+  return instIdx < madNeedsPrecise.size() && madNeedsPrecise[instIdx] != 0;
 }
 
 int32_t PhaseTypeInfo::GetFusedDefInst(uint32_t instIdx, uint32_t opIdx,

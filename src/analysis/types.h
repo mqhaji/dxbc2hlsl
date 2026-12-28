@@ -47,6 +47,10 @@ struct PhaseTypeInfo {
   std::vector<uint8_t> instHasFusedUse;
   std::unordered_map<uint64_t, uint32_t> fusedUseToDef;
 
+  // Per-instruction flag: Op::Mad requires `precise` temp guard to avoid
+  // driver/hardware FFMA reassociation against preceding mul/mad or phis.
+  std::vector<uint8_t> madNeedsPrecise;
+
   // (instIdx, opIdx, dim, srcLane) -> StorageBank for relative index operands.
   std::unordered_map<uint64_t, StorageBank> relUseBank;
 
@@ -57,6 +61,7 @@ struct PhaseTypeInfo {
   StorageBank GetRelUseBank(uint32_t instIdx, uint32_t opIdx, uint32_t dim,
                             uint8_t lane) const;
   bool IsDefSkipped(uint32_t instIdx) const;
+  bool MadNeedsPrecise(uint32_t instIdx) const;
   int32_t GetFusedDefInst(uint32_t instIdx, uint32_t opIdx, uint8_t lane) const;
   bool IsTempBankUsed(uint32_t reg, StorageBank bank) const;
   bool IsTempBankPrecise(uint32_t reg, StorageBank bank) const;

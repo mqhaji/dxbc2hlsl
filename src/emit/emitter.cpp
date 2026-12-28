@@ -210,11 +210,24 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
         ctx.skipEndIf[innerEnd] = 1;
       }
     }
+    ctx.loopHeaderBreak.assign(n, -1);
+    ctx.skipInst.assign(n, 0);
+    for (size_t lp = 0; lp < n; ++lp) {
+      if (phase.insts[lp].opcode != dxbc::Opcode::Loop) continue;
+      const size_t endLp = matchEnd[lp];
+      if (endLp >= n) continue;
+      const size_t bc = nextLive(lp + 1);
+      if (bc < endLp && phase.insts[bc].opcode == dxbc::Opcode::BreakC) {
+        ctx.loopHeaderBreak[lp] = static_cast<int32_t>(bc);
+        ctx.skipInst[bc] = 1;
+      }
+    }
   }
 
   if (!ctx.hasSubroutines) {
     for (uint32_t i = 0; i < phase.insts.size(); ++i) {
       if (pt.IsDefSkipped(i)) continue;
+      if (i < ctx.skipInst.size() && ctx.skipInst[i] != 0) continue;
       if (!EmitSingleInstAll(phase.insts[i], i, ctx, error)) return false;
     }
     EmitDecls(ctx, outHlsl);

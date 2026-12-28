@@ -1032,6 +1032,194 @@ void TestWave1StructMatrixCBufferAndPolish() {
   CHECK(hlsl.find("} else if (") != std::string::npos);
 }
 
+void TestWave2MadPreciseAndWhileLoop() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Pixel;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 4;
+
+  dxbc::Phase phase;
+  phase.tempCount = 4;
+
+  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    if (isSrc) {
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    } else {
+      op.selMode = dxbc::OperandSelectionMode::Mask;
+      op.writeMask = mask;
+    }
+    return op;
+  };
+  auto makeImmF = [](uint32_t bits) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = bits;
+    return op;
+  };
+  auto makeOut = [](uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Output;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Mask;
+    op.writeMask = mask;
+    op.indexDims = 1;
+    op.indices[0].imm = 0;
+    return op;
+  };
+  auto makeIn = [](uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Input;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.swizzle[0] = 0; op.swizzle[1] = 1; op.swizzle[2] = 2; op.swizzle[3] = 3;
+    op.indexDims = 1;
+    op.indices[0].imm = 0;
+    (void)mask;
+    return op;
+  };
+
+  // inst 0: add r0.xy, v0.xy, (-0.5, -0.5) -> broadcast negative literal fold!
+  dxbc::Instruction addNeg;
+  addNeg.opcode = dxbc::Opcode::Add; addNeg.numOperands = 3;
+  addNeg.operands[0] = makeTemp(0, 0x3);
+  addNeg.operands[1] = makeIn(0x3);
+  addNeg.operands[2] = makeImmF(0xBF000000u);  // -0.5f
+  phase.insts.push_back(addNeg);
+
+  // inst 1: mad r1.x, r0.x, r0.y, r0.x (c from Add -> NO precise needed)
+  dxbc::Instruction madClean;
+  madClean.opcode = dxbc::Opcode::Mad; madClean.numOperands = 4;
+  madClean.operands[0] = makeTemp(1, 1);
+  madClean.operands[1] = makeTemp(0, 0, true, 0);
+  madClean.operands[2] = makeTemp(0, 0, true, 1);
+  madClean.operands[3] = makeTemp(0, 0, true, 0);
+  phase.insts.push_back(madClean);
+
+  // inst 2: mul r2.x, r0.x, r0.y
+  dxbc::Instruction mulInst;
+  mulInst.opcode = dxbc::Opcode::Mul; mulInst.numOperands = 3;
+  mulInst.operands[0] = makeTemp(2, 1);
+  mulInst.operands[1] = makeTemp(0, 0, true, 0);
+  mulInst.operands[2] = makeTemp(0, 0, true, 1);
+  phase.insts.push_back(mulInst);
+
+  // inst 3: mad r1.y, r0.x, r0.y, r2.x (c from Mul -> precise NEEDED)
+  dxbc::Instruction madPrecise;
+  madPrecise.opcode = dxbc::Opcode::Mad; madPrecise.numOperands = 4;
+  madPrecise.operands[0] = makeTemp(1, 2);
+  madPrecise.operands[1] = makeTemp(0, 0, true, 0);
+  madPrecise.operands[2] = makeTemp(0, 0, true, 1);
+  madPrecise.operands[3] = makeTemp(2, 0, true, 0);
+  phase.insts.push_back(madPrecise);
+
+  // inst 4: mov r3.x, 0 (int counter)
+  dxbc::Instruction mov0;
+  mov0.opcode = dxbc::Opcode::Mov; mov0.numOperands = 2;
+  mov0.operands[0] = makeTemp(3, 1);
+  mov0.operands[1] = makeImmF(0u);
+  phase.insts.push_back(mov0);
+
+  // inst 5..10: loop { ige r3.y, r3.x, 10; breakc_nz r3.y; iadd r3.x, r3.x, 1; }
+  dxbc::Instruction lp; lp.opcode = dxbc::Opcode::Loop;
+  phase.insts.push_back(lp);
+  dxbc::Instruction ige;
+  ige.opcode = dxbc::Opcode::IGe; ige.numOperands = 3;
+  ige.operands[0] = makeTemp(3, 2);
+  ige.operands[1] = makeTemp(3, 0, true, 0);
+  ige.operands[2] = makeImmF(10u);
+  phase.insts.push_back(ige);
+  dxbc::Instruction bc;
+  bc.opcode = dxbc::Opcode::BreakC; bc.testNonZero = true; bc.numOperands = 1;
+  bc.operands[0] = makeTemp(3, 0, true, 1);
+  phase.insts.push_back(bc);
+  dxbc::Instruction inc;
+  inc.opcode = dxbc::Opcode::IAdd; inc.numOperands = 3;
+  inc.operands[0] = makeTemp(3, 1);
+  inc.operands[1] = makeTemp(3, 0, true, 0);
+  inc.operands[2] = makeImmF(1u);
+  phase.insts.push_back(inc);
+  dxbc::Instruction elp; elp.opcode = dxbc::Opcode::EndLoop;
+  phase.insts.push_back(elp);
+
+  // Float NaN-safe loop: loop { lt r0.z, r1.x, 1.0; breakc_nz r0.z; ... }
+  dxbc::Instruction lp2; lp2.opcode = dxbc::Opcode::Loop;
+  phase.insts.push_back(lp2);
+  dxbc::Instruction flt;
+  flt.opcode = dxbc::Opcode::Lt; flt.numOperands = 3;
+  flt.operands[0] = makeTemp(0, 4);
+  flt.operands[1] = makeTemp(1, 0, true, 0);
+  flt.operands[2] = makeImmF(0x3F800000u);
+  phase.insts.push_back(flt);
+  dxbc::Instruction bc2;
+  bc2.opcode = dxbc::Opcode::BreakC; bc2.testNonZero = true; bc2.numOperands = 1;
+  bc2.operands[0] = makeTemp(0, 0, true, 2);
+  phase.insts.push_back(bc2);
+  dxbc::Instruction add1;
+  add1.opcode = dxbc::Opcode::Add; add1.numOperands = 3;
+  add1.operands[0] = makeTemp(1, 1);
+  add1.operands[1] = makeTemp(1, 0, true, 0);
+  add1.operands[2] = makeImmF(0x3F800000u);
+  phase.insts.push_back(add1);
+  dxbc::Instruction elp2; elp2.opcode = dxbc::Opcode::EndLoop;
+  phase.insts.push_back(elp2);
+
+  // Write r1.xy and r3.x to output so nothing is dead.
+  dxbc::Instruction o1;
+  o1.opcode = dxbc::Opcode::Mov; o1.numOperands = 2;
+  o1.operands[0] = makeOut(0x3);
+  o1.operands[1] = makeTemp(1, 0, true, 0);
+  o1.operands[1].selMode = dxbc::OperandSelectionMode::Swizzle;
+  o1.operands[1].swizzle[0] = 0; o1.operands[1].swizzle[1] = 1;
+  o1.operands[1].swizzle[2] = 0; o1.operands[1].swizzle[3] = 0;
+  phase.insts.push_back(o1);
+
+  dxbc::Instruction o2;
+  o2.opcode = dxbc::Opcode::ItoF; o2.numOperands = 2;
+  o2.operands[0] = makeOut(0x4);
+  o2.operands[1] = makeTemp(3, 0, true, 0);
+  phase.insts.push_back(o2);
+
+  shader.phases.push_back(phase);
+  std::vector<dxbc::SignatureElement> isgn, osgn;
+  dxbc::SignatureElement sp;
+  sp.semanticName = "SV_Position"; sp.systemValue = dxbc::SystemValue::Position;
+  sp.componentType = dxbc::RegisterComponentType::Float32; sp.reg = 0; sp.mask = 0xF;
+  isgn.push_back(sp);
+  dxbc::SignatureElement st;
+  st.semanticName = "SV_Target"; st.semanticIndex = 0; st.systemValue = dxbc::SystemValue::Target;
+  st.componentType = dxbc::RegisterComponentType::Float32; st.reg = 0; st.mask = 0xF;
+  osgn.push_back(st);
+
+  analysis::ShaderLayout layout;
+  const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, {}, Mode::Readable, &layout);
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs, Mode::Readable);
+  const auto& pt = types.phases[0];
+  CHECK(!pt.MadNeedsPrecise(1));
+  CHECK(pt.MadNeedsPrecise(3));
+
+  dxbc::IfceInfo ifce;
+  dxbc::DebugInfo dbg;
+  Options opts;
+  opts.mode = Mode::Readable;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("v_pos.xy - 0.5") != std::string::npos);
+  CHECK(hlsl.find("precise float _m = mad(") != std::string::npos);
+  CHECK(hlsl.find("[loop] while (asint(r3_u.x) < 10)") != std::string::npos);
+  CHECK(hlsl.find("[loop] while (!(r1.x < 1.0))") != std::string::npos);
+  CHECK(hlsl.find("while (true)") == std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -1050,6 +1238,7 @@ int main() {
   TestCfgLoopBreakBeforeElse();
   TestLdStructuredSwizzle();
   TestWave1StructMatrixCBufferAndPolish();
+  TestWave2MadPreciseAndWhileLoop();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;
