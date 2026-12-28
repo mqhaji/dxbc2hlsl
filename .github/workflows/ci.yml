@@ -1,20 +1,17 @@
-name: CI
+name: Build & Verify
 
 on:
   push:
     branches: [ main ]
     paths-ignore:
-      - 'README.md'
       - 'DESIGN.md'
       - 'AGENTS.md'
-      - 'scripts/**'
   pull_request:
     branches: [ main ]
     paths-ignore:
-      - 'README.md'
       - 'DESIGN.md'
       - 'AGENTS.md'
-      - 'scripts/**'
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -44,9 +41,10 @@ jobs:
           restore-keys: |
             sccache-${{ runner.os }}-
 
-      - name: Configure CMake (Ninja Multi-Config + sccache)
+      - name: Configure CMake (Ninja Multi-Config Release + sccache)
         run: >
           cmake -S . -B build -G "Ninja Multi-Config"
+          -DCMAKE_CONFIGURATION_TYPES=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
@@ -78,7 +76,31 @@ jobs:
           Write-Host "Using FXC: $fxc"
           New-Item -ItemType Directory -Force build\verify | Out-Null
           Set-Content -Path build\verify\dxbc2hlsl_exact.cmd -Value '@"%~dp0..\..\bin\Release\dxbc2hlsl.exe" --mode exact %*' -Encoding ASCII
-          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4 -WarpJobs 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd -Jobs 4 -SkipOrigCompile
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd -Jobs 4 -WarpJobs 1 -SkipOrigCompile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package win64 artifact
+        shell: pwsh
+        run: |
+          $pkg = "build\pkg\dxbc2hlsl-win64"
+          New-Item -ItemType Directory -Force "$pkg\lib", "$pkg\include\dxbc2hlsl", "$pkg\scripts" | Out-Null
+          Copy-Item bin\Release\dxbc2hlsl.exe, bin\Release\dxbc2hlsl.pdb, bin\Release\dxbc2hlsl.dll, bin\Release\dxbc2hlsl_dll.pdb, README.md "$pkg\"
+          Copy-Item lib\Release\dxbc2hlsl_lib.lib, lib\Release\dxbc2hlsl.lib "$pkg\lib\"
+          Copy-Item include\dxbc2hlsl\dxbc2hlsl.h, include\dxbc2hlsl\dxbc2hlsl_c.h "$pkg\include\dxbc2hlsl\"
+          Copy-Item scripts\install_sendto.ps1 "$pkg\scripts\"
+          tar -a -cf build\dxbc2hlsl-win64.zip -C "$pkg" .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -Algorithm SHA256 build\dxbc2hlsl-win64.zip).Hash.ToLower()
+          "$hash  dxbc2hlsl-win64.zip" | Set-Content -Path build\SHA256SUMS.txt -Encoding ASCII
+
+      - name: Upload win64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxbc2hlsl-win64
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            build/dxbc2hlsl-win64.zip
+            build/SHA256SUMS.txt
