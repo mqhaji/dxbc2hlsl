@@ -272,6 +272,50 @@ bool SameSingleLaneProd(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_id
   return true;
 }
 
+bool FindProducerMatch(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
+                       uint8_t read_mask, uint32_t expected_use_count,
+                       bool allow_neg_mod, uint32_t& out_prod_idx,
+                       uint8_t& out_prod_mask) {
+  uint8_t dst_lane = 0;
+  if (SingleMaskLane(read_mask, dst_lane) == 1) {
+    const auto& op = ctx.phase.insts[inst_idx].operands[op_idx];
+    if (op.type != dxbc::OperandType::TEMP) return false;
+    if (!allow_neg_mod && op.modifier != dxbc::OperandModifier::NONE) return false;
+    if (allow_neg_mod && op.modifier != dxbc::OperandModifier::NEG) return false;
+    const uint8_t sl = op.SourceLane(dst_lane);
+    for (uint32_t ui : ctx.ul.Uses(inst_idx)) {
+      const auto& u = ctx.uses[ui];
+      if (u.op_idx != op_idx || u.lane != sl) continue;
+      if (u.reaching_defs.size() != 1) return false;
+      const uint32_t did = u.reaching_defs[0];
+      if (ctx.defs[did].use_count != expected_use_count) return false;
+      const uint32_t cand = ctx.defs[did].inst_idx;
+      if (cand >= inst_idx || ctx.claimed[cand] || ctx.cfg.inst_to_block[cand] != ctx.cfg.inst_to_block[inst_idx]) {
+        return false;
+      }
+      if (ctx.def_id_table[DefSlotIdx(cand, 0, sl)] != did) return false;
+      const auto& prod_inst = ctx.phase.insts[cand];
+      if (prod_inst.operands[0].type != dxbc::OperandType::TEMP || !IsDefaultPrec(prod_inst)) {
+        return false;
+      }
+      uint8_t prod_lane = 0;
+      if (SingleMaskLane(MaskForOperandWrite(prod_inst.operands[0]), prod_lane) != 1 || prod_lane != sl) {
+        return false;
+      }
+      out_prod_idx = cand;
+      out_prod_mask = static_cast<uint8_t>(1u << sl);
+      return true;
+    }
+    return false;
+  }
+  if (!FindSingleProducer(ctx, inst_idx, op_idx, read_mask, expected_use_count,
+                          false, allow_neg_mod, out_prod_idx)) {
+    return false;
+  }
+  out_prod_mask = read_mask;
+  return true;
+}
+
 bool CheckAddSubOperands(const dxbc::Instruction& add_inst,
                          uint8_t& out_neg_idx, uint8_t& out_pos_idx) {
   if (add_inst.opcode != dxbc::Opcode::ADD || add_inst.saturate || !IsDefaultPrec(add_inst)) {
@@ -294,6 +338,7 @@ bool CheckAddSubOperands(const dxbc::Instruction& add_inst,
 
 void RunCollapsePass(const dxbc::DecodedShader& shader,
                      const dxbc::Phase& phase, const Cfg& cfg,
+                     const SignatureLayout& sigs,
                      const std::vector<uint32_t>& def_id_table,
                      const std::vector<TypeDefRec>& defs,
                      const std::vector<TypeUseRec>& uses,
@@ -328,7 +373,7 @@ void RunCollapsePass(const dxbc::DecodedShader& shader,
     }
   }
 
-  CollapseCtx ctx{shader, phase, cfg, def_id_table, defs, uses, def_banks, ul,
+  CollapseCtx ctx{shader, phase, cfg, sigs, def_id_table, defs, uses, def_banks, ul,
                   feeds_precise, info, out_claimed};
 
   for (uint32_t idx = n; idx-- > 0;) {
@@ -352,6 +397,7 @@ void RunCollapsePass(const dxbc::DecodedShader& shader,
     if (TryMatchStep(ctx, idx, mask)) continue;
     if (TryMatchMaskSelectZero(ctx, idx, mask)) continue;
     if (TryMatchAnyAllCmp(ctx, idx, mask)) continue;
+    if (TryMatchBoolMaskOp(ctx, idx, mask)) continue;
     TryMatchSaturateClamp(ctx, idx, mask);
   }
 }

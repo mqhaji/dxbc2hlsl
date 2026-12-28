@@ -141,7 +141,7 @@ void TestReadableModeNamedCBufferAndFolding() {
   CHECK(hlsl.find("// Source: test.hlsl") != std::string::npos);
   CHECK(hlsl.find("packoffset(c0") != std::string::npos);
   CHECK(hlsl.find("g_color.x * g_scale") != std::string::npos);
-  CHECK(hlsl.find("if (!(") != std::string::npos);  // NaN-safe float negation!
+  CHECK(hlsl.find("if (!r0_b.y)") != std::string::npos && hlsl.find(">=") == std::string::npos);  // NaN-safe float negation without redundant parens!
 }
 
 void TestWave1StructMatrixCBufferAndPolish() {

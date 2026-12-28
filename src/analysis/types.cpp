@@ -158,7 +158,6 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           if (src.type == dxbc::OperandType::IMMEDIATE32) {
             const uint32_t bits = src.imm32[src.SourceLane(c)];
             if (IsSubnormalOrRawIntBits(bits)) {
-              dr.flags |= FLAG_U;
               dr.has_raw_bits = true;
             } else if (bits != 0u) {
               dr.flags |= FLAG_F;
@@ -181,7 +180,6 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
             if (src.type == dxbc::OperandType::IMMEDIATE32) {
               const uint32_t bits = src.imm32[src.SourceLane(c)];
               if (IsSubnormalOrRawIntBits(bits)) {
-                dr.flags |= FLAG_U;
                 dr.has_raw_bits = true;
               } else if (bits != 0u) {
                 dr.flags |= FLAG_F;
@@ -469,7 +467,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     prop_changed = false;
     ++prop_iter;
     for (const auto& u : uses) {
-      if (u.reaching_defs.empty()) continue;
+      if (u.is_rel_index || u.reaching_defs.empty()) continue;
       const auto& inst = phase.insts[u.inst_idx];
       const auto hints = ClassifyOpcode(inst.opcode);
       if (!hints.is_copy) continue;
@@ -513,9 +511,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     } else if (!w.has_raw_bits && w.def_flags == FLAG_MU && (w.use_flags == 0 || w.use_flags == FLAG_MU)) {
       web_bank[d] = StorageBank::MIN16_UINT;
     } else if (w.has_raw_bits || (all_flags & FLAG_U) != 0) {
-      if ((all_flags & FLAG_S) != 0 && (all_flags & FLAG_U) == 0 && (all_flags & FLAG_F) == 0 && !w.has_any_use) {
-        web_bank[d] = StorageBank::SINT32;
-      } else if ((w.def_flags & FLAG_S) != 0 && (w.def_flags & (FLAG_U | FLAG_F)) == 0 && (w.use_flags & (FLAG_U | FLAG_F)) == 0) {
+      if ((all_flags & FLAG_S) != 0 && (all_flags & (FLAG_U | FLAG_F)) == 0) {
         web_bank[d] = StorageBank::SINT32;
       } else {
         web_bank[d] = StorageBank::UINT32;
@@ -552,7 +548,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     for (uint32_t d = 0; d < defs.size(); ++d) {
       def_banks[d] = web_bank[uf.Find(d)];
     }
-    RunCollapsePass(shader, phase, cfg, def_id_table, defs, uses, def_banks, mode,
+    RunCollapsePass(shader, phase, cfg, sigs, def_id_table, defs, uses, def_banks, mode,
                     info, collapse_claimed);
 
     // Promote Uint32 webs whose every non-skipped def is a Float32 collapse
@@ -602,8 +598,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         }
       }
 
-      // Promote Uint32 webs whose every non-skipped def is an ANY_CMP/ALL_CMP
-      // sink and whose every live use is a bool-only use to StorageBank::BOOL.
+      // Promote Uint32 webs whose every non-skipped def is a bool-valued
+      // collapse sink (ANY_CMP/ALL_CMP/BOOL_AND/BOOL_OR) and whose every live
+      // use is a bool-only use to StorageBank::BOOL.
       std::vector<uint8_t> any_has_def(defs.size(), 0);
       std::vector<uint8_t> any_all_collapse(defs.size(), 1);
       std::vector<uint8_t> any_all_bool_use(defs.size(), 1);
@@ -613,7 +610,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         if (web_bank[root] != StorageBank::UINT32) continue;
         any_has_def[root] = 1;
         const auto cit = info.collapsed_ops.find(defs[d].inst_idx);
-        if (cit == info.collapsed_ops.end() || (cit->second.kind != CollapseKind::ANY_CMP && cit->second.kind != CollapseKind::ALL_CMP)) {
+        const bool is_bool_collapse =
+            cit != info.collapsed_ops.end() && !cit->second.select_one_float && (cit->second.kind == CollapseKind::ANY_CMP || cit->second.kind == CollapseKind::ALL_CMP || cit->second.kind == CollapseKind::BOOL_AND || cit->second.kind == CollapseKind::BOOL_OR);
+        if (!is_bool_collapse) {
           any_all_collapse[root] = 0;
         }
       }
@@ -686,13 +685,18 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         const auto cit = info.collapsed_ops.find(sink_idx);
         if (cit == info.collapsed_ops.end()) continue;
         const auto& cop = cit->second;
-        if (cop.kind != CollapseKind::ANY_CMP && cop.kind != CollapseKind::ALL_CMP) {
+        const bool is_bool_pair =
+            (cop.kind == CollapseKind::BOOL_AND || cop.kind == CollapseKind::BOOL_OR) && !cop.select_one_float;
+        const bool is_any_all =
+            (cop.kind == CollapseKind::ANY_CMP || cop.kind == CollapseKind::ALL_CMP);
+        if (!is_any_all && !is_bool_pair) {
           continue;
         }
-        const uint32_t cmp_idx = cop.args[0].inst_idx;
-        const auto& cmp_i = phase.insts[cmp_idx];
+        const uint32_t first_cmp = is_bool_pair
+                                       ? std::min(cop.args[0].inst_idx, cop.args[2].inst_idx)
+                                       : cop.args[0].inst_idx;
         bool barrier = false;
-        for (uint32_t k = cmp_idx + 1; k < u.inst_idx; ++k) {
+        for (uint32_t k = first_cmp + 1; k < u.inst_idx; ++k) {
           const auto op = phase.insts[k].opcode;
           if (op == dxbc::Opcode::DISCARD || op == dxbc::Opcode::SYNC || op == dxbc::Opcode::INTERFACE_CALL) {
             barrier = true;
@@ -706,12 +710,26 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           skip[skip_n++] = cop.consumed_insts[k];
         }
         skip[skip_n++] = sink_idx;
-        if (HasClobberBetween(phase, cmp_idx, u.inst_idx, cmp_i, 1, skip, skip_n,
-                              &shader.relative_operands)
-            || HasClobberBetween(phase, cmp_idx, u.inst_idx, cmp_i, 2, skip,
-                                 skip_n, &shader.relative_operands)) {
-          continue;
+        bool clobbered = false;
+        if (is_bool_pair) {
+          for (uint8_t a = 0; a < 4; ++a) {
+            const auto& ref = cop.args[a];
+            if (HasClobberBetween(phase, ref.inst_idx, u.inst_idx,
+                                  phase.insts[ref.inst_idx], ref.op_idx, skip,
+                                  skip_n, &shader.relative_operands)) {
+              clobbered = true;
+              break;
+            }
+          }
+        } else {
+          const uint32_t cmp_idx = cop.args[0].inst_idx;
+          const auto& cmp_i = phase.insts[cmp_idx];
+          clobbered = HasClobberBetween(phase, cmp_idx, u.inst_idx, cmp_i, 1, skip, skip_n,
+                                        &shader.relative_operands)
+                      || HasClobberBetween(phase, cmp_idx, u.inst_idx, cmp_i, 2, skip,
+                                           skip_n, &shader.relative_operands);
         }
+        if (clobbered) continue;
         info.fused_def_skip[sink_idx] = 1;
         info.inst_has_fused_use[u.inst_idx] = 1;
         info.fused_use_to_def[FuseKey(u.inst_idx, u.op_idx, u.lane)] = sink_idx;

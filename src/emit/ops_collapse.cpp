@@ -7,17 +7,12 @@
 
 namespace dxbc2hlsl::emit {
 
-TypedExpr FormatCollapsedAnyAllCmp(uint32_t inst_idx, EmitContext& ctx) {
-  const auto& pt = ctx.PhaseTypes();
-  const auto it = pt.collapsed_ops.find(inst_idx);
-  if (it == pt.collapsed_ops.end()) {
-    return {"false", ValueType::BOOL, 1, true, false, {}, false, ExprPrec::ATOMIC};
-  }
-  const auto& cop = it->second;
-  const auto& phase = ctx.shader.phases[ctx.phase_idx];
-  const char* op_str = "==";
-  ValueType cmp_type = ValueType::FLOAT32;
-  switch (static_cast<dxbc::Opcode>(cop.cmp_opcode)) {
+namespace {
+
+void CompareOpInfo(dxbc::Opcode op, const char*& op_str, ValueType& cmp_type) {
+  op_str = "==";
+  cmp_type = ValueType::FLOAT32;
+  switch (op) {
     case dxbc::Opcode::EQ:
       op_str = "==";
       cmp_type = ValueType::FLOAT32;
@@ -60,6 +55,48 @@ TypedExpr FormatCollapsedAnyAllCmp(uint32_t inst_idx, EmitContext& ctx) {
       break;
     default: break;
   }
+}
+
+}  // namespace
+
+TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
+  const auto& pt = ctx.PhaseTypes();
+  const auto it = pt.collapsed_ops.find(inst_idx);
+  if (it == pt.collapsed_ops.end()) {
+    return {"false", ValueType::BOOL, 1, true, false, {}, false, ExprPrec::ATOMIC};
+  }
+  const auto& cop = it->second;
+  const auto& phase = ctx.shader.phases[ctx.phase_idx];
+  const char* op_str = "==";
+  ValueType cmp_type = ValueType::FLOAT32;
+  CompareOpInfo(static_cast<dxbc::Opcode>(cop.cmp_opcode), op_str, cmp_type);
+
+  if (cop.kind == analysis::CollapseKind::BOOL_AND || cop.kind == analysis::CollapseKind::BOOL_OR) {
+    const char* op2_str = "==";
+    ValueType cmp2_type = ValueType::FLOAT32;
+    CompareOpInfo(static_cast<dxbc::Opcode>(cop.cmp_opcode2), op2_str, cmp2_type);
+    const auto& l1 = cop.args[0];
+    const auto& r1 = cop.args[1];
+    const auto& l2 = cop.args[2];
+    const auto& r2 = cop.args[3];
+    const auto lhs1 = ReadOperand(phase.insts[l1.inst_idx].operands[l1.op_idx],
+                                  l1.read_mask, cmp_type, l1.inst_idx,
+                                  l1.op_idx, ctx, false);
+    const auto rhs1 = ReadOperand(phase.insts[r1.inst_idx].operands[r1.op_idx],
+                                  r1.read_mask, cmp_type, r1.inst_idx,
+                                  r1.op_idx, ctx, false);
+    const auto lhs2 = ReadOperand(phase.insts[l2.inst_idx].operands[l2.op_idx],
+                                  l2.read_mask, cmp2_type, l2.inst_idx,
+                                  l2.op_idx, ctx, false);
+    const auto rhs2 = ReadOperand(phase.insts[r2.inst_idx].operands[r2.op_idx],
+                                  r2.read_mask, cmp2_type, r2.inst_idx,
+                                  r2.op_idx, ctx, false);
+    const std::string c1 = StripTopLevelNegParens(WrapForPrec(lhs1, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs1, ExprPrec::ADD_SUB, ctx.mode), ctx.mode);
+    const std::string c2 = StripTopLevelNegParens(WrapForPrec(lhs2, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op2_str + " " + StripTopLevelNegParens(WrapForPrec(rhs2, ExprPrec::ADD_SUB, ctx.mode), ctx.mode);
+    const char* logic = (cop.kind == analysis::CollapseKind::BOOL_AND) ? " && " : " || ";
+    return {c1 + logic + c2, ValueType::BOOL, 1, false, false, {}, false, ExprPrec::LOWEST};
+  }
+
   const auto& l_ref = cop.args[0];
   const auto& r_ref = cop.args[1];
   const auto lhs = ReadOperand(phase.insts[l_ref.inst_idx].operands[l_ref.op_idx],
@@ -69,7 +106,7 @@ TypedExpr FormatCollapsedAnyAllCmp(uint32_t inst_idx, EmitContext& ctx) {
                                r_ref.read_mask, cmp_type, r_ref.inst_idx,
                                r_ref.op_idx, ctx, false);
   const char* fn = (cop.kind == analysis::CollapseKind::ANY_CMP) ? "any" : "all";
-  return {std::string(fn) + "(" + WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode) + ")",
+  return {std::string(fn) + "(" + StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + ")",
           ValueType::BOOL,
           1,
           true,
@@ -175,57 +212,32 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
       code = "faceforward(" + read_arg(0) + ", " + read_arg(1) + ", " + read_arg(2) + ")";
       break;
     case CK::ANY_CMP:
-    case CK::ALL_CMP: {
-      const auto expr = FormatCollapsedAnyAllCmp(inst_idx, ctx);
-      WriteOperand(dst, expr, inst_idx, 0, false, sink_inst.precise_mask, ctx);
+    case CK::ALL_CMP:
+    case CK::BOOL_AND:
+    case CK::BOOL_OR:  {
+      const auto expr = FormatCollapsedBoolOp(inst_idx, ctx);
+      if (cop.select_one_float) {
+        TypedExpr res{"(" + expr.code + ") ? 1.0 : 0.0", vt, dst_count, false, false, {}, false};
+        WriteOperand(dst, res, inst_idx, 0, sink_inst.saturate, sink_inst.precise_mask, ctx);
+      } else {
+        WriteOperand(dst, expr, inst_idx, 0, false, sink_inst.precise_mask, ctx);
+      }
       return true;
     }
     case CK::SELECT_ZERO: {
+      if (cop.cmp_opcode == 0 && cop.select_one_float) {
+        const auto& ff_ref = cop.args[0];
+        const auto ff = ReadOperand(phase.insts[ff_ref.inst_idx].operands[ff_ref.op_idx],
+                                    ff_ref.read_mask, ValueType::BOOL,
+                                    ff_ref.inst_idx, ff_ref.op_idx, ctx, false);
+        code = ff.code + " ? 1.0 : 0.0";
+        TypedExpr res{std::move(code), vt, dst_count, false, false, {}, false};
+        WriteOperand(dst, res, inst_idx, 0, sink_inst.saturate, sink_inst.precise_mask, ctx);
+        return true;
+      }
       const char* op_str = "==";
       ValueType cmp_type = ValueType::FLOAT32;
-      switch (static_cast<dxbc::Opcode>(cop.cmp_opcode)) {
-        case dxbc::Opcode::EQ:
-          op_str = "==";
-          cmp_type = ValueType::FLOAT32;
-          break;
-        case dxbc::Opcode::NE:
-          op_str = "!=";
-          cmp_type = ValueType::FLOAT32;
-          break;
-        case dxbc::Opcode::GE:
-          op_str = ">=";
-          cmp_type = ValueType::FLOAT32;
-          break;
-        case dxbc::Opcode::LT:
-          op_str = "<";
-          cmp_type = ValueType::FLOAT32;
-          break;
-        case dxbc::Opcode::I_EQ:
-          op_str = "==";
-          cmp_type = ValueType::SINT32;
-          break;
-        case dxbc::Opcode::I_NE:
-          op_str = "!=";
-          cmp_type = ValueType::SINT32;
-          break;
-        case dxbc::Opcode::I_GE:
-          op_str = ">=";
-          cmp_type = ValueType::SINT32;
-          break;
-        case dxbc::Opcode::I_LT:
-          op_str = "<";
-          cmp_type = ValueType::SINT32;
-          break;
-        case dxbc::Opcode::U_GE:
-          op_str = ">=";
-          cmp_type = ValueType::UINT32;
-          break;
-        case dxbc::Opcode::U_LT:
-          op_str = "<";
-          cmp_type = ValueType::UINT32;
-          break;
-        default: return false;
-      }
+      CompareOpInfo(static_cast<dxbc::Opcode>(cop.cmp_opcode), op_str, cmp_type);
       const auto& l_ref = cop.args[0];
       const auto& r_ref = cop.args[1];
       const auto lhs = ReadOperand(phase.insts[l_ref.inst_idx].operands[l_ref.op_idx],
@@ -234,26 +246,40 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
       const auto rhs = ReadOperand(phase.insts[r_ref.inst_idx].operands[r_ref.op_idx],
                                    r_ref.read_mask, cmp_type, r_ref.inst_idx,
                                    r_ref.op_idx, ctx, r_ref.is_scalar);
-      std::string val_str = read_arg(2);
-      if (cop.val_opcode != 0) {
-        const char* fn = nullptr;
-        switch (static_cast<dxbc::Opcode>(cop.val_opcode)) {
-          case dxbc::Opcode::SQRT:     fn = "sqrt"; break;
-          case dxbc::Opcode::RSQ:      fn = "rsqrt"; break;
-          case dxbc::Opcode::RCP:      fn = "rcp"; break;
-          case dxbc::Opcode::EXP:      fn = "exp2"; break;
-          case dxbc::Opcode::LOG:      fn = "log2"; break;
-          case dxbc::Opcode::FRC:      fn = "frac"; break;
-          case dxbc::Opcode::ROUND_NE: fn = "round"; break;
-          case dxbc::Opcode::ROUND_NI: fn = "floor"; break;
-          case dxbc::Opcode::ROUND_PI: fn = "ceil"; break;
-          case dxbc::Opcode::ROUND_Z:  fn = "trunc"; break;
-          default:                     return false;
+      std::string val_str;
+      if (cop.val_opcode == static_cast<uint16_t>(dxbc::Opcode::MUL) || cop.val_opcode == static_cast<uint16_t>(dxbc::Opcode::DIV)) {
+        const auto& va_ref = cop.args[2];
+        const auto& vb_ref = cop.args[3];
+        const auto va = ReadOperand(phase.insts[va_ref.inst_idx].operands[va_ref.op_idx],
+                                    va_ref.read_mask, vt, va_ref.inst_idx,
+                                    va_ref.op_idx, ctx, false);
+        const auto vb = ReadOperand(phase.insts[vb_ref.inst_idx].operands[vb_ref.op_idx],
+                                    vb_ref.read_mask, vt, vb_ref.inst_idx,
+                                    vb_ref.op_idx, ctx, false);
+        const char* bop = (cop.val_opcode == static_cast<uint16_t>(dxbc::Opcode::MUL)) ? " * " : " / ";
+        val_str = StripTopLevelNegParens(WrapForPrec(va, ExprPrec::UNARY, ctx.mode), ctx.mode) + bop + StripTopLevelNegParens(WrapForPrec(vb, ExprPrec::UNARY, ctx.mode), ctx.mode);
+      } else {
+        val_str = read_arg(2);
+        if (cop.val_opcode != 0) {
+          const char* fn = nullptr;
+          switch (static_cast<dxbc::Opcode>(cop.val_opcode)) {
+            case dxbc::Opcode::SQRT:     fn = "sqrt"; break;
+            case dxbc::Opcode::RSQ:      fn = "rsqrt"; break;
+            case dxbc::Opcode::RCP:      fn = "rcp"; break;
+            case dxbc::Opcode::EXP:      fn = "exp2"; break;
+            case dxbc::Opcode::LOG:      fn = "log2"; break;
+            case dxbc::Opcode::FRC:      fn = "frac"; break;
+            case dxbc::Opcode::ROUND_NE: fn = "round"; break;
+            case dxbc::Opcode::ROUND_NI: fn = "floor"; break;
+            case dxbc::Opcode::ROUND_PI: fn = "ceil"; break;
+            case dxbc::Opcode::ROUND_Z:  fn = "trunc"; break;
+            default:                     return false;
+          }
+          val_str = std::string(fn) + "(" + val_str + ")";
+          if (cop.val_saturate) val_str = "saturate(" + val_str + ")";
         }
-        val_str = std::string(fn) + "(" + val_str + ")";
-        if (cop.val_saturate) val_str = "saturate(" + val_str + ")";
       }
-      code = "(" + WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode) + ") ? " + val_str + " : 0.0";
+      code = "(" + StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + ") ? " + val_str + " : 0.0";
       const bool sat = sink_inst.saturate;
       TypedExpr res{std::move(code), vt, dst_count, false, false, {}, false};
       WriteOperand(dst, res, inst_idx, 0, sat, sink_inst.precise_mask, ctx);

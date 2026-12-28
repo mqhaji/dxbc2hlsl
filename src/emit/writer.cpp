@@ -3,6 +3,7 @@
 
 #include "emit/writer.h"
 
+#include <cctype>
 #include <charconv>
 #include <cstring>
 #include <string_view>
@@ -218,6 +219,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
                      : expected;
       res.code = FormatImmediateVec(res.imm_bits, 1, res.type, ctx);
       res.is_atomic = (res.code.empty() || res.code[0] != '-');
+      if (!res.is_atomic) res.prec = ExprPrec::UNARY;
       return res;
     }
     case dxbc::OperandType::TEMP: {
@@ -539,6 +541,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
     res.type = (expected == ValueType::UNKNOWN) ? ValueType::FLOAT32 : expected;
     res.code = FormatImmediateVec(res.imm_bits, count, res.type, ctx);
     res.is_atomic = (res.code.empty() || res.code[0] != '-');
+    if (!res.is_atomic) res.prec = ExprPrec::UNARY;
     return res;
   }
 
@@ -874,14 +877,112 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
   // General path: assemble vector constructor from individual lanes.
   const ValueType out_type =
       expected == ValueType::UNKNOWN ? ValueType::FLOAT32 : expected;
-  std::string s = VectorTypeName(out_type, count) + "(";
-  bool first = true;
+  std::vector<std::string> parts;
+  parts.reserve(count);
   for (uint8_t c = 0; c < 4; ++c) {
     if ((dst_mask & (1u << c)) == 0) continue;
-    if (!first) s += ", ";
-    first = false;
-    s += StripTopLevelNegParens(
-        ReadOperandLane(op, c, out_type, inst_idx, op_idx, ctx).code, ctx.mode);
+    parts.push_back(StripTopLevelNegParens(
+        ReadOperandLane(op, c, out_type, inst_idx, op_idx, ctx).code, ctx.mode));
+  }
+  if (ctx.mode == Mode::READABLE && parts.size() > 1) {
+    // All-same pure identifier/member chain without trailing .x/.y/.z/.w -> v.xxx
+    bool all_same = true;
+    for (size_t i = 1; i < parts.size(); ++i) {
+      if (parts[i] != parts[0]) {
+        all_same = false;
+        break;
+      }
+    }
+    auto is_pure_ident_chain = [](const std::string& p) {
+      if (p.empty()) return false;
+      const unsigned char c0 = static_cast<unsigned char>(p[0]);
+      if (!std::isalpha(c0) && c0 != '_') return false;
+      for (char ch : p) {
+        const unsigned char uc = static_cast<unsigned char>(ch);
+        if (!std::isalnum(uc) && uc != '_' && uc != '.') return false;
+      }
+      if (p.size() >= 2 && p[p.size() - 2] == '.') {
+        const char last = p.back();
+        if (last == 'x' || last == 'y' || last == 'z' || last == 'w') {
+          return false;
+        }
+      }
+      return true;
+    };
+    if (all_same && is_pure_ident_chain(parts[0])) {
+      TypedExpr res;
+      res.type = out_type;
+      res.lanes = count;
+      res.is_atomic = true;
+      res.code = parts[0] + "." + std::string(parts.size(), 'x');
+      return res;
+    }
+
+    // Merge consecutive base.<lane> runs into base.<swizzle>.
+    auto split_base_lane = [](const std::string& p, std::string& base,
+                              char& lane) -> bool {
+      if (p.size() < 3 || p[p.size() - 2] != '.') return false;
+      const char last = p.back();
+      if (last != 'x' && last != 'y' && last != 'z' && last != 'w') return false;
+      int bracket = 0;
+      for (size_t i = 0; i + 2 < p.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(p[i]);
+        if (ch == '[') {
+          ++bracket;
+        } else if (ch == ']') {
+          --bracket;
+          if (bracket < 0) return false;
+        } else if (!std::isalnum(ch) && ch != '_' && ch != '.') {
+          return false;
+        }
+      }
+      if (bracket != 0) return false;
+      base = p.substr(0, p.size() - 2);
+      lane = last;
+      return !base.empty();
+    };
+    std::vector<std::string> merged;
+    merged.reserve(parts.size());
+    std::string run_base;
+    std::string run_swiz;
+    auto flush_run = [&]() {
+      if (!run_base.empty()) {
+        merged.push_back(run_base + "." + run_swiz);
+        run_base.clear();
+        run_swiz.clear();
+      }
+    };
+    for (const auto& p : parts) {
+      std::string b;
+      char lane = 0;
+      if (split_base_lane(p, b, lane)) {
+        if (b == run_base) {
+          run_swiz.push_back(lane);
+        } else {
+          flush_run();
+          run_base = std::move(b);
+          run_swiz.assign(1, lane);
+        }
+      } else {
+        flush_run();
+        merged.push_back(p);
+      }
+    }
+    flush_run();
+    if (merged.size() == 1) {
+      TypedExpr res;
+      res.type = out_type;
+      res.lanes = count;
+      res.is_atomic = true;
+      res.code = std::move(merged[0]);
+      return res;
+    }
+    parts = std::move(merged);
+  }
+  std::string s = VectorTypeName(out_type, count) + "(";
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (i > 0) s += ", ";
+    s += parts[i];
   }
   s.push_back(')');
   TypedExpr res;

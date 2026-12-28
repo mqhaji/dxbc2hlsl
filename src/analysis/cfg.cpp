@@ -534,7 +534,6 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
   };
   for (uint32_t i = 0; i < n; ++i) {
     switch (insts[i].opcode) {
-      case dxbc::Opcode::IF:
       case dxbc::Opcode::ELSE:
       case dxbc::Opcode::END_IF:
       case dxbc::Opcode::LOOP:
@@ -547,6 +546,7 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
         mark_leader(i);
         mark_leader(i + 1);
         break;
+      case dxbc::Opcode::IF:
       case dxbc::Opcode::BREAK:
       case dxbc::Opcode::BREAK_C:
       case dxbc::Opcode::CONTINUE:

@@ -39,6 +39,7 @@ struct CollapseCtx {
   const dxbc::DecodedShader& shader;
   const dxbc::Phase& phase;
   const Cfg& cfg;
+  const SignatureLayout& sigs;
   const std::vector<uint32_t>& def_id_table;
   const std::vector<TypeDefRec>& defs;
   const std::vector<TypeUseRec>& uses;
@@ -79,6 +80,10 @@ bool FindSingleProducer(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_id
 bool SameSingleLaneProd(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
                         uint32_t expected_use_count, bool allow_neg_mod,
                         uint32_t& out_prod_idx);
+bool FindProducerMatch(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
+                       uint8_t read_mask, uint32_t expected_use_count,
+                       bool allow_neg_mod, uint32_t& out_prod_idx,
+                       uint8_t& out_prod_mask);
 bool CheckAddSubOperands(const dxbc::Instruction& add_inst,
                          uint8_t& out_neg_idx, uint8_t& out_pos_idx);
 
@@ -92,6 +97,7 @@ bool TryMatchFaceforward(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchStep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchAnyAllCmp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
+bool TryMatchBoolMaskOp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchSaturateClamp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 
 }  // namespace dxbc2hlsl::analysis

@@ -39,8 +39,8 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
   const auto& pt = ctx.PhaseTypes();
   if (def_inst_idx < pt.has_collapse.size() && pt.has_collapse[def_inst_idx]) {
     const auto cit = pt.collapsed_ops.find(def_inst_idx);
-    if (cit != pt.collapsed_ops.end() && (cit->second.kind == analysis::CollapseKind::ANY_CMP || cit->second.kind == analysis::CollapseKind::ALL_CMP)) {
-      return FormatCollapsedAnyAllCmp(def_inst_idx, ctx);
+    if (cit != pt.collapsed_ops.end() && !cit->second.select_one_float && (cit->second.kind == analysis::CollapseKind::ANY_CMP || cit->second.kind == analysis::CollapseKind::ALL_CMP || cit->second.kind == analysis::CollapseKind::BOOL_AND || cit->second.kind == analysis::CollapseKind::BOOL_OR)) {
+      return FormatCollapsedBoolOp(def_inst_idx, ctx);
     }
   }
   const auto& inst = ctx.shader.phases[ctx.phase_idx].insts[def_inst_idx];
@@ -114,8 +114,35 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
       const auto is_neg_or_abs_neg = [](dxbc::OperandModifier m) {
         return m == dxbc::OperandModifier::NEG || m == dxbc::OperandModifier::ABS_NEG;
       };
-      if (is_neg_or_abs_neg(inst.operands[2].modifier) && unwrap_neg(rhs.code, inner)) {
-        if (inst.operands[2].modifier == dxbc::OperandModifier::NEG && rhs.prec >= ExprPrec::MUL_DIV) {
+      const uint8_t emask = static_cast<uint8_t>(1u << dst_lane);
+      if (ctx.mode == Mode::READABLE && t == ValueType::UINT32) {
+        if (inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE && inst.operands[2].imm32[inst.operands[2].SourceLane(dst_lane)] >= 0xFFFF0001u) {
+          const uint32_t mag = 0u - inst.operands[2].imm32[inst.operands[2].SourceLane(dst_lane)];
+          return finish({WrapForPrec(lhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + FormatUint32(mag),
+                         t,
+                         1,
+                         false,
+                         false,
+                         {},
+                         false,
+                         ExprPrec::ADD_SUB});
+        }
+        if (inst.operands[1].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[1].modifier == dxbc::OperandModifier::NONE && inst.operands[1].imm32[inst.operands[1].SourceLane(dst_lane)] >= 0xFFFF0001u) {
+          const uint32_t mag = 0u - inst.operands[1].imm32[inst.operands[1].SourceLane(dst_lane)];
+          return finish({WrapForPrec(rhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + FormatUint32(mag),
+                         t,
+                         1,
+                         false,
+                         false,
+                         {},
+                         false,
+                         ExprPrec::ADD_SUB});
+        }
+      }
+      const auto a_mod = EffectiveOperandModifier(inst, def_inst_idx, 1, emask, ctx);
+      const auto b_mod = EffectiveOperandModifier(inst, def_inst_idx, 2, emask, ctx);
+      if (is_neg_or_abs_neg(b_mod) && unwrap_neg(rhs.code, inner)) {
+        if (b_mod == dxbc::OperandModifier::NEG && rhs.prec >= ExprPrec::MUL_DIV) {
           inner = StripOuterBalancedParens(inner, ctx.mode);
         }
         return finish({WrapForPrec(lhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + inner,
@@ -127,8 +154,8 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                        false,
                        ExprPrec::ADD_SUB});
       }
-      if (is_neg_or_abs_neg(inst.operands[1].modifier) && inst.operands[2].modifier == dxbc::OperandModifier::NONE && unwrap_neg(lhs.code, inner)) {
-        if (inst.operands[1].modifier == dxbc::OperandModifier::NEG && lhs.prec >= ExprPrec::MUL_DIV) {
+      if (is_neg_or_abs_neg(a_mod) && b_mod == dxbc::OperandModifier::NONE && unwrap_neg(lhs.code, inner)) {
+        if (a_mod == dxbc::OperandModifier::NEG && lhs.prec >= ExprPrec::MUL_DIV) {
           inner = StripOuterBalancedParens(inner, ctx.mode);
         }
         return finish({WrapForPrec(rhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + inner,
@@ -151,7 +178,12 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                        ExprPrec::ADD_SUB});
       }
     }
-    return finish({WrapForPrec(lhs, lhs_min, ctx.mode) + " " + op_str + " " + r_code,
+    std::string l_str = WrapForPrec(lhs, lhs_min, ctx.mode);
+    if (is_mul_div && ctx.mode == Mode::READABLE) {
+      l_str = StripTopLevelNegParens(l_str, ctx.mode);
+      r_code = StripTopLevelNegParens(r_code, ctx.mode);
+    }
+    return finish({l_str + " " + op_str + " " + r_code,
                    t,
                    1,
                    false,
@@ -162,18 +194,18 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
   };
   auto emit_fn1 = [&](const char* fn, ValueType st, ValueType dt) {
     const auto a = ReadOperandLane(inst.operands[1], dst_lane, st, def_inst_idx, 1, ctx);
-    return finish({std::string(fn) + "(" + a.code + ")", dt, 1, true, false, {}, false});
+    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ")", dt, 1, true, false, {}, false});
   };
   auto emit_fn2 = [&](const char* fn, ValueType t) {
     const auto a = ReadOperandLane(inst.operands[1], dst_lane, t, def_inst_idx, 1, ctx);
     const auto b = ReadOperandLane(inst.operands[2], dst_lane, t, def_inst_idx, 2, ctx);
-    return finish({std::string(fn) + "(" + a.code + ", " + b.code + ")", t, 1, true, false, {}, false});
+    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", t, 1, true, false, {}, false});
   };
   auto emit_dot = [&](uint8_t dim) {
     const uint8_t rm = static_cast<uint8_t>((1u << dim) - 1u);
     const auto a = ReadOperand(inst.operands[1], rm, ValueType::FLOAT32, def_inst_idx, 1, ctx);
     const auto b = ReadOperand(inst.operands[2], rm, ValueType::FLOAT32, def_inst_idx, 2, ctx);
-    return finish({"dot(" + a.code + ", " + b.code + ")", ValueType::FLOAT32, 1, true, false, {}, false});
+    return finish({"dot(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}, false});
   };
 
   switch (inst.opcode) {
@@ -218,10 +250,10 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
         };
         std::string inner;
         if (try_sat(b, a, inner) || try_sat(a, b, inner)) {
-          return finish({"saturate(" + inner + ")", ValueType::FLOAT32, 1, true, false, {}, false});
+          return finish({"saturate(" + StripTopLevelNegParens(inner, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}, false});
         }
       }
-      return finish({"min(" + a.code + ", " + b.code + ")", ValueType::FLOAT32, 1, true, false, {}, false});
+      return finish({"min(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}, false});
     }
     case Op::MAX:      return emit_fn2("max", ValueType::FLOAT32);
     case Op::RCP:      return emit_fn1("rcp", ValueType::FLOAT32, ValueType::FLOAT32);
@@ -377,7 +409,7 @@ TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
       ReadOperand(inst.operands[1], mask, cmp_type, def_inst_idx, 1, ctx);
   const auto rhs =
       ReadOperand(inst.operands[2], mask, cmp_type, def_inst_idx, 2, ctx);
-  return {WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode),
+  return {StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode),
           ValueType::BOOL,
           count,
           false,
@@ -497,7 +529,7 @@ TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx) {
       ReadOperandLane(inst.operands[1], dst_lane, cmp_type, def_inst_idx, 1, ctx);
   const auto rhs =
       ReadOperandLane(inst.operands[2], dst_lane, cmp_type, def_inst_idx, 2, ctx);
-  return {WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode),
+  return {StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode),
           ValueType::BOOL,
           1,
           false,
@@ -580,7 +612,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
       const std::string tmp_name = "_w";
       ctx.Line("{");
       ctx.indent++;
-      ctx.Line(VectorTypeName(rhs.type, count) + " " + tmp_name + " = " + rhs.code + ";");
+      ctx.Line(VectorTypeName(rhs.type, count) + " " + tmp_name + " = " + StripOuterBalancedParens(StripTopLevelNegParens(rhs.code, ctx.mode), ctx.mode) + ";");
       uint8_t sub = 0;
       for (uint8_t c = 0; c < 4; ++c) {
         if ((mask & (1u << c)) == 0) continue;
@@ -657,7 +689,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
       const std::string tmp_name = "_ow";
       ctx.Line("{");
       ctx.indent++;
-      ctx.Line(VectorTypeName(rhs.type, count) + " " + tmp_name + " = " + rhs.code + ";");
+      ctx.Line(VectorTypeName(rhs.type, count) + " " + tmp_name + " = " + StripOuterBalancedParens(StripTopLevelNegParens(rhs.code, ctx.mode), ctx.mode) + ";");
       uint8_t sub = 0;
       for (uint8_t c = 0; c < 4; ++c) {
         if ((mask & (1u << c)) == 0) continue;
@@ -686,7 +718,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
       if (!xt || xt->components > 1) {
         lhs += "." + MaskSuffix(dst.write_mask);
       }
-      ctx.Line(lhs + " = " + val.code + ";");
+      ctx.Line(lhs + " = " + StripOuterBalancedParens(StripTopLevelNegParens(val.code, ctx.mode), ctx.mode) + ";");
       return;
     }
     default:

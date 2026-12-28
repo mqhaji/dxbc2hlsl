@@ -42,10 +42,35 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
     case Op::I_MAD: {
-      const auto a = ReadOperand(inst.operands[1], mask, s_type, inst_idx, 1, ctx);
-      const auto b = ReadOperand(inst.operands[2], mask, s_type, inst_idx, 2, ctx);
-      const auto c = ReadOperand(inst.operands[3], mask, s_type, inst_idx, 3, ctx);
-      TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), s_type, count, false, false, {}, false};
+      const bool use_u =
+          ShouldUseUnsignedIntArith(inst, inst_idx, 0, 1, 2, mask, ctx, 3);
+      const ValueType mad_t = use_u ? ValueType::UINT32 : s_type;
+      const auto a = ReadOperand(inst.operands[1], mask, mad_t, inst_idx, 1, ctx);
+      const auto b = ReadOperand(inst.operands[2], mask, mad_t, inst_idx, 2, ctx);
+      const auto c = ReadOperand(inst.operands[3], mask, mad_t, inst_idx, 3, ctx);
+      std::string tail;
+      if (ctx.mode == Mode::READABLE && use_u && inst.operands[3].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[3].modifier == dxbc::OperandModifier::NONE) {
+        bool ok_neg = true;
+        const uint32_t ref = inst.operands[3].imm32[inst.operands[3].SourceLane(FirstMaskLane(mask))];
+        if (ref >= 0xFFFF0001u) {
+          for (uint8_t k = 0; k < 4; ++k) {
+            if ((mask & (1u << k)) != 0 && inst.operands[3].imm32[inst.operands[3].SourceLane(k)] != ref) {
+              ok_neg = false;
+              break;
+            }
+          }
+          if (ok_neg) tail = " - " + FormatUint32(0u - ref);
+        }
+      }
+      if (tail.empty()) {
+        if (ctx.mode == Mode::READABLE && !use_u && c.is_immediate && c.code.size() > 1 && c.code[0] == '-' && c.code != "-2147483648" && c.code.find(',') == std::string::npos) {
+          tail = " - " + c.code.substr(1);
+        } else {
+          tail = " + " + WrapParens(c);
+        }
+      }
+      const std::string ab = StripTopLevelNegParens(WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ctx.mode) + " * " + StripTopLevelNegParens(WrapForPrec(b, ExprPrec::UNARY, ctx.mode), ctx.mode);
+      TypedExpr res{ab + tail, mad_t, count, false, false, {}, false};
       WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }

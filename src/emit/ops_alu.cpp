@@ -60,6 +60,36 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
     b_code = WrapParens(b);
   }
   if (is_add) {
+    if (ctx.mode == Mode::READABLE && type == ValueType::UINT32) {
+      auto match_small_neg = [&](const dxbc::Operand& op, uint32_t& out_bits) -> bool {
+        if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+          return false;
+        }
+        bool first = true;
+        uint32_t ref = 0;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          const uint32_t bits = op.imm32[op.SourceLane(c)];
+          if (bits < 0xFFFF0001u) return false;
+          if (first) {
+            ref = bits;
+            first = false;
+          } else if (bits != ref) {
+            return false;
+          }
+        }
+        if (first) return false;
+        out_bits = ref;
+        return true;
+      };
+      uint32_t neg_bits = 0;
+      if (match_small_neg(inst.operands[2], neg_bits)) {
+        return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + FormatUint32(0u - neg_bits);
+      }
+      if (match_small_neg(inst.operands[1], neg_bits)) {
+        return WrapForPrec(b, ExprPrec::MUL_DIV, ctx.mode) + " - " + FormatUint32(0u - neg_bits);
+      }
+    }
     auto unwrap_neg_paren = [](const std::string& s, std::string& out) -> bool {
       if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') {
         return false;
@@ -97,7 +127,12 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
       return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + b.code.substr(1);
     }
   }
-  return WrapForPrec(a, op_min, ctx.mode) + " " + op_str + " " + b_code;
+  std::string a_str = WrapForPrec(a, op_min, ctx.mode);
+  if (is_mul_div && ctx.mode == Mode::READABLE) {
+    a_str = StripTopLevelNegParens(a_str, ctx.mode);
+    b_code = StripTopLevelNegParens(b_code, ctx.mode);
+  }
+  return a_str + " " + op_str + " " + b_code;
 }
 
 bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
@@ -163,6 +198,22 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
     b_code = b.code;
   }
   if (plain_op[0] == '+' && plain_op[1] == '\0') {
+    if (ctx.mode == Mode::READABLE && type == ValueType::UINT32 && inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE) {
+      bool ok_neg = true;
+      uint32_t ref_bits = inst.operands[2].imm32[inst.operands[2].SourceLane(FirstMaskLane(mask))];
+      if (ref_bits >= 0xFFFF0001u) {
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) != 0 && inst.operands[2].imm32[inst.operands[2].SourceLane(c)] != ref_bits) {
+            ok_neg = false;
+            break;
+          }
+        }
+        if (ok_neg) {
+          ctx.Line(lhs + " -= " + FormatUint32(0u - ref_bits) + ";");
+          return true;
+        }
+      }
+    }
     const auto b_mod = EffectiveOperandModifier(inst, inst_idx, 2, mask, ctx);
     if (b_mod == dxbc::OperandModifier::NEG && b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' && b.code.back() == ')') {
       int depth = 0;
@@ -187,7 +238,7 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
   }
-  ctx.Line(lhs + " " + compound_op + " " + b_code + ";");
+  ctx.Line(lhs + " " + compound_op + " " + StripTopLevelNegParens(b_code, ctx.mode) + ";");
   return true;
 }
 
@@ -720,7 +771,7 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       cmp_type = MinPrecToValueType(cmp_mp, cmp_type);
       const auto a = ReadOperand(inst.operands[1], mask, cmp_type, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, cmp_type, inst_idx, 2, ctx);
-      TypedExpr res{WrapForPrec(a, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(b, ExprPrec::ADD_SUB, ctx.mode),
+      TypedExpr res{StripTopLevelNegParens(WrapForPrec(a, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(b, ExprPrec::ADD_SUB, ctx.mode), ctx.mode),
                     ValueType::BOOL,
                     count,
                     false,

@@ -452,12 +452,35 @@ ValueType OperandNaturalIntType(const dxbc::Operand& op, uint32_t inst_idx,
   }
 }
 
+bool IsSmallNegIntImm(const dxbc::Operand& op, uint8_t mask,
+                      uint32_t& out_bits) {
+  if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  bool first = true;
+  uint32_t ref = 0;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint32_t b = op.imm32[op.SourceLane(c)];
+    if (b < 0xFFFF0001u) return false;
+    if (first) {
+      ref = b;
+      first = false;
+    } else if (b != ref) {
+      return false;
+    }
+  }
+  if (first) return false;
+  out_bits = ref;
+  return true;
+}
+
 }  // namespace
 
 bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
                                uint32_t dst_slot, uint32_t src_a_idx,
                                uint32_t src_b_idx, uint8_t mask,
-                               EmitContext& ctx) {
+                               EmitContext& ctx, uint32_t src_c_idx) {
   if (ctx.mode != Mode::READABLE) return false;
   if (dst_slot >= inst.num_operands) return false;
   const auto& dst = inst.operands[dst_slot];
@@ -481,12 +504,20 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
     return false;
   }
 
-  // Require >=1 Uint32 operand and NO Sint32 (or negative immediate) operand.
+  // Require >=1 Uint32 operand and NO Sint32 (or negative immediate) operand,
+  // except small negative immediate offsets on I_ADD / I_MAD's addend.
   bool saw_uint = false;
-  for (uint32_t oi : {src_a_idx, src_b_idx}) {
+  const uint32_t ops[3] = {src_a_idx, src_b_idx, src_c_idx};
+  const uint32_t op_count = (src_c_idx != 0xFFFFFFFFu) ? 3u : 2u;
+  for (uint32_t k = 0; k < op_count; ++k) {
+    const uint32_t oi = ops[k];
     if (oi >= inst.num_operands) return false;
     const auto& op = inst.operands[oi];
     if (op.modifier != dxbc::OperandModifier::NONE) return false;
+    uint32_t dummy_neg = 0;
+    const bool allow_small_neg =
+        (inst.opcode == dxbc::Opcode::I_ADD || (inst.opcode == dxbc::Opcode::I_MAD && k == 2)) && IsSmallNegIntImm(op, mask, dummy_neg);
+    if (allow_small_neg) continue;
     for (uint8_t c = 0; c < 4; ++c) {
       if ((mask & (1u << c)) == 0) continue;
       const ValueType nt = OperandNaturalIntType(op, inst_idx, oi, c, ctx);
@@ -511,6 +542,7 @@ TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
     std::memcpy(out.imm_bits, expr.imm_bits, sizeof(out.imm_bits));
     out.code = FormatImmediateVec(expr.imm_bits, expr.lanes, target, ctx);
     out.is_atomic = (out.code.empty() || out.code[0] != '-');
+    if (!out.is_atomic) out.prec = ExprPrec::UNARY;
     return out;
   }
 

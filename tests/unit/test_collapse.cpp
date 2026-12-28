@@ -700,7 +700,7 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
     i_add.operands[2] = make_imm(1u);
     const std::string h = emit_from({mv, add_f, i_add});
     CHECK(h.find("asfloatbits") == std::string::npos);
-    CHECK(h.find("r0_u.z = 1u;") != std::string::npos);
+    CHECK(h.find("r0_i.z = 1;") != std::string::npos);
   }
   // 10. Non-associative FP add-in-add must NOT fuse (FXC reassociates -> 2 ULP drift)
   {
@@ -1110,7 +1110,7 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       CHECK(hn.find("r3") == std::string::npos);
     }
 
-    // #9: Vector bool comparison fusion into ?: (no bool4 temp decl)
+    // #9: ge + movc(..., 1.0, 0.0) -> step(); lt + movc(..., 1.0, 0.0) -> fused bool4-free ?:
     {
       dxbc::Instruction ge;
       ge.opcode = dxbc::Opcode::GE;
@@ -1126,8 +1126,14 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       mc.operands[2] = make_imm(0x3F800000u);
       mc.operands[3] = make_imm(0u);
       const auto h = emit_ps({ge, mc});
-      CHECK(h.find("o0.xyz = (cb0[0].xyz >= cb0[1].xyz) ? 1.0 : 0.0;") != std::string::npos);
+      CHECK(h.find("o0.xyz = step(cb0[1].xyz, cb0[0].xyz);") != std::string::npos);
       CHECK(h.find("bool4") == std::string::npos);
+
+      dxbc::Instruction lt = ge;
+      lt.opcode = dxbc::Opcode::LT;
+      const auto h_lt = emit_ps({lt, mc});
+      CHECK(h_lt.find("o0.xyz = (cb0[0].xyz < cb0[1].xyz) ? 1.0 : 0.0;") != std::string::npos);
+      CHECK(h_lt.find("bool4") == std::string::npos);
     }
 
     // #10: any(cmp) (2-lane + trailing & 0xffffffffu) and all(cmp) (4-lane tree)
@@ -1193,6 +1199,323 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       disc2.operands[0] = make_temp_s1(1, 0);
       const auto h2 = emit_ps({ge, a1, a2, disc2});
       CHECK(h2.find("if (all(cb0[0] >= 0.0)) discard;") != std::string::npos);
+    }
+
+    // #11: bool cmp fuses into `if`, !var drops redundant parens, and empty `else {}` omitted
+    {
+      dxbc::Instruction lt;
+      lt.opcode = dxbc::Opcode::LT;
+      lt.num_operands = 3;
+      lt.operands[0] = make_temp(0, 1);
+      lt.operands[1] = make_cb(0, 0, 0, 0, 0);
+      lt.operands[2] = make_imm(0u);
+      dxbc::Instruction if_i;
+      if_i.opcode = dxbc::Opcode::IF;
+      if_i.test_non_zero = true;
+      if_i.num_operands = 1;
+      if_i.operands[0] = make_temp_s1(0, 0);
+      dxbc::Instruction mv_o;
+      mv_o.opcode = dxbc::Opcode::MOV;
+      mv_o.num_operands = 2;
+      mv_o.operands[0] = make_out(0, 1);
+      mv_o.operands[1] = make_imm(0x3F800000u);
+      dxbc::Instruction el;
+      el.opcode = dxbc::Opcode::ELSE;
+      dxbc::Instruction noop;
+      noop.opcode = dxbc::Opcode::MOV;
+      noop.num_operands = 2;
+      noop.operands[0] = make_temp(1, 1);
+      noop.operands[1] = make_temp_s1(1, 0);
+      dxbc::Instruction ei;
+      ei.opcode = dxbc::Opcode::END_IF;
+      const auto h = emit_ps({lt, if_i, mv_o, el, noop, ei});
+      CHECK(h.find("if (cb0[0].x < 0.0) {") != std::string::npos);
+      CHECK(h.find("else") == std::string::npos);
+      CHECK(h.find("bool4") == std::string::npos);
+    }
+
+    // #12: Scalar lane-mismatched pow(a, b) (log .y -> mul .y -> exp .z)
+    {
+      dxbc::Instruction lg;
+      lg.opcode = dxbc::Opcode::LOG;
+      lg.num_operands = 2;
+      lg.operands[0] = make_temp(0, 2);  // .y
+      lg.operands[1] = make_cb(0, 1, 1, 1, 1);
+      dxbc::Instruction ml;
+      ml.opcode = dxbc::Opcode::MUL;
+      ml.num_operands = 3;
+      ml.operands[0] = make_temp(0, 2);  // .y
+      ml.operands[1] = make_temp_s1(0, 1);
+      ml.operands[2] = make_cb(0, 2, 2, 2, 2);
+      dxbc::Instruction ex;
+      ex.opcode = dxbc::Opcode::EXP;
+      ex.num_operands = 2;
+      ex.operands[0] = make_out(0, 4);  // .z
+      ex.operands[1] = make_temp_s1(0, 1);
+      const auto h = emit_ps({lg, ml, ex});
+      CHECK(h.find("pow(cb0[0].y, cb0[0].z)") != std::string::npos);
+    }
+
+    // #13: BOOL_AND in while loop, float-one mask, SELECT_ZERO div, and unconditional discard
+    {
+      dxbc::Instruction mv0;
+      mv0.opcode = dxbc::Opcode::MOV;
+      mv0.num_operands = 2;
+      mv0.operands[0] = make_temp(0, 1);
+      mv0.operands[1] = make_imm(0u);
+      dxbc::Instruction lp;
+      lp.opcode = dxbc::Opcode::LOOP;
+      dxbc::Instruction c1;
+      c1.opcode = dxbc::Opcode::U_LT;
+      c1.num_operands = 3;
+      c1.operands[0] = make_temp(1, 1);
+      c1.operands[1] = make_temp_s1(0, 0);
+      c1.operands[2] = make_imm(8u);
+      dxbc::Instruction c2;
+      c2.opcode = dxbc::Opcode::U_LT;
+      c2.num_operands = 3;
+      c2.operands[0] = make_temp(1, 2);
+      c2.operands[1] = make_temp_s1(0, 0);
+      c2.operands[2] = make_imm(4u);
+      dxbc::Instruction band;
+      band.opcode = dxbc::Opcode::AND;
+      band.num_operands = 3;
+      band.operands[0] = make_temp(1, 1);
+      band.operands[1] = make_temp_s1(1, 0);
+      band.operands[2] = make_temp_s1(1, 1);
+      dxbc::Instruction brk;
+      brk.opcode = dxbc::Opcode::BREAK_C;
+      brk.test_non_zero = false;
+      brk.num_operands = 1;
+      brk.operands[0] = make_temp_s1(1, 0);
+      dxbc::Instruction inc;
+      inc.opcode = dxbc::Opcode::I_ADD;
+      inc.num_operands = 3;
+      inc.operands[0] = make_temp(0, 1);
+      inc.operands[1] = make_temp_s1(0, 0);
+      inc.operands[2] = make_imm(1u);
+      dxbc::Instruction elp;
+      elp.opcode = dxbc::Opcode::END_LOOP;
+      const auto h_w = emit_ps({mv0, lp, c1, c2, band, brk, inc, elp});
+      CHECK(h_w.find("r0_u.x < 8u && r0_u.x < 4u") != std::string::npos);
+      CHECK(h_w.find("while (true)") == std::string::npos);
+
+      // Float-one mask: (c1 & c2) & 0x3f800000u -> (c1 && c2) ? 1.0 : 0.0
+      dxbc::Instruction band_f = band;
+      band_f.operands[0] = make_temp(1, 4);
+      dxbc::Instruction to_one;
+      to_one.opcode = dxbc::Opcode::AND;
+      to_one.num_operands = 3;
+      to_one.operands[0] = make_out(0, 1);
+      to_one.operands[1] = make_temp_s1(1, 2);
+      to_one.operands[2] = make_imm(0x3F800000u);
+      const auto h_f = emit_ps({c1, c2, band_f, to_one});
+      CHECK(h_f.find("? 1.0 : 0.0;") != std::string::npos);
+      CHECK(h_f.find("0x3f800000u") == std::string::npos);
+
+      // SELECT_ZERO with binary DIV
+      dxbc::Instruction cmp;
+      cmp.opcode = dxbc::Opcode::LT;
+      cmp.num_operands = 3;
+      cmp.operands[0] = make_temp(0, 1);
+      cmp.operands[1] = make_imm(0u);
+      cmp.operands[2] = make_cb(0, 1, 1, 1, 1);
+      dxbc::Instruction dv;
+      dv.opcode = dxbc::Opcode::DIV;
+      dv.num_operands = 3;
+      dv.operands[0] = make_temp(0, 2);
+      dv.operands[1] = make_cb(0, 0, 0, 0, 0);
+      dv.operands[2] = make_cb(0, 1, 1, 1, 1);
+      dxbc::Instruction sel;
+      sel.opcode = dxbc::Opcode::AND;
+      sel.num_operands = 3;
+      sel.operands[0] = make_out(0, 1);
+      sel.operands[1] = make_temp_s1(0, 1);
+      sel.operands[2] = make_temp_s1(0, 0);
+      const auto h_d = emit_ps({cmp, dv, sel});
+      CHECK(h_d.find("0.0 < cb0[0].y") != std::string::npos);
+      CHECK(h_d.find("cb0[0].x / cb0[0].y : 0.0;") != std::string::npos);
+
+      // Unconditional discard_nz l(-1) -> discard;
+      dxbc::Instruction d_uncond;
+      d_uncond.opcode = dxbc::Opcode::DISCARD;
+      d_uncond.test_non_zero = true;
+      d_uncond.num_operands = 1;
+      d_uncond.operands[0] = make_imm(0xFFFFFFFFu);
+      const auto h_disc = emit_ps({d_uncond});
+      CHECK(h_disc.find("  discard;\n") != std::string::npos);
+      CHECK(h_disc.find("if (true)") == std::string::npos);
+    }
+
+    // #14: Unsigned iadd with -1 (`-= 1u;`) and signed -6..6 loop counter
+    {
+      dxbc::Instruction s_init;
+      s_init.opcode = dxbc::Opcode::MOV;
+      s_init.num_operands = 2;
+      s_init.operands[0] = make_temp(0, 1);
+      s_init.operands[1] = make_imm(0xFFFFFFFAu);  // -6
+      dxbc::Instruction lp;
+      lp.opcode = dxbc::Opcode::LOOP;
+      dxbc::Instruction ge;
+      ge.opcode = dxbc::Opcode::I_GE;
+      ge.num_operands = 3;
+      ge.operands[0] = make_temp(0, 2);
+      ge.operands[1] = make_imm(6u);
+      ge.operands[2] = make_temp_s1(0, 0);
+      dxbc::Instruction brk;
+      brk.opcode = dxbc::Opcode::BREAK_C;
+      brk.test_non_zero = false;
+      brk.num_operands = 1;
+      brk.operands[0] = make_temp_s1(0, 1);
+      dxbc::Instruction inc;
+      inc.opcode = dxbc::Opcode::I_ADD;
+      inc.num_operands = 3;
+      inc.operands[0] = make_temp(0, 1);
+      inc.operands[1] = make_temp_s1(0, 0);
+      inc.operands[2] = make_imm(1u);
+      dxbc::Instruction elp;
+      elp.opcode = dxbc::Opcode::END_LOOP;
+      const auto h_s = emit_ps({s_init, lp, ge, brk, inc, elp});
+      CHECK(h_s.find("for (r0_i.x = -6;") != std::string::npos);
+      CHECK(h_s.find("0xfffffffau") == std::string::npos);
+    }
+
+    // #15: Indexed x#[r_u] float load does not get poisoned to asuint/asfloat, and
+    //      unsigned iadd with -1 emits `-= 1u;`
+    {
+      dxbc::DecodedShader cs;
+      cs.stage = dxbc::ShaderStage::COMPUTE;
+      cs.major = 5;
+      cs.minor = 0;
+      cs.temp_count = 2;
+      cs.thread_group_size[0] = cs.thread_group_size[1] = cs.thread_group_size[2] = 1;
+      dxbc::Phase ph;
+      ph.temp_count = 2;
+      dxbc::Declaration dx;
+      dx.opcode = dxbc::Opcode::DCL_INDEXABLE_TEMP;
+      dx.operands[0].type = dxbc::OperandType::INDEXABLE_TEMP;
+      dx.operands[0].index_dims = 1;
+      dx.operands[0].indices[0].imm = 0;
+      dx.indexable_temp_reg = 0;
+      dx.indexable_temp_count = 4;
+      dx.indexable_temp_components = 4;
+      dx.num_operands = 1;
+      ph.decls.push_back(dx);
+
+      dxbc::Instruction mv_idx;
+      mv_idx.opcode = dxbc::Opcode::MOV;
+      mv_idx.num_operands = 2;
+      mv_idx.operands[0] = make_temp(0, 1);
+      mv_idx.operands[1].type = dxbc::OperandType::INPUT_THREAD_ID;
+      mv_idx.operands[1].num_components = 4;
+      mv_idx.operands[1].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+      mv_idx.operands[1].swizzle[0] = 0;
+
+      dxbc::Instruction sub1;
+      sub1.opcode = dxbc::Opcode::I_ADD;
+      sub1.num_operands = 3;
+      sub1.operands[0] = make_temp(0, 1);
+      sub1.operands[1] = make_temp_s1(0, 0);
+      sub1.operands[2] = make_imm(0xFFFFFFFFu);
+
+      dxbc::Operand xop;
+      xop.type = dxbc::OperandType::INDEXABLE_TEMP;
+      xop.num_components = 4;
+      xop.sel_mode = dxbc::OperandSelectionMode::SELECT1;
+      xop.swizzle[0] = 0;
+      xop.index_dims = 2;
+      xop.indices[0].rep = dxbc::IndexRep::IMM32;
+      xop.indices[0].imm = 0;
+      xop.indices[1].rep = dxbc::IndexRep::RELATIVE;
+      xop.indices[1].rel_operand_idx = 0;
+      cs.relative_operands.push_back(make_temp_s1(0, 0));
+
+      dxbc::Instruction ld_x;
+      ld_x.opcode = dxbc::Opcode::MOV;
+      ld_x.num_operands = 2;
+      ld_x.operands[0] = make_temp(1, 1);
+      ld_x.operands[1] = xop;
+
+      dxbc::Instruction use_f;
+      use_f.opcode = dxbc::Opcode::ADD;
+      use_f.num_operands = 3;
+      use_f.operands[0] = make_temp(1, 2);
+      use_f.operands[1] = make_temp_s1(1, 0);
+      use_f.operands[2] = make_imm(0x3F800000u);
+
+      ph.insts = {mv_idx, sub1, ld_x, use_f};
+      cs.phases.push_back(ph);
+      dxbc::ReflectionInfo empty_rdef;
+      const auto lay = analysis::BuildShaderLayout(cs, empty_rdef);
+      analysis::SignatureLayout sigs;
+      const auto ty = analysis::AnalyzeTypes(cs, lay, sigs, Mode::READABLE);
+      dxbc::IfceInfo ifce;
+      dxbc::DebugInfo dbg;
+      Options opts;
+      opts.mode = Mode::READABLE;
+      std::string hlsl, err;
+      CHECK(emit::EmitHlsl(cs, lay, sigs, ty, ifce, dbg, opts, hlsl, err));
+      CHECK(hlsl.find("r0_u.x -= 1u;") != std::string::npos);
+      CHECK(hlsl.find("asuint(x0[") == std::string::npos);
+      CHECK(hlsl.find("asfloat(") == std::string::npos);
+    }
+
+    // #16: Vector constructor merging (`r2.xyz`, `v_texcoord0.xxx`)
+    {
+      dxbc::DecodedShader ps;
+      ps.stage = dxbc::ShaderStage::PIXEL;
+      ps.major = 5;
+      ps.minor = 0;
+      ps.temp_count = 3;
+      dxbc::Phase ph;
+      ph.temp_count = 3;
+      dxbc::Instruction mv1;
+      mv1.opcode = dxbc::Opcode::MOV;
+      mv1.num_operands = 2;
+      mv1.operands[0] = make_temp(2, 7);
+      mv1.operands[1] = make_cb(0, 0, 1, 2, 0);
+      dxbc::Instruction mv2;
+      mv2.opcode = dxbc::Opcode::MOV;
+      mv2.num_operands = 2;
+      mv2.operands[0] = make_out(0, 15);
+      mv2.operands[1].type = dxbc::OperandType::TEMP;
+      mv2.operands[1].num_components = 4;
+      mv2.operands[1].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      mv2.operands[1].swizzle[0] = 0;
+      mv2.operands[1].swizzle[1] = 1;
+      mv2.operands[1].swizzle[2] = 2;
+      mv2.operands[1].swizzle[3] = 3;
+      mv2.operands[1].index_dims = 1;
+      mv2.operands[1].indices[0].imm = 2;
+      // Mixed bank on lane w to force general vector constructor fallback.
+      dxbc::Instruction mw;
+      mw.opcode = dxbc::Opcode::I_ADD;
+      mw.num_operands = 3;
+      mw.operands[0] = make_temp(2, 8);
+      mw.operands[1] = make_imm(1u);
+      mw.operands[2] = make_imm(2u);
+      ph.insts = {mv1, mw, mv2};
+      ps.phases.push_back(ph);
+      std::vector<dxbc::SignatureElement> osgn;
+      dxbc::SignatureElement st;
+      st.semantic_name = "SV_Target";
+      st.semantic_index = 0;
+      st.system_value = dxbc::SystemValue::TARGET;
+      st.component_type = dxbc::RegisterComponentType::FLOAT32;
+      st.reg = 0;
+      st.mask = 0xF;
+      osgn.push_back(st);
+      dxbc::ReflectionInfo empty_rdef;
+      const auto lay = analysis::BuildShaderLayout(ps, empty_rdef);
+      const auto sigs = analysis::BuildSignatureLayout(ps, {}, osgn, {}, Mode::READABLE, &lay);
+      const auto ty = analysis::AnalyzeTypes(ps, lay, sigs, Mode::READABLE);
+      dxbc::IfceInfo ifce;
+      dxbc::DebugInfo dbg;
+      Options opts;
+      opts.mode = Mode::READABLE;
+      std::string hlsl, err;
+      CHECK(emit::EmitHlsl(ps, lay, sigs, ty, ifce, dbg, opts, hlsl, err));
+      CHECK(hlsl.find("float4(r2.xyz,") != std::string::npos);
     }
   }
 }

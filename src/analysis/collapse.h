@@ -28,6 +28,8 @@ enum class CollapseKind : uint8_t {
   SELECT_ZERO,  // (cmp) ? val : 0.0
   ANY_CMP,      // or across all lanes of a vector cmp
   ALL_CMP,      // and across all lanes of a vector cmp
+  BOOL_AND,     // (cmp1 & cmp2) [& 0x3f800000u]
+  BOOL_OR,      // (cmp1 | cmp2) [& 0x3f800000u]
 };
 
 struct CollapsedOperandRef {
@@ -42,9 +44,11 @@ struct CollapsedOp {
   CollapseKind kind = CollapseKind::NONE;
   uint8_t value_type = 0;  // matches analysis::ValueType (1=F32, 2=U32, 3=S32)
   uint16_t cmp_opcode = 0;
+  uint16_t cmp_opcode2 = 0;
   uint16_t val_opcode = 0;
   bool val_saturate = false;
-  CollapsedOperandRef args[3] = {};
+  bool select_one_float = false;
+  CollapsedOperandRef args[4] = {};
   uint8_t arg_count = 0;
   uint32_t consumed_insts[6] = {};
   uint8_t consumed_count = 0;

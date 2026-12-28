@@ -78,6 +78,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
         return inner.substr(0, ne_int_pos) + " == 0";
       }
     }
+    if (cond.is_atomic) return "!" + inner;
     return "!(" + inner + ")";
   }
   if (test_non_zero) return cond.code;
@@ -202,6 +203,12 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       ctx.Line("}");
       return true;
     case Op::DISCARD:
+      if (ctx.mode == Mode::READABLE && inst.operands[0].type == dxbc::OperandType::IMMEDIATE32) {
+        const uint32_t imm = inst.operands[0].imm32[inst.operands[0].SourceLane(0)];
+        const bool always_true = inst.test_non_zero ? (imm != 0u) : (imm == 0u);
+        if (always_true) ctx.Line("discard;");
+        return true;
+      }
       ctx.Line("if (" + FormatBoolCond(inst, inst_idx, ctx) + ") discard;");
       return true;
     case Op::RET:

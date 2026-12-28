@@ -117,6 +117,7 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
 
 void RunCollapsePass(const dxbc::DecodedShader& shader,
                      const dxbc::Phase& phase, const Cfg& cfg,
+                     const SignatureLayout& sigs,
                      const std::vector<uint32_t>& def_id_table,
                      const std::vector<TypeDefRec>& defs,
                      const std::vector<TypeUseRec>& uses,

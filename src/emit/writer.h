@@ -126,7 +126,8 @@ bool IsSplattedScalarOperand(const dxbc::Operand& op, uint8_t mask,
 bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
                                uint32_t dst_slot, uint32_t src_a_idx,
                                uint32_t src_b_idx, uint8_t mask,
-                               EmitContext& ctx);
+                               EmitContext& ctx,
+                               uint32_t src_c_idx = 0xFFFFFFFFu);
 
 // Central typed coercion — STRICT NO-OP when expr.type == target!
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
@@ -161,7 +162,7 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
 TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
                                 ValueType expected, EmitContext& ctx);
 TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx);
-TypedExpr FormatCollapsedAnyAllCmp(uint32_t inst_idx, EmitContext& ctx);
+TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx);
 dxbc::OperandModifier EffectiveOperandModifier(const dxbc::Instruction& inst,
                                                uint32_t inst_idx,
                                                uint32_t op_idx, uint8_t mask,
