@@ -147,6 +147,7 @@ add_executable(unit_tests
     tests/test_types.cpp
     tests/test_readable.cpp
     tests/test_collapse.cpp
+    tests/test_fuzz.cpp
 )
 target_link_libraries(unit_tests PRIVATE dxbc2hlsl_lib)
 target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src" "${CMAKE_CURRENT_LIST_DIR}/tests")

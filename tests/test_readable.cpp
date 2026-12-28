@@ -530,7 +530,7 @@ void TestWave2MadPreciseAndWhileLoop() {
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
   CHECK(hlsl.find("v_pos.xy - 0.5") != std::string::npos);
   CHECK(hlsl.find("precise float _m = mad(") != std::string::npos);
-  CHECK(hlsl.find("[loop] while (r3_i.x < 10)") != std::string::npos);
+  CHECK(hlsl.find("[loop] for (r3_i.x = 0; r3_i.x < 10; r3_i.x++) {") != std::string::npos);
   CHECK(hlsl.find("[loop] while (!(r1.x < 1.0))") != std::string::npos);
   CHECK(hlsl.find("while (true)") == std::string::npos);
 }
@@ -774,6 +774,134 @@ void TestWave7MovAbsOnUintTemp() {
     Options opts; opts.mode = m;
     CHECK(emit::EmitHlsl(cs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
     CHECK(hlsl.find("abs(asfloat(") != std::string::npos);
+  }
+}
+
+void TestPhase2ReadabilityPolish() {
+  using namespace dxbc2hlsl;
+  auto makeTemp = [](uint32_t reg, uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Mask;
+    op.writeMask = mask;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto makeTempSrc = [](uint32_t reg, uint8_t s0, uint8_t s1, uint8_t s2,
+                        uint8_t s3, dxbc::OperandModifier mod = dxbc::OperandModifier::None) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.swizzle[0] = s0; op.swizzle[1] = s1; op.swizzle[2] = s2; op.swizzle[3] = s3;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    op.modifier = mod;
+    return op;
+  };
+  auto makeImm = [](uint32_t v) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = v;
+    return op;
+  };
+
+  // 1. VSOut + (-abs(a)) + b -> b - abs(a) + abs() without outer parens
+  {
+    dxbc::DecodedShader vs;
+    vs.stage = dxbc::ShaderStage::Vertex;
+    vs.major = 5; vs.minor = 0; vs.tempCount = 2;
+    dxbc::Phase ph; ph.tempCount = 2;
+    dxbc::Instruction add1; add1.opcode = dxbc::Opcode::Add; add1.numOperands = 3;
+    add1.operands[0] = makeTemp(0, 1);
+    add1.operands[1] = makeTempSrc(1, 0, 0, 0, 0, dxbc::OperandModifier::AbsNeg);
+    add1.operands[2] = makeImm(0x3F800000u);
+    ph.insts.push_back(add1);
+    dxbc::Instruction add2; add2.opcode = dxbc::Opcode::Add; add2.numOperands = 3;
+    add2.operands[0] = makeTemp(0, 2);
+    add2.operands[1] = makeTempSrc(1, 0, 0, 0, 0, dxbc::OperandModifier::Abs);
+    add2.operands[2] = makeTempSrc(1, 1, 1, 1, 1, dxbc::OperandModifier::Abs);
+    ph.insts.push_back(add2);
+    dxbc::Instruction mv; mv.opcode = dxbc::Opcode::Mov; mv.numOperands = 2;
+    mv.operands[0].type = dxbc::OperandType::Output; mv.operands[0].numComponents = 4;
+    mv.operands[0].selMode = dxbc::OperandSelectionMode::Mask; mv.operands[0].writeMask = 3;
+    mv.operands[0].indexDims = 1; mv.operands[0].indices[0].imm = 0;
+    mv.operands[1] = makeTempSrc(0, 0, 1, 0, 0);
+    ph.insts.push_back(mv);
+    vs.phases.push_back(ph);
+    dxbc::SignatureElement oe;
+    oe.semanticName = "SV_Position"; oe.systemValue = dxbc::SystemValue::Position;
+    oe.componentType = dxbc::RegisterComponentType::Float32; oe.reg = 0; oe.mask = 0xF;
+    dxbc::ReflectionInfo rdef;
+    const auto layout = analysis::BuildShaderLayout(vs, rdef);
+    const auto sigs = analysis::BuildSignatureLayout(vs, {}, {oe}, {}, Mode::Readable, nullptr);
+    const auto types = analysis::AnalyzeTypes(vs, layout, sigs, Mode::Readable);
+    dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(vs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    CHECK(hlsl.find("struct VSOut {") != std::string::npos);
+    CHECK(hlsl.find("1.0 - abs(r1.x)") != std::string::npos);
+    CHECK(hlsl.find("abs(r1.x) + abs(r1.y)") != std::string::npos);
+  }
+
+  // 2. Folded StructuredBuffer dword index + negative loop-with-continue test
+  {
+    dxbc::DecodedShader cs;
+    cs.stage = dxbc::ShaderStage::Compute;
+    cs.major = 5; cs.minor = 0; cs.tempCount = 3;
+    cs.threadGroupSize[0] = cs.threadGroupSize[1] = cs.threadGroupSize[2] = 1;
+    dxbc::Phase ph; ph.tempCount = 3;
+    dxbc::Declaration dt; dt.opcode = dxbc::Opcode::DclResourceStructured;
+    dt.resourceDim = dxbc::ResourceDim::StructuredBuffer; dt.stride = 32;
+    dt.numOperands = 1; dt.operands[0].type = dxbc::OperandType::Resource;
+    dt.operands[0].indexDims = 1; dt.operands[0].indices[0].imm = 0;
+    ph.decls.push_back(dt);
+    // ld_structured r0.xy, 0, 16, t0  -> d[4u], d[5u]
+    dxbc::Instruction ld; ld.opcode = dxbc::Opcode::LdStructured; ld.numOperands = 4;
+    ld.operands[0] = makeTemp(0, 3);
+    ld.operands[1] = makeImm(0u);
+    ld.operands[2] = makeImm(16u);
+    ld.operands[3] = dt.operands[0];
+    ld.operands[3].numComponents = 4; ld.operands[3].selMode = dxbc::OperandSelectionMode::Swizzle;
+    ld.operands[3].swizzle[0] = 0; ld.operands[3].swizzle[1] = 1;
+    ph.insts.push_back(ld);
+    // Loop with conditional continue MUST remain while (NOT for)!
+    dxbc::Instruction lp; lp.opcode = dxbc::Opcode::Loop; ph.insts.push_back(lp);
+    dxbc::Instruction ige; ige.opcode = dxbc::Opcode::IGe; ige.numOperands = 3;
+    ige.operands[0] = makeTemp(1, 2);
+    ige.operands[1] = makeTempSrc(1, 0, 0, 0, 0);
+    ige.operands[2] = makeImm(10u);
+    ph.insts.push_back(ige);
+    dxbc::Instruction bc; bc.opcode = dxbc::Opcode::BreakC; bc.testNonZero = true; bc.numOperands = 1;
+    bc.operands[0] = makeTempSrc(1, 1, 1, 1, 1);
+    ph.insts.push_back(bc);
+    dxbc::Instruction ifi; ifi.opcode = dxbc::Opcode::If; ifi.testNonZero = true; ifi.numOperands = 1;
+    ifi.operands[0] = makeTempSrc(0, 0, 0, 0, 0);
+    ph.insts.push_back(ifi);
+    dxbc::Instruction cont; cont.opcode = dxbc::Opcode::Continue; ph.insts.push_back(cont);
+    dxbc::Instruction eif; eif.opcode = dxbc::Opcode::EndIf; ph.insts.push_back(eif);
+    dxbc::Instruction inc; inc.opcode = dxbc::Opcode::IAdd; inc.numOperands = 3;
+    inc.operands[0] = makeTemp(1, 1);
+    inc.operands[1] = makeTempSrc(1, 0, 0, 0, 0);
+    inc.operands[2] = makeImm(1u);
+    ph.insts.push_back(inc);
+    dxbc::Instruction elp; elp.opcode = dxbc::Opcode::EndLoop; ph.insts.push_back(elp);
+    cs.phases.push_back(ph);
+    dxbc::ReflectionInfo rdef;
+    const auto layout = analysis::BuildShaderLayout(cs, rdef);
+    analysis::SignatureLayout sigs;
+    const auto types = analysis::AnalyzeTypes(cs, layout, sigs, Mode::Readable);
+    dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(cs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    CHECK(hlsl.find(".d[4u]") != std::string::npos);
+    CHECK(hlsl.find(".d[5u]") != std::string::npos);
+    CHECK(hlsl.find("[loop] while (") != std::string::npos);
+    CHECK(hlsl.find("[loop] for (") == std::string::npos);
   }
 }
 

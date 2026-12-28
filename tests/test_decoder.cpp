@@ -1,5 +1,12 @@
 #include "test_common.h"
 
+#if defined(_WIN32)
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <windows.h>
+#endif
+
 void TestInvalidInputs() {
   const auto empty = dxbc2hlsl::Decompile({});
   CHECK(!empty.ok);
@@ -176,6 +183,51 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   CHECK(ssrc == nullptr && slen == 0 && sfn == nullptr);
   dxbc2hlsl_free_string(ssrc);
   dxbc2hlsl_free_string(sfn);
+}
+
+void TestSharedLibraryDllExports() {
+#if defined(_WIN32)
+  char exePath[MAX_PATH] = {};
+  const DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+  CHECK(len > 0 && len < MAX_PATH);
+  std::string dllPath(exePath, len);
+  const size_t slash = dllPath.find_last_of("\\/");
+  dllPath = (slash == std::string::npos) ? "dxbc2hlsl.dll"
+                                         : (dllPath.substr(0, slash + 1) + "dxbc2hlsl.dll");
+
+  HMODULE dll = LoadLibraryA(dllPath.c_str());
+  CHECK(dll != nullptr);
+  if (!dll) return;
+
+  using FnDefaultOpts = dxbc2hlsl_options_t (*)();
+  using FnDecompile = int (*)(const uint8_t*, size_t, const dxbc2hlsl_options_t*, dxbc2hlsl_result_t*);
+  using FnFreeResult = void (*)(dxbc2hlsl_result_t*);
+  using FnExtract = char* (*)(const uint8_t*, size_t, size_t*, char**);
+  using FnFreeStr = void (*)(char*);
+
+  auto fnDefault = reinterpret_cast<FnDefaultOpts>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_default_options")));
+  auto fnDecomp = reinterpret_cast<FnDecompile>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_decompile")));
+  auto fnFreeRes = reinterpret_cast<FnFreeResult>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_result")));
+  auto fnExtract = reinterpret_cast<FnExtract>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_extract_source")));
+  auto fnFreeStr = reinterpret_cast<FnFreeStr>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_string")));
+
+  CHECK(fnDefault != nullptr);
+  CHECK(fnDecomp != nullptr);
+  CHECK(fnFreeRes != nullptr);
+  CHECK(fnExtract != nullptr);
+  CHECK(fnFreeStr != nullptr);
+
+  if (fnDefault && fnDecomp && fnFreeRes) {
+    const auto bytes = ReadFile("tests/fixtures/asm_edge_ops-cs_5_0-full.cso");
+    CHECK(!bytes.empty());
+    dxbc2hlsl_options_t opts = fnDefault();
+    dxbc2hlsl_result_t res{};
+    CHECK(fnDecomp(bytes.data(), bytes.size(), &opts, &res) == 1);
+    CHECK(res.ok == 1 && res.hlsl != nullptr && res.hlsl_len > 0);
+    fnFreeRes(&res);
+  }
+  FreeLibrary(dll);
+#endif
 }
 
 

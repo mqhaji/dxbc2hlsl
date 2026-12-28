@@ -38,6 +38,18 @@ std::string ResOrUavName(const dxbc::Operand& op, uint32_t instIdx,
   return SrvName(op, instIdx, opIdx, ctx);
 }
 
+std::string FormatDwordIndex(const TypedExpr& byteOff, uint32_t laneOff,
+                             Mode mode) {
+  if (mode == Mode::Readable && byteOff.isImmediate && byteOff.lanes == 1 &&
+      (byteOff.immBits[0] % 4u) == 0u) {
+    return std::to_string((byteOff.immBits[0] >> 2) + laneOff) + "u";
+  }
+  const std::string base =
+      byteOff.isAtomic ? (byteOff.code + " >> 2") : ("(" + byteOff.code + ") >> 2");
+  if (laneOff == 0u) return base;
+  return "(" + base + ") + " + std::to_string(laneOff) + "u";
+}
+
 std::string LoadSuffix(uint8_t count) {
   return count <= 1 ? "" : std::to_string(count);
 }
@@ -129,7 +141,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dstOp,
           ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrOpIdx, ctx);
       const auto off =
           ReadOperandLane(addrOp, 1, ValueType::Uint32, instIdx, addrOpIdx, ctx);
-      return name + "[" + idx.code + "].d[(" + off.code + ") >> 2]";
+      return name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "]";
     }
     if (g->mode == analysis::TgsmMode::RawMixedStruct) {
       uint32_t byteOff = 0;
@@ -143,7 +155,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dstOp,
     }
     const auto addr =
         ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrOpIdx, ctx);
-    return name + "[(" + addr.code + ") >> 2]";
+    return name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "]";
   }
 
   if (const auto* uav = ctx.layout.FindUav(dstOp.Reg())) {
@@ -163,7 +175,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dstOp,
       }
       const auto off =
           ReadOperandLane(addrOp, 1, ValueType::Uint32, instIdx, addrOpIdx, ctx);
-      return name + "[" + idx.code + "].d[(" + off.code + ") >> 2]";
+      return name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "]";
     }
     outIsSignedTarget = (uav->hasSignedAtomic ||
                          uav->returnType == dxbc::ReturnType::Sint);
@@ -280,10 +292,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           first = false;
           const uint32_t laneOff = resOp.SourceLane(c);
           std::string e =
-              laneOff == 0
-                  ? (name + "[(" + addr.code + ") >> 2]")
-                  : (name + "[((" + addr.code + ") >> 2) + " +
-                     std::to_string(laneOff) + "u]");
+              name + "[" + FormatDwordIndex(addr, laneOff, ctx.mode) + "]";
           expr += isSignedArr ? ("asuint(" + e + ")") : e;
         }
         if (count > 1) expr.push_back(')');
@@ -364,12 +373,12 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const bool isSignedArr =
             (g && g->mode == analysis::TgsmMode::RawSintArray);
         if (count == 1) {
-          ctx.Line(name + "[(" + addr.code + ") >> 2] = " +
+          ctx.Line(name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "] = " +
                    (isSignedArr ? ("asint(" + val.code + ")") : val.code) + ";");
         } else {
           const std::string vt = VectorTypeName(ValueType::Uint32, count);
-          ctx.Line("{ " + vt + " _rv = " + val.code + "; uint _ra = (" +
-                   addr.code + ") >> 2;");
+          ctx.Line("{ " + vt + " _rv = " + val.code + "; uint _ra = " +
+                   FormatDwordIndex(addr, 0, ctx.mode) + ";");
           for (uint8_t i = 0; i < count; ++i) {
             const std::string rhs = std::string("_rv.") + LaneChar(i);
             ctx.Line("  " + name + "[_ra + " + std::to_string(i) + "u] = " +
@@ -419,7 +428,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
             if (!first) expr += ", ";
             first = false;
             const uint32_t laneOff = resOp.SourceLane(c);
-            expr += "_ls.d[((" + off.code + ") >> 2) + " + std::to_string(laneOff) + "u]";
+            expr += "_ls.d[" + FormatDwordIndex(off, laneOff, ctx.mode) + "]";
           }
           if (count > 1) expr.push_back(')');
           WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
@@ -460,12 +469,8 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         if (!first) expr += ", ";
         first = false;
         const uint32_t laneOff = resOp.SourceLane(c);
-        if (laneOff == 0 && count == 1) {
-          expr += name + "[" + idx.code + "].d[(" + off.code + ") >> 2]";
-        } else {
-          expr += name + "[" + idx.code + "].d[((" + off.code + ") >> 2) + " +
-                  std::to_string(laneOff) + "u]";
-        }
+        expr += name + "[" + idx.code + "].d[" +
+                FormatDwordIndex(off, laneOff, ctx.mode) + "]";
       }
       if (count > 1) expr.push_back(')');
       WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
@@ -506,12 +511,12 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         return true;
       }
       if (count == 1) {
-        ctx.Line(name + "[" + idx.code + "].d[(" + off.code + ") >> 2] = " +
-                 val.code + ";");
+        ctx.Line(name + "[" + idx.code + "].d[" +
+                 FormatDwordIndex(off, 0, ctx.mode) + "] = " + val.code + ";");
       } else {
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
         ctx.Line("{ " + vt + " _sv = " + val.code + "; uint _si = " + idx.code +
-                 "; uint _so = (" + off.code + ") >> 2;");
+                 "; uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
         for (uint8_t i = 0; i < count; ++i) {
           ctx.Line("  " + name + "[_si].d[_so + " + std::to_string(i) +
                    "u] = _sv." + LaneChar(i) + ";");

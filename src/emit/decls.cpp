@@ -448,8 +448,9 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
 
   // 7. Entry point output struct (for VS/PS/DS/etc.)
   const bool isCs = (ctx.shader.stage == dxbc::ShaderStage::Compute);
+  const std::string outStruct = OutStructName(ctx.shader.stage);
   if (!isCs && !ctx.sigs.outputs.empty()) {
-    out += "struct PSOut {\n";
+    out += "struct " + outStruct + " {\n";
     for (const auto& f : ctx.sigs.outputs) {
       out += std::string("  ") +
              (f.interp == dxbc::InterpolationMode::Constant ? "nointerpolation " : "") +
@@ -461,7 +462,7 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
 
   // Emit static globals + subroutine forward decls if the phase has Label/Call.
   if (ctx.hasSubroutines) {
-    if (ctx.returnsStruct) out += "static PSOut o;\n";
+    if (ctx.returnsStruct) out += "static " + outStruct + " o;\n";
     if (!isCs) {
       for (const auto& f : ctx.sigs.inputs) {
         out += "static " + FormatSigType(f) + " " + f.fieldName +
@@ -512,7 +513,7 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   }
 
   if (ctx.returnsStruct) {
-    out += "PSOut main(";
+    out += outStruct + " main(";
   } else {
     out += "void main(";
   }
@@ -575,7 +576,7 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   out += ") {\n";
 
   if (ctx.returnsStruct) {
-    out += "  PSOut o = (PSOut)0;\n";
+    out += "  " + outStruct + " o = (" + outStruct + ")0;\n";
   }
 
   // 9. Local typed temp declarations + 10. Indexable temps (xN)

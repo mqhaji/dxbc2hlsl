@@ -34,7 +34,8 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
   if ((ctx.shader.globalFlags & dxbc::GlobalFlags::kForceEarlyDepthStencil) != 0) {
     out += "[earlydepthstencil]\n";
   }
-  out += ctx.returnsStruct ? "PSOut main(" : "void main(";
+  const std::string outStruct = OutStructName(ctx.shader.stage);
+  out += ctx.returnsStruct ? (outStruct + " main(") : "void main(";
   bool first = true;
   std::string copies;
   auto addParam = [&](const std::string& p, const std::string& dstGlobal,
@@ -95,7 +96,7 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
     }
   }
   out += ") {\n";
-  if (ctx.returnsStruct) out += "  o = (PSOut)0;\n";
+  if (ctx.returnsStruct) out += "  o = (" + outStruct + ")0;\n";
   out += copies;
 }
 
@@ -241,14 +242,154 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
         ctx.mergedIfConds[static_cast<uint32_t>(outerIf)] = std::move(chain);
       }
     }
+    ctx.loopForHeader.clear();
     for (size_t lp = 0; lp < n; ++lp) {
       if (phase.insts[lp].opcode != dxbc::Opcode::Loop) continue;
       const size_t endLp = matchEnd[lp];
       if (endLp >= n) continue;
       const size_t bc = nextLive(lp + 1);
-      if (bc < endLp && phase.insts[bc].opcode == dxbc::Opcode::BreakC) {
-        ctx.loopHeaderBreak[lp] = static_cast<int32_t>(bc);
-        ctx.skipInst[bc] = 1;
+      if (bc >= endLp || phase.insts[bc].opcode != dxbc::Opcode::BreakC) continue;
+      ctx.loopHeaderBreak[lp] = static_cast<int32_t>(bc);
+      ctx.skipInst[bc] = 1;
+
+      // Conservative 100%-exact `[loop] for (init; cond; step) {` reconstruction:
+      // Requires zero Continue/ContinueC targeting this loop (at loopNest==0,
+      // including inside nested if/switch blocks) so moving the bottom step into
+      // the for-header is strictly equivalent.
+      bool hasContinueForLoop = false;
+      int nest = 0;
+      int loopNest = 0;
+      size_t lastLive = n;
+      for (size_t k = bc + 1; k < endLp; ++k) {
+        const auto op = phase.insts[k].opcode;
+        if (op == dxbc::Opcode::If || op == dxbc::Opcode::Loop ||
+            op == dxbc::Opcode::Switch) {
+          if (nest == 0 && !pt.IsDefSkipped(static_cast<uint32_t>(k)) &&
+              ctx.skipInst[k] == 0) {
+            lastLive = n;
+          }
+          ++nest;
+          if (op == dxbc::Opcode::Loop) ++loopNest;
+          continue;
+        }
+        if (op == dxbc::Opcode::EndIf || op == dxbc::Opcode::EndLoop ||
+            op == dxbc::Opcode::EndSwitch) {
+          --nest;
+          if (op == dxbc::Opcode::EndLoop) --loopNest;
+          if (nest == 0) lastLive = n;
+          continue;
+        }
+        if (loopNest == 0 &&
+            (op == dxbc::Opcode::Continue || op == dxbc::Opcode::ContinueC)) {
+          hasContinueForLoop = true;
+          break;
+        }
+        if (nest == 0 && !pt.IsDefSkipped(static_cast<uint32_t>(k)) &&
+            ctx.skipInst[k] == 0 && op != dxbc::Opcode::Nop) {
+          lastLive = k;
+        }
+      }
+      if (hasContinueForLoop || lastLive >= endLp) continue;
+
+      const auto& stepI = phase.insts[lastLive];
+      if (stepI.opcode != dxbc::Opcode::IAdd || stepI.saturate ||
+          stepI.numOperands < 3) {
+        continue;
+      }
+      const uint32_t stepIdx = static_cast<uint32_t>(lastLive);
+      if (stepIdx < pt.hasCollapse.size() && pt.hasCollapse[stepIdx]) continue;
+      const auto& sDst = stepI.operands[0];
+      const auto& sSrc1 = stepI.operands[1];
+      const auto& sSrc2 = stepI.operands[2];
+      if (sDst.type != dxbc::OperandType::Temp ||
+          sSrc1.type != dxbc::OperandType::Temp ||
+          sDst.Reg() != sSrc1.Reg() ||
+          sSrc1.modifier != dxbc::OperandModifier::None ||
+          sSrc2.type != dxbc::OperandType::Immediate32 ||
+          sSrc2.modifier != dxbc::OperandModifier::None) {
+        continue;
+      }
+      const uint8_t wm = sDst.writeMask & 0xFu;
+      if (MaskLaneCount(wm) != 1) continue;
+      uint8_t lane = 0;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((wm & (1u << c)) != 0) lane = c;
+      }
+      if (sSrc1.SourceLane(lane) != lane) continue;
+      if (pt.GetFusedDefInst(stepIdx, 1, lane) >= 0) continue;
+      const StorageBank db = pt.GetDefBank(stepIdx, 0, lane);
+      const StorageBank ub = pt.GetUseBank(stepIdx, 1, lane);
+      if (db != ub || (db != StorageBank::Sint32 && db != StorageBank::Uint32)) {
+        continue;
+      }
+      const ValueType vt = BankToValueType(db);
+      const std::string lhs = TempName(sDst.Reg(), db) + "." + LaneChar(lane);
+      const uint32_t stepBits = sSrc2.imm32[sSrc2.SourceLane(lane)];
+      std::string stepExpr;
+      if (vt == ValueType::Sint32) {
+        const int32_t sv = static_cast<int32_t>(stepBits);
+        if (sv == 1) stepExpr = lhs + "++";
+        else if (sv == -1) stepExpr = lhs + "--";
+        else stepExpr = lhs + " += " + FormatSint32(stepBits);
+      } else {
+        if (stepBits == 1u) stepExpr = lhs + "++";
+        else stepExpr = lhs + " += " + FormatUint32(stepBits);
+      }
+
+      // Optional safe init fold: immediately preceding live instruction is a
+      // single-lane immediate Mov to the exact same (reg, lane, bank).
+      std::string initExpr;
+      size_t prevLive = n;
+      for (size_t k = lp; k-- > 0;) {
+        if (pt.IsDefSkipped(static_cast<uint32_t>(k)) || ctx.skipInst[k] != 0 ||
+            phase.insts[k].opcode == dxbc::Opcode::Nop) {
+          continue;
+        }
+        prevLive = k;
+        break;
+      }
+      if (prevLive < lp) {
+        const auto& initI = phase.insts[prevLive];
+        const uint32_t initIdx = static_cast<uint32_t>(prevLive);
+        if (initI.opcode == dxbc::Opcode::Mov && !initI.saturate &&
+            initI.numOperands >= 2 &&
+            !(initIdx < pt.hasCollapse.size() && pt.hasCollapse[initIdx]) &&
+            initI.operands[0].type == dxbc::OperandType::Temp &&
+            initI.operands[0].Reg() == sDst.Reg() &&
+            (initI.operands[0].writeMask & 0xFu) == wm &&
+            initI.operands[1].type == dxbc::OperandType::Immediate32 &&
+            initI.operands[1].modifier == dxbc::OperandModifier::None &&
+            pt.GetDefBank(initIdx, 0, lane) == db) {
+          const uint32_t initBits =
+              initI.operands[1].imm32[initI.operands[1].SourceLane(lane)];
+          initExpr = lhs + " = " +
+                     (vt == ValueType::Sint32 ? FormatSint32(initBits)
+                                              : FormatUint32(initBits));
+          ctx.skipInst[initIdx] = 1;
+        }
+      }
+
+      // Format condition via EmitFlowInst's exact helper by emitting a dummy call
+      // into ctx.body, saving, and restoring ctx.body.
+      const size_t savedLen = ctx.body.size();
+      const int savedIndent = ctx.indent;
+      ctx.indent = 0;
+      EmitFlowInst(phase.insts[lp], static_cast<uint32_t>(lp), ctx);
+      std::string whileLine = ctx.body.substr(savedLen);
+      ctx.body.resize(savedLen);
+      ctx.indent = savedIndent;
+      const std::string pfx = "[loop] while (";
+      const size_t pos = whileLine.find(pfx);
+      if (pos != std::string::npos) {
+        const size_t cStart = pos + pfx.size();
+        const size_t cEnd = whileLine.rfind(") {");
+        if (cEnd != std::string::npos && cEnd > cStart) {
+          const std::string condExpr = whileLine.substr(cStart, cEnd - cStart);
+          ctx.loopForHeader[static_cast<uint32_t>(lp)] =
+              "[loop] for (" + initExpr + "; " + condExpr + "; " + stepExpr +
+              ") {";
+          ctx.skipInst[stepIdx] = 1;
+        }
       }
     }
   }

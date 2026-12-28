@@ -109,6 +109,10 @@ std::string ReadCBufferIndex(const dxbc::Operand& op, uint32_t dim,
   if (idx.rep == dxbc::IndexRep::Imm32 || idx.rep == dxbc::IndexRep::Imm64) {
     return std::to_string(idx.imm);
   }
+  if (idx.relOperandIdx < 0 ||
+      static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
+    return "0u";
+  }
   const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
   std::string relCode;
   if (rel.type == dxbc::OperandType::Temp) {
@@ -137,6 +141,9 @@ std::string FormatResourceAccess(const std::string& baseName,
   if (idx.rep == dxbc::IndexRep::Imm32 || idx.rep == dxbc::IndexRep::Imm64) {
     const uint64_t adj = idx.imm >= lowerBound ? (idx.imm - lowerBound) : 0u;
     idxCode = std::to_string(adj) + "u";
+  } else if (idx.relOperandIdx < 0 ||
+             static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
+    idxCode = "0u";
   } else {
     const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
     std::string relCode;
@@ -197,7 +204,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-          res.isAtomic = false;
+          res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
         }
         return res;
       }
@@ -207,7 +214,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -225,7 +232,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-          res.isAtomic = false;
+          res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
         }
         return res;
       }
@@ -246,7 +253,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -263,7 +270,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -280,7 +287,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -297,7 +304,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -307,7 +314,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -328,7 +335,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-          res.isAtomic = false;
+          res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
         }
         return res;
       }
@@ -342,7 +349,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -392,7 +399,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -403,7 +410,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -419,7 +426,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -443,7 +450,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -552,7 +559,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -599,7 +606,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-        res.isAtomic = false;
+        res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
       }
       return res;
     }
@@ -627,7 +634,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     res = Coerce(res, expected, ctx);
     if (op.modifier != dxbc::OperandModifier::None) {
       res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-      res.isAtomic = false;
+      res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
     }
     return res;
   }
@@ -688,7 +695,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-          res.isAtomic = false;
+          res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
         }
         return res;
       }
@@ -743,7 +750,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     res = Coerce(res, expected, ctx);
     if (op.modifier != dxbc::OperandModifier::None) {
       res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
-      res.isAtomic = false;
+      res.isAtomic = (op.modifier == dxbc::OperandModifier::Abs);
     }
     return res;
   }
@@ -757,7 +764,8 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     if ((dstMask & (1u << c)) == 0) continue;
     if (!first) s += ", ";
     first = false;
-    s += ReadOperandLane(op, c, outType, instIdx, opIdx, ctx).code;
+    s += StripTopLevelNegParens(
+        ReadOperandLane(op, c, outType, instIdx, opIdx, ctx).code, ctx.mode);
   }
   s.push_back(')');
   TypedExpr res;

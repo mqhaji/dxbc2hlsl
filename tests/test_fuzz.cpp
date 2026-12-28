@@ -1,0 +1,175 @@
+#include "test_common.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+using namespace dxbc2hlsl;
+
+uint64_t SplitMix64(uint64_t& state) {
+  uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+  return z ^ (z >> 31);
+}
+
+void WriteU32(std::vector<uint8_t>& buf, size_t off, uint32_t v) {
+  if (off + 4 > buf.size()) return;
+  buf[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+  buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+  buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+}
+
+void ExerciseAllApis(const std::vector<uint8_t>& buf) {
+  Options optsR;
+  optsR.mode = Mode::Readable;
+  (void)dxbc2hlsl::Decompile(buf, optsR);
+
+  Options optsE;
+  optsE.mode = Mode::Exact;
+  (void)dxbc2hlsl::Decompile(buf, optsE);
+
+  (void)dxbc2hlsl::Inspect(buf);
+  (void)dxbc2hlsl::ExtractDebugSources(buf);
+
+  dxbc2hlsl_options_t copts = dxbc2hlsl_default_options();
+  dxbc2hlsl_result_t cres{};
+  (void)dxbc2hlsl_decompile(buf.data(), buf.size(), &copts, &cres);
+  dxbc2hlsl_free_result(&cres);
+}
+
+std::vector<uint8_t> MakeMinimalDxbc(uint32_t fourcc,
+                                     const std::vector<uint8_t>& payload) {
+  const uint32_t headerSize = 32u + 4u;  // 32B DXBC header + 1 chunk offset
+  const uint32_t chunkSize = 8u + static_cast<uint32_t>(payload.size());
+  std::vector<uint8_t> out(headerSize + chunkSize, 0);
+  out[0] = 'D'; out[1] = 'X'; out[2] = 'B'; out[3] = 'C';
+  WriteU32(out, 20, 1u);  // version
+  WriteU32(out, 24, static_cast<uint32_t>(out.size()));
+  WriteU32(out, 28, 1u);  // chunkCount
+  WriteU32(out, 32, headerSize);
+  WriteU32(out, headerSize, fourcc);
+  WriteU32(out, headerSize + 4u, static_cast<uint32_t>(payload.size()));
+  if (!payload.empty()) {
+    std::memcpy(out.data() + headerSize + 8u, payload.data(), payload.size());
+  }
+  return out;
+}
+
+}  // namespace
+
+void TestFuzzDecoderAndCAbi() {
+  const auto full = ReadFile("tests/fixtures/asm_edge_ops-cs_5_0-full.cso");
+  const auto stripped = ReadFile("tests/fixtures/asm_edge_ops-cs_5_0-stripped.cso");
+  CHECK(!full.empty());
+  CHECK(!stripped.empty());
+
+  // 1. Prefix truncations across critical boundaries (0..64) and stride 16.
+  for (size_t len = 0; len < std::min<size_t>(64, full.size()); ++len) {
+    std::vector<uint8_t> trunc(full.begin(), full.begin() + static_cast<std::ptrdiff_t>(len));
+    ExerciseAllApis(trunc);
+  }
+  for (size_t len = 64; len < full.size(); len += 16) {
+    std::vector<uint8_t> trunc(full.begin(), full.begin() + static_cast<std::ptrdiff_t>(len));
+    ExerciseAllApis(trunc);
+  }
+
+  // 2. Crafted pathological containers.
+  {
+    std::vector<uint8_t> bad(64, 0);
+    bad[0] = 'D'; bad[1] = 'X'; bad[2] = 'B'; bad[3] = 'C';
+    WriteU32(bad, 24, 0xFFFFFFFFu);  // huge totalSize
+    WriteU32(bad, 28, 0xFFFFFFFFu);  // huge chunkCount
+    ExerciseAllApis(bad);
+
+    WriteU32(bad, 28, 1u);
+    WriteU32(bad, 32, 0xFFFFFFF0u);  // OOB chunk offset
+    ExerciseAllApis(bad);
+  }
+
+  // Huge RDEF counts / cyclic member offsets.
+  {
+    std::vector<uint8_t> rdef(64, 0);
+    WriteU32(rdef, 0, 0x7FFFFFFFu);   // cbCount
+    WriteU32(rdef, 4, 28u);
+    WriteU32(rdef, 8, 0x7FFFFFFFu);   // resCount
+    WriteU32(rdef, 12, 28u);
+    WriteU32(rdef, 16, 0x0501u);
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_RDEF, rdef));
+
+    // Self-referential struct type (depth cap must stop recursion cleanly).
+    std::vector<uint8_t> cyc(160, 0);
+    WriteU32(cyc, 0, 1u);     // cbCount
+    WriteU32(cyc, 4, 28u);    // cbOffset
+    WriteU32(cyc, 16, 0x0500u);
+    // cb[0] at 28 (24 bytes): varCount=1, varOffset=52
+    WriteU32(cyc, 32, 1u);
+    WriteU32(cyc, 36, 52u);
+    // var[0] at 52 (40 bytes): typeOffset=92
+    WriteU32(cyc, 52 + 12, 92u);
+    // type at 92 (16 bytes): Struct, memberCount=1, memberOffset=108
+    cyc[92] = 3;  // ShaderVarClass::Struct
+    cyc[102] = 1; // memberCount = 1
+    WriteU32(cyc, 104, 108u);
+    // member[0] at 108 (12 bytes): typeOff=92 (cycle!)
+    WriteU32(cyc, 112, 92u);
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_RDEF, cyc));
+  }
+
+  // Huge SDBG counts & offsets.
+  {
+    std::vector<uint8_t> sdbg(128, 0);
+    WriteU32(sdbg, 0, 84u);
+    WriteU32(sdbg, 5u * 4u, 0x7FFFFFFFu);  // numFiles
+    WriteU32(sdbg, 6u * 4u, 0u);
+    WriteU32(sdbg, 20u * 4u, 16u);
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_SDBG, sdbg));
+  }
+
+  // Malformed SHEX with huge tempCount / indexable temp / invalid opcodes.
+  {
+    std::vector<uint8_t> shex(48, 0);
+    WriteU32(shex, 0, 0x00050050u);  // cs_5_0
+    WriteU32(shex, 4, 12u);          // len in dwords
+    WriteU32(shex, 8, (1u << 11) | 0x4Du);  // dcl_temps 0x7FFFFFFF (wait: clamped?)
+    WriteU32(shex, 12, 0x00100000u);
+    WriteU32(shex, 16, 0xFFFFFFFFu);
+    WriteU32(shex, 20, 0xFFFFFFFFu);
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_SHEX, shex));
+  }
+
+  // 3. Deterministic random bit-flips & dword corruptions (1,200 cases).
+  uint64_t rng = 0xD8BC24151C0FFEE1ULL;
+  for (int i = 0; i < 1200; ++i) {
+    const auto& src = (i & 1) ? stripped : full;
+    if (src.size() < 40) continue;
+    std::vector<uint8_t> mut = src;
+    const int flips = 1 + static_cast<int>(SplitMix64(rng) % 5u);
+    for (int f = 0; f < flips; ++f) {
+      const uint64_t r = SplitMix64(rng);
+      const size_t pos = static_cast<size_t>(r % mut.size());
+      const uint32_t mode = static_cast<uint32_t>((r >> 32) & 3u);
+      if (mode == 0) {
+        mut[pos] ^= static_cast<uint8_t>(1u << ((r >> 40) & 7u));
+      } else if (mode == 1) {
+        mut[pos] = static_cast<uint8_t>((r >> 40) & 0xFFu);
+      } else if (mode == 2 && pos + 4 <= mut.size()) {
+        WriteU32(mut, pos, static_cast<uint32_t>(r >> 32));
+      } else if (pos + 4 <= mut.size()) {
+        WriteU32(mut, pos, (r & 16u) ? 0xFFFFFFFFu : 0x7FFFFFFFu);
+      }
+    }
+    // Keep DXBC magic intact on most iterations so parser dives deeper.
+    if ((i % 10) != 0 && mut.size() >= 4) {
+      mut[0] = 'D'; mut[1] = 'X'; mut[2] = 'B'; mut[3] = 'C';
+    }
+    ExerciseAllApis(mut);
+  }
+
+  CHECK(true);  // Reached end with zero crashes, hangs, or unhandled exceptions.
+}

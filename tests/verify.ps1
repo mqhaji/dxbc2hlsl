@@ -8,6 +8,7 @@ param(
     [switch]$Hardware,
     [switch]$StopOnFail,
     [int]$Jobs = 1,
+    [int]$WarpJobs = 1,
     [switch]$SkipOrigCompile
 )
 
@@ -403,7 +404,7 @@ $warpExact = 0
 $warpFail = 0
 $warpSkip = 0
 if ($warpPairs.Count -gt 0) {
-    $wvJobs = if ($Jobs -gt 1) { $Jobs } else { 1 }
+    $wvJobs = if ($WarpJobs -gt 1) { $WarpJobs } else { 1 }
     $wvArgs = @("--batch", $pairsFile, "--jobs", "$wvJobs", "--max-ulp", "0", "--refactor-ulp", "0")
     if ($Jobs -le 1) { $wvArgs += "--low-priority" }
     if ($Hardware) { $wvArgs += "--hardware" }
@@ -417,6 +418,10 @@ if ($warpPairs.Count -gt 0) {
             $warpFail = [int]$Matches[6]
             $warpSkip = [int]$Matches[7]
         }
+    }
+    if ($warpExit -ne 0 -or $warpSummary -like "WARP: skipped*") {
+        Write-Host "warp_verify exit=$warpExit output:"
+        foreach ($ln in ($wvOut | Select-Object -First 40)) { Write-Host "  $ln" }
     }
 }
 

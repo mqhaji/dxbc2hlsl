@@ -4,24 +4,6 @@ namespace dxbc2hlsl::emit {
 
 namespace {
 
-std::string StripOuterBalancedParens(std::string s) {
-  while (s.size() >= 2 && s.front() == '(' && s.back() == ')') {
-    int depth = 0;
-    bool wraps = true;
-    for (size_t i = 0; i + 1 < s.size(); ++i) {
-      if (s[i] == '(') ++depth;
-      else if (s[i] == ')') --depth;
-      if (depth == 0) {
-        wraps = false;
-        break;
-      }
-    }
-    if (!wraps) break;
-    s = s.substr(1, s.size() - 2);
-  }
-  return s;
-}
-
 std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
                            EmitContext& ctx, bool invert = false) {
   const bool testNonZero = invert ? !inst.testNonZero : inst.testNonZero;
@@ -62,7 +44,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
   const auto cond =
       ReadOperandLane(inst.operands[0], 0, ValueType::Bool, instIdx, 0, ctx);
   if (ctx.mode == Mode::Readable) {
-    const std::string inner = StripOuterBalancedParens(cond.code);
+    const std::string inner = StripOuterBalancedParens(cond.code, ctx.mode);
     if (testNonZero) return inner;
     // Flip simple (x != 0u) -> x == 0u or (x != 0) -> x == 0 safely.
     const bool isSimple = (inner.find("&&") == std::string::npos &&
@@ -143,8 +125,11 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
       ctx.Line("}");
       return true;
     case Op::Loop:
-      if (instIdx < ctx.loopHeaderBreak.size() &&
-          ctx.loopHeaderBreak[instIdx] >= 0) {
+      if (auto fit = ctx.loopForHeader.find(instIdx);
+          fit != ctx.loopForHeader.end()) {
+        ctx.Line(fit->second);
+      } else if (instIdx < ctx.loopHeaderBreak.size() &&
+                 ctx.loopHeaderBreak[instIdx] >= 0) {
         const uint32_t bcIdx = static_cast<uint32_t>(ctx.loopHeaderBreak[instIdx]);
         const auto& bcInst = ctx.shader.phases[ctx.phaseIdx].insts[bcIdx];
         ctx.Line("[loop] while (" + FormatBoolCond(bcInst, bcIdx, ctx, true) + ") {");
@@ -226,6 +211,9 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
           const auto& idx = op.indices[1];
           if (idx.rep == dxbc::IndexRep::Imm32) {
             idxCode = std::to_string(idx.imm) + "u";
+          } else if (idx.relOperandIdx < 0 ||
+                     static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
+            idxCode = "0u";
           } else {
             const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
             if (rel.type == dxbc::OperandType::Temp) {

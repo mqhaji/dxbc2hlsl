@@ -67,6 +67,7 @@ struct EmitContext {
   std::vector<int32_t> loopHeaderBreak;  // for Op::Loop -> BreakC instIdx (or -1)
   std::vector<uint8_t> skipInst;         // 1 = skip BreakC / merged inner If
   std::unordered_map<uint32_t, std::vector<uint32_t>> mergedIfConds;  // outer If -> inner If indices
+  std::unordered_map<uint32_t, std::string> loopForHeader;  // loopIdx -> "[loop] for (...; ...; ...) {"
   std::vector<ValueType> inputRegTypes;
   std::vector<ValueType> outputRegTypes;
   std::vector<ValueType> patchRegTypes;
@@ -93,10 +94,12 @@ char LaneChar(uint8_t lane);
 std::string MaskSuffix(uint8_t mask);
 uint8_t MaskLaneCount(uint8_t mask);
 const char* ScalarTypeName(ValueType t);
+const char* OutStructName(dxbc::ShaderStage stage);
 std::string VectorTypeName(ValueType t, uint8_t lanes);
 ValueType BankToValueType(StorageBank b);
 std::string TempName(uint32_t reg, StorageBank bank);
 std::string WrapParens(const TypedExpr& e);
+std::string StripOuterBalancedParens(std::string s, Mode mode);
 std::string StripTopLevelNegParens(const std::string& s, Mode mode);
 std::string ForceVectorCode(const TypedExpr& e, uint8_t lanes);
 

@@ -243,6 +243,10 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
     case Opcode::DclTemps:
       if (pos < instLen) {
         decl.tempCount = tokens[pos++];
+        if (decl.tempCount > 4096u) {
+          error = "dcl_temps exceeds SM 4.0-5.1 limit (4096)";
+          return false;
+        }
         phase.tempCount = decl.tempCount;
         if (decl.tempCount > shader.tempCount) shader.tempCount = decl.tempCount;
       }

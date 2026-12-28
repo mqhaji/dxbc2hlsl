@@ -537,7 +537,7 @@ void TestLdStructuredSwizzle() {
   std::string hlsl, err;
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
   const size_t p1 = hlsl.find("+ 1u]");
-  const size_t p0 = hlsl.find("+ 0u]");
+  const size_t p0 = hlsl.find(">> 2]");
   CHECK(p1 != std::string::npos && p0 != std::string::npos && p1 < p0);
 }
 

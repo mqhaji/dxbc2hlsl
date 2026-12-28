@@ -180,6 +180,14 @@ std::string VectorTypeName(ValueType t, uint8_t lanes) {
   return s;
 }
 
+const char* OutStructName(dxbc::ShaderStage stage) {
+  switch (stage) {
+    case dxbc::ShaderStage::Vertex: return "VSOut";
+    case dxbc::ShaderStage::Domain: return "DSOut";
+    default: return "PSOut";
+  }
+}
+
 ValueType BankToValueType(StorageBank b) {
   switch (b) {
     case StorageBank::Uint32:
@@ -240,6 +248,25 @@ std::string WrapParens(const TypedExpr& e) {
     if (wraps) return e.code;
   }
   return "(" + e.code + ")";
+}
+
+std::string StripOuterBalancedParens(std::string s, Mode mode) {
+  if (mode != Mode::Readable) return s;
+  while (s.size() >= 2 && s.front() == '(' && s.back() == ')') {
+    int depth = 0;
+    bool wraps = true;
+    for (size_t i = 0; i + 1 < s.size(); ++i) {
+      if (s[i] == '(') ++depth;
+      else if (s[i] == ')') --depth;
+      if (depth == 0) {
+        wraps = false;
+        break;
+      }
+    }
+    if (!wraps) break;
+    s = s.substr(1, s.size() - 2);
+  }
+  return s;
 }
 
 std::string StripTopLevelNegParens(const std::string& s, Mode mode) {

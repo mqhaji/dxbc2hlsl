@@ -24,7 +24,10 @@ int main() {
   TestWave5BroadcastCoordParenAndRdef();
   TestWave6InstructionCollapses();
   TestWave7MovAbsOnUintTemp();
+  TestPhase2ReadabilityPolish();
   TestWave8ExtraCollapsesIfAndRdefComments();
+  TestSharedLibraryDllExports();
+  TestFuzzDecoderAndCAbi();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

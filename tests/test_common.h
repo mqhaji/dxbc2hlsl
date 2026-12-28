@@ -48,6 +48,7 @@ void TestInvalidInputs();
 void TestDecodeAsmEdgeOps(const char* path, bool expectRdef);
 void TestSdbgParser();
 void TestWave3SdbgExtractInspectAndCAbi();
+void TestSharedLibraryDllExports();
 
 // test_types.cpp
 void TestLiveRangeSplittingAndNoOpCoerce();
@@ -67,7 +68,11 @@ void TestWave2MadPreciseAndWhileLoop();
 void TestWave4PerfLookupsAndPolish();
 void TestWave5BroadcastCoordParenAndRdef();
 void TestWave7MovAbsOnUintTemp();
+void TestPhase2ReadabilityPolish();
 
 // test_collapse.cpp
 void TestWave6InstructionCollapses();
 void TestWave8ExtraCollapsesIfAndRdefComments();
+
+// test_fuzz.cpp
+void TestFuzzDecoderAndCAbi();

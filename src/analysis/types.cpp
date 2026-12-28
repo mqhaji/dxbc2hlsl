@@ -284,10 +284,10 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
         const uint32_t id = static_cast<uint32_t>(defs.size());
         defs.push_back(dr);
-        if (dr.reg * 4u + dr.lane < numLanes) {
-          laneDefs[dr.reg * 4u + dr.lane].push_back(id);
+        if (dr.reg < tempCount && dr.lane < 4u) {
+          laneDefs[static_cast<size_t>(dr.reg) * 4u + dr.lane].push_back(id);
+          defIdTable[DefSlotIdx(i, d, c)] = id;
         }
-        defIdTable[DefSlotIdx(i, d, c)] = id;
       }
     }
   }
@@ -324,6 +324,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         if (op.type != dxbc::OperandType::Temp) return;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((readMask & (1u << c)) == 0) continue;
+          if (op.Reg() >= tempCount) continue;
           const uint32_t l = op.Reg() * 4u + c;
           if (l >= numLanes) continue;
           TypeUseRec ur;
@@ -427,10 +428,12 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           const uint32_t id = defIdTable[DefSlotIdx(i, d, c)];
-          if (id != kInvalidId) {
+          if (id != kInvalidId && dst.Reg() < tempCount) {
             const uint32_t l = dst.Reg() * 4u + c;
-            if (curDef[l] == kInvalidId) touchedLanes.push_back(l);
-            curDef[l] = id;
+            if (l < numLanes) {
+              if (curDef[l] == kInvalidId) touchedLanes.push_back(l);
+              curDef[l] = id;
+            }
           }
         }
       }

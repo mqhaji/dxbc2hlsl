@@ -44,12 +44,16 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
       return true;
     };
     std::string inner;
-    if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
+    const auto isNegOrAbsNeg = [](dxbc::OperandModifier m) {
+      return m == dxbc::OperandModifier::Neg ||
+             m == dxbc::OperandModifier::AbsNeg;
+    };
+    if (isNegOrAbsNeg(inst.operands[2].modifier) &&
         unwrapNegParen(b.code, inner)) {
       return WrapParens(a) + " - " + inner;
     }
     if (ctx.mode == Mode::Readable &&
-        inst.operands[1].modifier == dxbc::OperandModifier::Neg &&
+        isNegOrAbsNeg(inst.operands[1].modifier) &&
         inst.operands[2].modifier == dxbc::OperandModifier::None &&
         unwrapNegParen(a.code, inner)) {
       return WrapParens(b) + " - " + inner;

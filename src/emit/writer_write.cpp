@@ -290,7 +290,10 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
         const std::string lhs = (ctx.mode == Mode::Readable && mask == 0xFu)
                                     ? TempName(dst.Reg(), firstBank)
                                     : (TempName(dst.Reg(), firstBank) + "." + MaskSuffix(mask));
-        ctx.Line(lhs + " = " + StripTopLevelNegParens(val.code, ctx.mode) + ";");
+        ctx.Line(lhs + " = " +
+                 StripOuterBalancedParens(
+                     StripTopLevelNegParens(val.code, ctx.mode), ctx.mode) +
+                 ";");
         return;
       }
       if (rhs.isImmediate && !saturate) {
@@ -303,7 +306,9 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
           const std::string lit =
               FormatImmediateVec(&laneBits, 1, targetType, ctx);
           ctx.Line(TempLaneExpr(dst.Reg(), b, c) + " = " +
-                   StripTopLevelNegParens(lit, ctx.mode) + ";");
+                   StripOuterBalancedParens(
+                       StripTopLevelNegParens(lit, ctx.mode), ctx.mode) +
+                   ";");
           ++sub;
         }
         return;
@@ -389,7 +394,10 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
             lhs += swiz;
           }
         }
-        ctx.Line(lhs + " = " + StripTopLevelNegParens(val.code, ctx.mode) + ";");
+        ctx.Line(lhs + " = " +
+                 StripOuterBalancedParens(
+                     StripTopLevelNegParens(val.code, ctx.mode), ctx.mode) +
+                 ";");
         return;
       }
       const std::string tmpName = "_ow";

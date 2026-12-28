@@ -129,13 +129,14 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
 
   // Assemble HLSL: resources, structs, static globals, interfaces, classes, subs, main.
   EmitResourceDeclsOnly(ctx, outHlsl);
+  const std::string outStruct = OutStructName(ctx.shader.stage);
   if (ctx.returnsStruct) {
-    outHlsl += "struct PSOut {\n";
+    outHlsl += "struct " + outStruct + " {\n";
     for (const auto& f : ctx.sigs.outputs) {
       outHlsl += "  " + SigTypeStr(f) + " " + f.fieldName +
                  (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
     }
-    outHlsl += "};\n\nstatic PSOut o;\n";
+    outHlsl += "};\n\nstatic " + outStruct + " o;\n";
   }
   for (const auto& f : ctx.sigs.inputs) {
     outHlsl += "static " + SigTypeStr(f) + " " + f.fieldName +
@@ -209,7 +210,7 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
   }
 
   // Entry point
-  outHlsl += ctx.returnsStruct ? "PSOut main(" : "void main(";
+  outHlsl += ctx.returnsStruct ? (outStruct + " main(") : "void main(";
   bool first = true;
   std::string copies;
   for (const auto& f : ctx.sigs.inputs) {
@@ -225,7 +226,7 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
               (f.isArray1 ? "[0]" : "") + ";\n";
   }
   outHlsl += ") {\n";
-  if (ctx.returnsStruct) outHlsl += "  o = (PSOut)0;\n";
+  if (ctx.returnsStruct) outHlsl += "  o = (" + outStruct + ")0;\n";
   outHlsl += copies;
   outHlsl += mainBody;
   outHlsl += "}\n";
