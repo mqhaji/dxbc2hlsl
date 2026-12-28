@@ -1699,6 +1699,60 @@ void TestWave6InstructionCollapses() {
   }
 }
 
+void TestWave7MovAbsOnUintTemp() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader cs;
+  cs.stage = dxbc::ShaderStage::Compute;
+  cs.major = 5; cs.minor = 0; cs.tempCount = 2;
+  cs.threadGroupSize[0] = cs.threadGroupSize[1] = cs.threadGroupSize[2] = 1;
+  dxbc::Phase ph; ph.tempCount = 2;
+  dxbc::Declaration du;
+  du.opcode = dxbc::Opcode::DclUavRaw;
+  du.resourceDim = dxbc::ResourceDim::RawBuffer;
+  du.numOperands = 1;
+  du.operands[0].type = dxbc::OperandType::UnorderedAccessView;
+  du.operands[0].indexDims = 1;
+  du.operands[0].indices[0].imm = 0;
+  ph.decls.push_back(du);
+
+  // ld_raw r0.x, 0, u0
+  dxbc::Instruction ld; ld.opcode = dxbc::Opcode::LdRaw; ld.numOperands = 3;
+  ld.operands[0].type = dxbc::OperandType::Temp; ld.operands[0].numComponents = 4;
+  ld.operands[0].selMode = dxbc::OperandSelectionMode::Mask; ld.operands[0].writeMask = 1;
+  ld.operands[0].indexDims = 1; ld.operands[0].indices[0].imm = 0;
+  ld.operands[1].type = dxbc::OperandType::Immediate32; ld.operands[1].numComponents = 4;
+  ld.operands[1].selMode = dxbc::OperandSelectionMode::Swizzle;
+  ld.operands[2] = du.operands[0];
+  ld.operands[2].numComponents = 4; ld.operands[2].selMode = dxbc::OperandSelectionMode::Swizzle;
+  ph.insts.push_back(ld);
+
+  // mov r1.x, |r0.x|  (Abs modifier on raw uint temp MUST emit abs(asfloat(...)))
+  dxbc::Instruction mv; mv.opcode = dxbc::Opcode::Mov; mv.numOperands = 2;
+  mv.operands[0] = ld.operands[0]; mv.operands[0].indices[0].imm = 1;
+  mv.operands[1] = ld.operands[0]; mv.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+  mv.operands[1].modifier = dxbc::OperandModifier::Abs;
+  ph.insts.push_back(mv);
+
+  // store_raw u0.x, 4, r1.x
+  dxbc::Instruction st; st.opcode = dxbc::Opcode::StoreRaw; st.numOperands = 3;
+  st.operands[0] = du.operands[0]; st.operands[0].selMode = dxbc::OperandSelectionMode::Mask; st.operands[0].writeMask = 1;
+  st.operands[1] = ld.operands[1]; st.operands[1].imm32[0] = 4;
+  st.operands[2] = mv.operands[0]; st.operands[2].selMode = dxbc::OperandSelectionMode::Select1;
+  ph.insts.push_back(st);
+
+  cs.phases.push_back(ph);
+  dxbc::ReflectionInfo rdef;
+  const auto layout = analysis::BuildShaderLayout(cs, rdef);
+  analysis::SignatureLayout sigs;
+  dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; std::string hlsl, err;
+  for (Mode m : {Mode::Readable, Mode::Exact}) {
+    const auto types = analysis::AnalyzeTypes(cs, layout, sigs, m);
+    Options opts; opts.mode = m;
+    CHECK(emit::EmitHlsl(cs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    CHECK(hlsl.find("abs(asfloat(") != std::string::npos);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1722,6 +1776,7 @@ int main() {
   TestWave4PerfLookupsAndPolish();
   TestWave5BroadcastCoordParenAndRdef();
   TestWave6InstructionCollapses();
+  TestWave7MovAbsOnUintTemp();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

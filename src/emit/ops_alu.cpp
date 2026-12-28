@@ -349,6 +349,10 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
         }
       }
       if (readType == ValueType::Unknown) readType = ValueType::Float32;
+      if (inst.operands[1].modifier == dxbc::OperandModifier::Abs ||
+          inst.operands[1].modifier == dxbc::OperandModifier::AbsNeg) {
+        readType = ValueType::Float32;
+      }
       const auto src = ReadOperand(inst.operands[1], mask, readType, instIdx, 1, ctx);
       WriteOperand(dst, src, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
@@ -377,10 +381,22 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                                     instIdx, 1, ctx,
                                     inst.operands[1].selMode ==
                                         dxbc::OperandSelectionMode::Select1);
-      const auto a = ReadOperand(inst.operands[2], mask, dataType, instIdx, 2, ctx);
-      const auto b = ReadOperand(inst.operands[3], mask, dataType, instIdx, 3, ctx);
+      const bool aIsFloatMod =
+          inst.operands[2].modifier == dxbc::OperandModifier::Abs ||
+          inst.operands[2].modifier == dxbc::OperandModifier::AbsNeg;
+      const bool bIsFloatMod =
+          inst.operands[3].modifier == dxbc::OperandModifier::Abs ||
+          inst.operands[3].modifier == dxbc::OperandModifier::AbsNeg;
+      const ValueType aReadT = aIsFloatMod ? ValueType::Float32 : dataType;
+      const ValueType bReadT = bIsFloatMod ? ValueType::Float32 : dataType;
+      const bool coerceToF = (aIsFloatMod || bIsFloatMod);
+      const ValueType armType = coerceToF ? ValueType::Float32 : dataType;
+      const auto a = Coerce(ReadOperand(inst.operands[2], mask, aReadT, instIdx, 2, ctx),
+                            armType, ctx);
+      const auto b = Coerce(ReadOperand(inst.operands[3], mask, bReadT, instIdx, 3, ctx),
+                            armType, ctx);
       TypedExpr res{WrapParens(cond) + " ? " + WrapParens(a) + " : " + WrapParens(b),
-                    dataType, count, false, false, {}, false};
+                    armType, count, false, false, {}, false};
       WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
     }
