@@ -12,9 +12,9 @@ namespace dxbc2hlsl::dxbc {
 
 struct DebugInfo {
   bool valid = false;
-  std::string sourceFile;
-  std::string compilerInfo;
-  std::string entryPoint;
+  std::string source_file;
+  std::string compiler_info;
+  std::string entry_point;
   std::string profile;
 };
 

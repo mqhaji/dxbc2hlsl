@@ -10,42 +10,42 @@
 namespace dxbc2hlsl::analysis {
 
 enum class CollapseKind : uint8_t {
-  None = 0,
-  Saturate,     // min(max(x, 0.0), 1.0)
-  Clamp,        // min(max(x, lo), hi) / imin(imax) / umin(umax)
-  Pow,          // exp2(log2(a) * b)
-  Lerp,         // mad(w, b - a, a)
-  Length,       // sqrt(dpN(v, v))
-  Distance,     // sqrt(dpN(a - b, a - b))
-  Normalize,    // v * rsqrt(dpN(v, v))
-  Step,         // (x >= edge) & 0x3f800000u
-  Smoothstep,   // t = sat((x-e0)/(e1-e0)); t*t*(3-2*t)
-  Reflect,      // mad(-n, 2*dpN(i, n), i)
-  Sign,         // itof(iadd(-(0 < x), (x < 0)))
-  Exp,          // exp2(x * 1.44269502)
-  Log,          // log2(x) * 0.693147182
-  Faceforward,  // movc(dpN(i, ng) >= 0, -n, n)
-  SelectZero,   // (cmp) ? val : 0.0
+  NONE = 0,
+  SATURATE,     // min(max(x, 0.0), 1.0)
+  CLAMP,        // min(max(x, lo), hi) / imin(imax) / umin(umax)
+  POW,          // exp2(log2(a) * b)
+  LERP,         // mad(w, b - a, a)
+  LENGTH,       // sqrt(dpN(v, v))
+  DISTANCE,     // sqrt(dpN(a - b, a - b))
+  NORMALIZE,    // v * rsqrt(dpN(v, v))
+  STEP,         // (x >= edge) & 0x3f800000u
+  SMOOTHSTEP,   // t = sat((x-e0)/(e1-e0)); t*t*(3-2*t)
+  REFLECT,      // mad(-n, 2*dpN(i, n), i)
+  SIGN,         // itof(iadd(-(0 < x), (x < 0)))
+  EXP,          // exp2(x * 1.44269502)
+  LOG,          // log2(x) * 0.693147182
+  FACEFORWARD,  // movc(dpN(i, ng) >= 0, -n, n)
+  SELECT_ZERO,  // (cmp) ? val : 0.0
 };
 
 struct CollapsedOperandRef {
-  uint32_t instIdx = 0;
-  uint8_t opIdx = 0;
-  uint8_t readMask = 0xFu;
-  bool isScalar = false;
-  bool forceNeg = false;
+  uint32_t inst_idx = 0;
+  uint8_t op_idx = 0;
+  uint8_t read_mask = 0xFu;
+  bool is_scalar = false;
+  bool force_neg = false;
 };
 
 struct CollapsedOp {
-  CollapseKind kind = CollapseKind::None;
-  uint8_t valueType = 0;  // matches analysis::ValueType (1=F32, 2=U32, 3=S32)
-  uint16_t cmpOpcode = 0;
-  uint16_t valOpcode = 0;
-  bool valSaturate = false;
+  CollapseKind kind = CollapseKind::NONE;
+  uint8_t value_type = 0;  // matches analysis::ValueType (1=F32, 2=U32, 3=S32)
+  uint16_t cmp_opcode = 0;
+  uint16_t val_opcode = 0;
+  bool val_saturate = false;
   CollapsedOperandRef args[3] = {};
-  uint8_t argCount = 0;
-  uint32_t consumedInsts[6] = {};
-  uint8_t consumedCount = 0;
+  uint8_t arg_count = 0;
+  uint32_t consumed_insts[6] = {};
+  uint8_t consumed_count = 0;
 };
 
 }  // namespace dxbc2hlsl::analysis

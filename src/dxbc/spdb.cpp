@@ -86,11 +86,11 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
       reinterpret_cast<const char*>(chunk.data() + ascii_base),
       end - ascii_base));
   if (!candidate.empty() && LooksLikeSourcePath(candidate)) {
-    out.sourceFile = candidate;
+    out.source_file = candidate;
   }
 
   // Fallback: check file info offset at w[2] relative to headerSize if sourceFile empty.
-  if (out.sourceFile.empty()) {
+  if (out.source_file.empty()) {
     const uint32_t file_info_rel = ReadU32(chunk, 2u * 4u);
     if (file_info_rel < chunk.size() - header_size) {
       const size_t fi_base = static_cast<size_t>(header_size) + file_info_rel;
@@ -102,7 +102,7 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
           const std::string fn = TrimWhitespace(std::string_view(
               reinterpret_cast<const char*>(chunk.data() + pos), name_len));
           if (LooksLikeSourcePath(fn)) {
-            out.sourceFile = fn;
+            out.source_file = fn;
           }
         }
       }
@@ -111,7 +111,7 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
 
   const std::string comp = read_ascii_at(ReadU32(chunk, 1u * 4u));
   if (!comp.empty() && comp.find("Compiler") != std::string::npos) {
-    out.compilerInfo = comp;
+    out.compiler_info = comp;
   }
   const std::string entry = read_ascii_at(ReadU32(chunk, 2u * 4u));
   if (!entry.empty() && entry.size() <= 128 && (std::isalpha(static_cast<unsigned char>(entry[0])) || entry[0] == '_')) {
@@ -122,14 +122,14 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
         break;
       }
     }
-    if (ident) out.entryPoint = entry;
+    if (ident) out.entry_point = entry;
   }
   const std::string prof = read_ascii_at(ReadU32(chunk, 3u * 4u));
   if (!prof.empty() && prof.size() <= 16 && prof.find('_') != std::string::npos) {
     out.profile = prof;
   }
 
-  out.valid = !out.sourceFile.empty() || !out.entryPoint.empty() || !out.compilerInfo.empty();
+  out.valid = !out.source_file.empty() || !out.entry_point.empty() || !out.compiler_info.empty();
   return out.valid;
 }
 
@@ -162,7 +162,7 @@ bool ParseSpdb(std::span<const uint8_t> chunk, DebugInfo& out) {
       const std::string cand = TrimWhitespace(std::string_view(
           reinterpret_cast<const char*>(chunk.data() + start), end - start));
       if (LooksLikeSourcePath(cand)) {
-        out.sourceFile = cand;
+        out.source_file = cand;
         out.valid = true;
         return true;
       }
@@ -177,10 +177,10 @@ bool ParseDebugInfo(std::span<const uint8_t> chunk, uint32_t fourcc,
                     DebugInfo& out) {
   out = {};
   if (chunk.empty()) return false;
-  if (fourcc == kFourCC_SDBG) {
+  if (fourcc == FOURCC_SDBG) {
     return ParseSdbg(chunk, out);
   }
-  if (fourcc == kFourCC_SPDB) {
+  if (fourcc == FOURCC_SPDB) {
     return ParseSpdb(chunk, out);
   }
   return false;
@@ -189,7 +189,7 @@ bool ParseDebugInfo(std::span<const uint8_t> chunk, uint32_t fourcc,
 bool ExtractSdbgSources(std::span<const uint8_t> chunk, uint32_t fourcc,
                         std::vector<DebugSourceChunkFile>& out) {
   out.clear();
-  if (fourcc != kFourCC_SDBG || chunk.size() < 84) return false;
+  if (fourcc != FOURCC_SDBG || chunk.size() < 84) return false;
 
   const uint32_t header_size = ReadU32(chunk, 0);
   if (header_size < 84 || header_size >= chunk.size()) return false;

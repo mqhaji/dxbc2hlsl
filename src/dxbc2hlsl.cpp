@@ -27,7 +27,7 @@ Result Decompile(std::span<const uint8_t> dxbc_bytes, const Options& options) {
   if (!dxbc::DecodeShader(container.shdr, shader, result.error)) {
     return result;
   }
-  result.targetProfile = shader.ProfileString();
+  result.target_profile = shader.ProfileString();
 
   dxbc::ReflectionInfo rdef;
   if (!container.rdef.empty()) {
@@ -39,18 +39,18 @@ Result Decompile(std::span<const uint8_t> dxbc_bytes, const Options& options) {
   }
 
   std::vector<dxbc::SignatureElement> isgn, osgn, pcsg;
-  if (!dxbc::ParseSignatureChunk(container.isgn, container.isgnHasStream,
-                                 container.isgnHasMinPrec, isgn,
+  if (!dxbc::ParseSignatureChunk(container.isgn, container.isgn_has_stream,
+                                 container.isgn_has_min_prec, isgn,
                                  result.error)) {
     return result;
   }
-  if (!dxbc::ParseSignatureChunk(container.osgn, container.osgnHasStream,
-                                 container.osgnHasMinPrec, osgn,
+  if (!dxbc::ParseSignatureChunk(container.osgn, container.osgn_has_stream,
+                                 container.osgn_has_min_prec, osgn,
                                  result.error)) {
     return result;
   }
-  if (!dxbc::ParseSignatureChunk(container.pcsg, container.pcsgHasStream,
-                                 container.pcsgHasMinPrec, pcsg,
+  if (!dxbc::ParseSignatureChunk(container.pcsg, container.pcsg_has_stream,
+                                 container.pcsg_has_min_prec, pcsg,
                                  result.error)) {
     return result;
   }
@@ -65,8 +65,8 @@ Result Decompile(std::span<const uint8_t> dxbc_bytes, const Options& options) {
   }
 
   dxbc::DebugInfo debug_info;
-  if (options.emitDebugNames && !container.spdb.empty()) {
-    dxbc::ParseDebugInfo(container.spdb, container.spdbFourCC, debug_info);
+  if (options.emit_debug_names && !container.spdb.empty()) {
+    dxbc::ParseDebugInfo(container.spdb, container.spdb_four_cc, debug_info);
   }
 
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
@@ -87,46 +87,46 @@ namespace {
 
 std::string StageToShortName(dxbc::ShaderStage stage) {
   switch (stage) {
-    case dxbc::ShaderStage::Pixel:    return "ps";
-    case dxbc::ShaderStage::Vertex:   return "vs";
-    case dxbc::ShaderStage::Geometry: return "gs";
-    case dxbc::ShaderStage::Hull:     return "hs";
+    case dxbc::ShaderStage::PIXEL:    return "ps";
+    case dxbc::ShaderStage::VERTEX:   return "vs";
+    case dxbc::ShaderStage::GEOMETRY: return "gs";
+    case dxbc::ShaderStage::HULL:     return "hs";
     case dxbc::ShaderStage::Domain:   return "ds";
-    case dxbc::ShaderStage::Compute:  return "cs";
+    case dxbc::ShaderStage::COMPUTE:  return "cs";
     default:                          return "unknown";
   }
 }
 
 std::string SrvKindString(const analysis::SrvLayout& s) {
-  if (s.isRaw) return "ByteAddressBuffer";
-  if (s.isStructured) return "StructuredBuffer";
+  if (s.is_raw) return "ByteAddressBuffer";
+  if (s.is_structured) return "StructuredBuffer";
   switch (s.dim) {
-    case dxbc::ResourceDim::Buffer:           return "Buffer";
-    case dxbc::ResourceDim::Texture1D:        return "Texture1D";
-    case dxbc::ResourceDim::Texture1DArray:   return "Texture1DArray";
-    case dxbc::ResourceDim::Texture2D:        return "Texture2D";
-    case dxbc::ResourceDim::Texture2DArray:   return "Texture2DArray";
-    case dxbc::ResourceDim::Texture2DMS:      return "Texture2DMS";
-    case dxbc::ResourceDim::Texture2DMSArray: return "Texture2DMSArray";
-    case dxbc::ResourceDim::Texture3D:        return "Texture3D";
-    case dxbc::ResourceDim::TextureCube:      return "TextureCube";
-    case dxbc::ResourceDim::TextureCubeArray: return "TextureCubeArray";
-    default:                                  return "Texture";
+    case dxbc::ResourceDim::BUFFER:             return "Buffer";
+    case dxbc::ResourceDim::TEXTURE1_D:         return "Texture1D";
+    case dxbc::ResourceDim::TEXTURE1_D_ARRAY:   return "Texture1DArray";
+    case dxbc::ResourceDim::TEXTURE2_D:         return "Texture2D";
+    case dxbc::ResourceDim::TEXTURE2_D_ARRAY:   return "Texture2DArray";
+    case dxbc::ResourceDim::TEXTURE2_DMS:       return "Texture2DMS";
+    case dxbc::ResourceDim::TEXTURE2_DMS_ARRAY: return "Texture2DMSArray";
+    case dxbc::ResourceDim::TEXTURE3_D:         return "Texture3D";
+    case dxbc::ResourceDim::TEXTURE_CUBE:       return "TextureCube";
+    case dxbc::ResourceDim::TEXTURE_CUBE_ARRAY: return "TextureCubeArray";
+    default:                                    return "Texture";
   }
 }
 
 std::string UavKindString(const analysis::UavLayout& u) {
-  const std::string p = u.isRov ? "RasterizerOrdered" : "RW";
-  if (u.isRaw) return p + "ByteAddressBuffer";
-  if (u.isStructured) return p + "StructuredBuffer";
+  const std::string p = u.is_rov ? "RasterizerOrdered" : "RW";
+  if (u.is_raw) return p + "ByteAddressBuffer";
+  if (u.is_structured) return p + "StructuredBuffer";
   switch (u.dim) {
-    case dxbc::ResourceDim::Buffer:         return p + "Buffer";
-    case dxbc::ResourceDim::Texture1D:      return p + "Texture1D";
-    case dxbc::ResourceDim::Texture1DArray: return p + "Texture1DArray";
-    case dxbc::ResourceDim::Texture2D:      return p + "Texture2D";
-    case dxbc::ResourceDim::Texture2DArray: return p + "Texture2DArray";
-    case dxbc::ResourceDim::Texture3D:      return p + "Texture3D";
-    default:                                return p + "Texture";
+    case dxbc::ResourceDim::BUFFER:           return p + "Buffer";
+    case dxbc::ResourceDim::TEXTURE1_D:       return p + "Texture1D";
+    case dxbc::ResourceDim::TEXTURE1_D_ARRAY: return p + "Texture1DArray";
+    case dxbc::ResourceDim::TEXTURE2_D:       return p + "Texture2D";
+    case dxbc::ResourceDim::TEXTURE2_D_ARRAY: return p + "Texture2DArray";
+    case dxbc::ResourceDim::TEXTURE3_D:       return p + "Texture3D";
+    default:                                  return p + "Texture";
   }
 }
 
@@ -141,7 +141,7 @@ std::vector<DebugSourceFile> ExtractDebugSources(
     return result;
   }
   std::vector<dxbc::DebugSourceChunkFile> raw_files;
-  if (!dxbc::ExtractSdbgSources(container.spdb, container.spdbFourCC,
+  if (!dxbc::ExtractSdbgSources(container.spdb, container.spdb_four_cc,
                                 raw_files)) {
     return result;
   }
@@ -162,82 +162,82 @@ InspectInfo Inspect(std::span<const uint8_t> dxbc_bytes) {
   if (!dxbc::DecodeShader(container.shdr, shader, info.error)) {
     return info;
   }
-  info.targetProfile = shader.ProfileString();
+  info.target_profile = shader.ProfileString();
   info.stage = StageToShortName(shader.stage);
-  info.tempCount = shader.tempCount;
+  info.temp_count = shader.temp_count;
   for (const auto& ph : shader.phases) {
-    info.instructionCount += static_cast<uint32_t>(ph.insts.size());
+    info.instruction_count += static_cast<uint32_t>(ph.insts.size());
   }
 
   dxbc::ReflectionInfo rdef;
   if (!container.rdef.empty()) {
     std::string rdef_err;
     if (dxbc::ParseRdef(container.rdef, rdef, rdef_err)) {
-      info.hasRdef = rdef.valid;
+      info.has_rdef = rdef.valid;
     }
   }
 
   std::vector<dxbc::SignatureElement> isgn, osgn, pcsg;
-  if (!dxbc::ParseSignatureChunk(container.isgn, container.isgnHasStream,
-                                 container.isgnHasMinPrec, isgn, info.error)) {
+  if (!dxbc::ParseSignatureChunk(container.isgn, container.isgn_has_stream,
+                                 container.isgn_has_min_prec, isgn, info.error)) {
     return info;
   }
-  if (!dxbc::ParseSignatureChunk(container.osgn, container.osgnHasStream,
-                                 container.osgnHasMinPrec, osgn, info.error)) {
+  if (!dxbc::ParseSignatureChunk(container.osgn, container.osgn_has_stream,
+                                 container.osgn_has_min_prec, osgn, info.error)) {
     return info;
   }
-  if (!dxbc::ParseSignatureChunk(container.pcsg, container.pcsgHasStream,
-                                 container.pcsgHasMinPrec, pcsg, info.error)) {
+  if (!dxbc::ParseSignatureChunk(container.pcsg, container.pcsg_has_stream,
+                                 container.pcsg_has_min_prec, pcsg, info.error)) {
     return info;
   }
 
   if (!container.spdb.empty()) {
     dxbc::DebugInfo dbg;
-    if (dxbc::ParseDebugInfo(container.spdb, container.spdbFourCC, dbg)) {
-      info.hasDebugInfo = true;
-      info.sourceFile = std::move(dbg.sourceFile);
-      info.entryPoint = std::move(dbg.entryPoint);
-      info.compilerInfo = std::move(dbg.compilerInfo);
+    if (dxbc::ParseDebugInfo(container.spdb, container.spdb_four_cc, dbg)) {
+      info.has_debug_info = true;
+      info.source_file = std::move(dbg.source_file);
+      info.entry_point = std::move(dbg.entry_point);
+      info.compiler_info = std::move(dbg.compiler_info);
     }
     std::vector<dxbc::DebugSourceChunkFile> raw_files;
-    if (dxbc::ExtractSdbgSources(container.spdb, container.spdbFourCC,
+    if (dxbc::ExtractSdbgSources(container.spdb, container.spdb_four_cc,
                                  raw_files)) {
-      info.debugSourceFileCount = static_cast<uint32_t>(raw_files.size());
+      info.debug_source_file_count = static_cast<uint32_t>(raw_files.size());
     }
   }
 
   auto format_sem = [](const dxbc::SignatureElement& e) {
-    return e.semanticIndex > 0
-               ? (e.semanticName + std::to_string(e.semanticIndex))
-               : e.semanticName;
+    return e.semantic_index > 0
+               ? (e.semantic_name + std::to_string(e.semantic_index))
+               : e.semantic_name;
   };
-  info.inputCount = static_cast<uint32_t>(isgn.size());
-  for (const auto& e : isgn) info.inputSemantics.push_back(format_sem(e));
-  info.outputCount = static_cast<uint32_t>(osgn.size());
-  for (const auto& e : osgn) info.outputSemantics.push_back(format_sem(e));
+  info.input_count = static_cast<uint32_t>(isgn.size());
+  for (const auto& e : isgn) info.input_semantics.push_back(format_sem(e));
+  info.output_count = static_cast<uint32_t>(osgn.size());
+  for (const auto& e : osgn) info.output_semantics.push_back(format_sem(e));
 
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
-  info.cbufferCount = static_cast<uint32_t>(layout.cbuffers.size());
-  info.srvCount = static_cast<uint32_t>(layout.srvs.size());
-  info.uavCount = static_cast<uint32_t>(layout.uavs.size());
-  info.samplerCount = static_cast<uint32_t>(layout.samplers.size());
-  info.tgsmCount = static_cast<uint32_t>(layout.tgsm.size());
+  info.cbuffer_count = static_cast<uint32_t>(layout.cbuffers.size());
+  info.srv_count = static_cast<uint32_t>(layout.srvs.size());
+  info.uav_count = static_cast<uint32_t>(layout.uavs.size());
+  info.sampler_count = static_cast<uint32_t>(layout.samplers.size());
+  info.tgsm_count = static_cast<uint32_t>(layout.tgsm.size());
 
   for (const auto& c : layout.cbuffers) {
-    info.resources.push_back({c.bindSlot, c.space, c.rangeId, c.name, "cbuffer"});
+    info.resources.push_back({c.bind_slot, c.space, c.range_id, c.name, "cbuffer"});
   }
   for (const auto& s : layout.srvs) {
     info.resources.push_back(
-        {s.bindSlot, s.space, s.rangeId, s.name, SrvKindString(s)});
+        {s.bind_slot, s.space, s.range_id, s.name, SrvKindString(s)});
   }
   for (const auto& u : layout.uavs) {
     info.resources.push_back(
-        {u.bindSlot, u.space, u.rangeId, u.name, UavKindString(u)});
+        {u.bind_slot, u.space, u.range_id, u.name, UavKindString(u)});
   }
   for (const auto& s : layout.samplers) {
     info.resources.push_back(
-        {s.bindSlot, s.space, s.rangeId, s.name,
-         s.mode == dxbc::SamplerMode::Comparison ? "SamplerComparisonState"
+        {s.bind_slot, s.space, s.range_id, s.name,
+         s.mode == dxbc::SamplerMode::COMPARISON ? "SamplerComparisonState"
                                                  : "SamplerState"});
   }
 

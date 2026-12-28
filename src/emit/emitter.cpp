@@ -12,7 +12,7 @@ namespace {
 bool HasSysVal(const dxbc::DecodedShader& shader, dxbc::OperandType t) {
   for (const auto& phase : shader.phases) {
     for (const auto& d : phase.decls) {
-      if (d.numOperands > 0 && d.operands[0].type == t) return true;
+      if (d.num_operands > 0 && d.operands[0].type == t) return true;
     }
   }
   return false;
@@ -21,23 +21,23 @@ bool HasSysVal(const dxbc::DecodedShader& shader, dxbc::OperandType t) {
 bool HasInterfaces(const dxbc::DecodedShader& shader) {
   for (const auto& ph : shader.phases) {
     for (const auto& d : ph.decls) {
-      if (d.opcode == dxbc::Opcode::DclInterface) return true;
+      if (d.opcode == dxbc::Opcode::DCL_INTERFACE) return true;
     }
   }
   return false;
 }
 
 void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
-  const bool is_cs = (ctx.shader.stage == dxbc::ShaderStage::Compute);
+  const bool is_cs = (ctx.shader.stage == dxbc::ShaderStage::COMPUTE);
   if (is_cs) {
-    out += "[numthreads(" + std::to_string(ctx.shader.threadGroupSize[0]) + ", " + std::to_string(ctx.shader.threadGroupSize[1]) + ", " + std::to_string(ctx.shader.threadGroupSize[2]) + ")]\n";
+    out += "[numthreads(" + std::to_string(ctx.shader.thread_group_size[0]) + ", " + std::to_string(ctx.shader.thread_group_size[1]) + ", " + std::to_string(ctx.shader.thread_group_size[2]) + ")]\n";
   }
-  if ((ctx.shader.globalFlags & dxbc::GlobalFlags::kForceEarlyDepthStencil) != 0) {
+  if ((ctx.shader.global_flags & dxbc::global_flags::FORCE_EARLY_DEPTH_STENCIL) != 0) {
     out += "[earlydepthstencil]\n";
   }
   const std::string out_struct = OutStructName(ctx.shader.stage);
   const std::string sig_header =
-      ctx.returnsStruct ? (out_struct + " main(") : "void main(";
+      ctx.returns_struct ? (out_struct + " main(") : "void main(";
   out += sig_header;
   const std::string param_cont = ",\n" + std::string(sig_header.size(), ' ');
   bool first = true;
@@ -53,53 +53,53 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
   if (!is_cs) {
     for (const auto& f : ctx.sigs.inputs) {
       std::string type;
-      if (f.sysVal == dxbc::SystemValue::IsFrontFace) {
+      if (f.sys_val == dxbc::SystemValue::IS_FRONT_FACE) {
         type = "bool";
-      } else if (f.isScalarSysVal || f.laneCount == 1) {
+      } else if (f.is_scalar_sys_val || f.lane_count == 1) {
         type = ScalarTypeName(f.type);
       } else {
-        type = VectorTypeName(f.type, f.laneCount);
+        type = VectorTypeName(f.type, f.lane_count);
       }
       std::string p;
-      if (ctx.shader.stage == dxbc::ShaderStage::Pixel && !f.isPostInterpSysVal) {
+      if (ctx.shader.stage == dxbc::ShaderStage::PIXEL && !f.is_post_interp_sys_val) {
         p += analysis::InterpolationQualifier(f.interp);
       }
-      const std::string pname = "_in_" + f.fieldName;
-      p += type + " " + pname + (f.isArray1 ? "[1]" : "") + ": " + f.semantic;
-      add_param(p, f.isArray1 ? (f.fieldName + "[0]") : f.fieldName,
-                f.isArray1 ? (pname + "[0]") : pname);
+      const std::string pname = "_in_" + f.field_name;
+      p += type + " " + pname + (f.is_array1 ? "[1]" : "") + ": " + f.semantic;
+      add_param(p, f.is_array1 ? (f.field_name + "[0]") : f.field_name,
+                f.is_array1 ? (pname + "[0]") : pname);
     }
-    if (HasSysVal(ctx.shader, dxbc::OperandType::InputPrimitiveId)) {
+    if (HasSysVal(ctx.shader, dxbc::OperandType::INPUT_PRIMITIVE_ID)) {
       add_param("uint _in_vPrim: SV_PrimitiveID", "vPrim", "_in_vPrim");
     }
-    if (HasSysVal(ctx.shader, dxbc::OperandType::InputCoverageMask)) {
+    if (HasSysVal(ctx.shader, dxbc::OperandType::INPUT_COVERAGE_MASK)) {
       add_param("uint _in_vCoverage: SV_Coverage", "vCoverage", "_in_vCoverage");
     }
-    if (HasSysVal(ctx.shader, dxbc::OperandType::InnerCoverage)) {
+    if (HasSysVal(ctx.shader, dxbc::OperandType::INNER_COVERAGE)) {
       add_param("uint _in_vInnerCoverage: SV_InnerCoverage", "vInnerCoverage",
                 "_in_vInnerCoverage");
     }
   } else {
-    if (HasSysVal(ctx.shader, dxbc::OperandType::InputThreadId)) {
+    if (HasSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_ID)) {
       add_param("uint3 _in_vThreadID: SV_DispatchThreadID", "vThreadID",
                 "_in_vThreadID");
     }
-    if (HasSysVal(ctx.shader, dxbc::OperandType::InputThreadGroupId)) {
+    if (HasSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_GROUP_ID)) {
       add_param("uint3 _in_vThreadGroupID: SV_GroupID", "vThreadGroupID",
                 "_in_vThreadGroupID");
     }
-    if (HasSysVal(ctx.shader, dxbc::OperandType::InputThreadIdInGroup)) {
+    if (HasSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP)) {
       add_param("uint3 _in_vThreadIDInGroup: SV_GroupThreadID",
                 "vThreadIDInGroup", "_in_vThreadIDInGroup");
     }
     if (HasSysVal(ctx.shader,
-                  dxbc::OperandType::InputThreadIdInGroupFlattened)) {
+                  dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP_FLATTENED)) {
       add_param("uint _in_vThreadIDInGroupFlattened: SV_GroupIndex",
                 "vThreadIDInGroupFlattened", "_in_vThreadIDInGroupFlattened");
     }
   }
   out += ") {\n";
-  if (ctx.returnsStruct) out += "  o = (" + out_struct + ")0;\n";
+  if (ctx.returns_struct) out += "  o = (" + out_struct + ")0;\n";
   out += copies;
 }
 
@@ -130,13 +130,13 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
 
   EmitContext ctx{shader, layout, sigs, types};
   ctx.ifce = &ifce;
-  ctx.debugInfo = &debug_info;
+  ctx.debug_info = &debug_info;
   ctx.mode = options.mode;
-  ctx.emitDebugNames = options.emitDebugNames;
-  ctx.emitComments = options.emitComments;
+  ctx.emit_debug_names = options.emit_debug_names;
+  ctx.emit_comments = options.emit_comments;
   ctx.body.reserve(est_insts * 64 + 1024);
-  ctx.returnsStruct = (shader.stage != dxbc::ShaderStage::Compute && !sigs.outputs.empty());
-  ctx.phaseIdx = 0;
+  ctx.returns_struct = (shader.stage != dxbc::ShaderStage::COMPUTE && !sigs.outputs.empty());
+  ctx.phase_idx = 0;
 
   if (shader.phases.empty()) {
     EmitDecls(ctx, out_hlsl);
@@ -145,13 +145,13 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   }
 
   // Stage-specific dispatch (GS / DS / HS / IFCE)
-  if (shader.stage == dxbc::ShaderStage::Geometry) {
+  if (shader.stage == dxbc::ShaderStage::GEOMETRY) {
     return EmitGeometryShader(ctx, out_hlsl, error);
   }
   if (shader.stage == dxbc::ShaderStage::Domain) {
     return EmitDomainShader(ctx, out_hlsl, error);
   }
-  if (shader.stage == dxbc::ShaderStage::Hull) {
+  if (shader.stage == dxbc::ShaderStage::HULL) {
     return EmitHullShader(ctx, out_hlsl, error);
   }
   if (HasInterfaces(shader)) {
@@ -160,22 +160,22 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
 
   const auto& phase = shader.phases[0];
   const auto& pt = ctx.PhaseTypes();
-  ctx.hasSubroutines = pt.hasSubroutines;
-  ctx.singleReturnOutput =
-      (ctx.mode == Mode::Readable && (shader.stage == dxbc::ShaderStage::Vertex || shader.stage == dxbc::ShaderStage::Pixel) && !ctx.hasSubroutines && !HasInterfaces(shader) && sigs.outputs.size() == 1 && !sigs.outputs[0].isArray1 && sigs.outputs[0].interp != dxbc::InterpolationMode::Constant);
-  ctx.returnsStruct = (!ctx.singleReturnOutput && shader.stage != dxbc::ShaderStage::Compute && !sigs.outputs.empty());
+  ctx.has_subroutines = pt.has_subroutines;
+  ctx.single_return_output =
+      (ctx.mode == Mode::READABLE && (shader.stage == dxbc::ShaderStage::VERTEX || shader.stage == dxbc::ShaderStage::PIXEL) && !ctx.has_subroutines && !HasInterfaces(shader) && sigs.outputs.size() == 1 && !sigs.outputs[0].is_array1 && sigs.outputs[0].interp != dxbc::InterpolationMode::CONSTANT);
+  ctx.returns_struct = (!ctx.single_return_output && shader.stage != dxbc::ShaderStage::COMPUTE && !sigs.outputs.empty());
 
-  if (ctx.mode == Mode::Readable) {
+  if (ctx.mode == Mode::READABLE) {
     const size_t n = phase.insts.size();
-    ctx.isElseIfHead.assign(n, 0);
-    ctx.skipEndIf.assign(n, 0);
+    ctx.is_else_if_head.assign(n, 0);
+    ctx.skip_end_if.assign(n, 0);
     std::vector<size_t> match_end(n, n);
     std::vector<size_t> if_stack;
     for (size_t k = 0; k < n; ++k) {
       const auto op = phase.insts[k].opcode;
-      if (op == dxbc::Opcode::If || op == dxbc::Opcode::Loop || op == dxbc::Opcode::Switch) {
+      if (op == dxbc::Opcode::IF || op == dxbc::Opcode::LOOP || op == dxbc::Opcode::SWITCH) {
         if_stack.push_back(k);
-      } else if (op == dxbc::Opcode::EndIf || op == dxbc::Opcode::EndLoop || op == dxbc::Opcode::EndSwitch) {
+      } else if (op == dxbc::Opcode::END_IF || op == dxbc::Opcode::END_LOOP || op == dxbc::Opcode::END_SWITCH) {
         if (!if_stack.empty()) {
           match_end[if_stack.back()] = k;
           if_stack.pop_back();
@@ -190,11 +190,11 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     std::vector<size_t> stack2;
     for (size_t k = 0; k < n; ++k) {
       const auto op = phase.insts[k].opcode;
-      if (op == dxbc::Opcode::If)
+      if (op == dxbc::Opcode::IF)
         stack2.push_back(k);
-      else if (op == dxbc::Opcode::Else && !stack2.empty()) {
+      else if (op == dxbc::Opcode::ELSE && !stack2.empty()) {
         else_for_if[stack2.back()] = k;
-      } else if (op == dxbc::Opcode::EndIf && !stack2.empty()) {
+      } else if (op == dxbc::Opcode::END_IF && !stack2.empty()) {
         stack2.pop_back();
       }
     }
@@ -203,23 +203,23 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       const size_t outer_end = match_end[outer_if];
       if (e >= n || outer_end >= n) continue;
       const size_t inner_if = next_live(e + 1);
-      if (inner_if >= outer_end || phase.insts[inner_if].opcode != dxbc::Opcode::If) {
+      if (inner_if >= outer_end || phase.insts[inner_if].opcode != dxbc::Opcode::IF) {
         continue;
       }
       const size_t inner_end = match_end[inner_if];
       if (inner_end >= outer_end) continue;
       if (next_live(inner_end + 1) == outer_end) {
-        ctx.isElseIfHead[e] = 1;
-        ctx.isElseIfHead[inner_if] = 2;
-        ctx.skipEndIf[inner_end] = 1;
+        ctx.is_else_if_head[e] = 1;
+        ctx.is_else_if_head[inner_if] = 2;
+        ctx.skip_end_if[inner_end] = 1;
       }
     }
-    ctx.loopHeaderBreak.assign(n, -1);
-    ctx.skipInst.assign(n, 0);
-    ctx.mergedIfConds.clear();
+    ctx.loop_header_break.assign(n, -1);
+    ctx.skip_inst.assign(n, 0);
+    ctx.merged_if_conds.clear();
     for (size_t outer_if = 0; outer_if < n; ++outer_if) {
-      if (phase.insts[outer_if].opcode != dxbc::Opcode::If) continue;
-      if (ctx.skipInst[outer_if] != 0) continue;
+      if (phase.insts[outer_if].opcode != dxbc::Opcode::IF) continue;
+      if (ctx.skip_inst[outer_if] != 0) continue;
       if (else_for_if[outer_if] < n) continue;
       const size_t outer_end = match_end[outer_if];
       if (outer_end >= n) continue;
@@ -228,31 +228,31 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       std::vector<uint32_t> chain;
       while (true) {
         const size_t inner = next_live(cur_if + 1);
-        if (inner >= cur_end || phase.insts[inner].opcode != dxbc::Opcode::If) {
+        if (inner >= cur_end || phase.insts[inner].opcode != dxbc::Opcode::IF) {
           break;
         }
         if (else_for_if[inner] < n) break;
         const size_t inner_end = match_end[inner];
         if (inner_end >= cur_end || next_live(inner_end + 1) != cur_end) break;
         chain.push_back(static_cast<uint32_t>(inner));
-        ctx.skipInst[inner] = 1;
-        ctx.skipEndIf[inner_end] = 1;
+        ctx.skip_inst[inner] = 1;
+        ctx.skip_end_if[inner_end] = 1;
         cur_if = inner;
         cur_end = inner_end;
       }
       if (!chain.empty()) {
-        ctx.mergedIfConds[static_cast<uint32_t>(outer_if)] = std::move(chain);
+        ctx.merged_if_conds[static_cast<uint32_t>(outer_if)] = std::move(chain);
       }
     }
-    ctx.loopForHeader.clear();
+    ctx.loop_for_header.clear();
     for (size_t lp = 0; lp < n; ++lp) {
-      if (phase.insts[lp].opcode != dxbc::Opcode::Loop) continue;
+      if (phase.insts[lp].opcode != dxbc::Opcode::LOOP) continue;
       const size_t end_lp = match_end[lp];
       if (end_lp >= n) continue;
       const size_t bc = next_live(lp + 1);
-      if (bc >= end_lp || phase.insts[bc].opcode != dxbc::Opcode::BreakC) continue;
-      ctx.loopHeaderBreak[lp] = static_cast<int32_t>(bc);
-      ctx.skipInst[bc] = 1;
+      if (bc >= end_lp || phase.insts[bc].opcode != dxbc::Opcode::BREAK_C) continue;
+      ctx.loop_header_break[lp] = static_cast<int32_t>(bc);
+      ctx.skip_inst[bc] = 1;
 
       // Conservative 100%-exact `[loop] for (init; cond; step) {` reconstruction:
       // Requires zero Continue/ContinueC targeting this loop (at loopNest==0,
@@ -264,43 +264,43 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       size_t last_live = n;
       for (size_t k = bc + 1; k < end_lp; ++k) {
         const auto op = phase.insts[k].opcode;
-        if (op == dxbc::Opcode::If || op == dxbc::Opcode::Loop || op == dxbc::Opcode::Switch) {
-          if (nest == 0 && !pt.IsDefSkipped(static_cast<uint32_t>(k)) && ctx.skipInst[k] == 0) {
+        if (op == dxbc::Opcode::IF || op == dxbc::Opcode::LOOP || op == dxbc::Opcode::SWITCH) {
+          if (nest == 0 && !pt.IsDefSkipped(static_cast<uint32_t>(k)) && ctx.skip_inst[k] == 0) {
             last_live = n;
           }
           ++nest;
-          if (op == dxbc::Opcode::Loop) ++loop_nest;
+          if (op == dxbc::Opcode::LOOP) ++loop_nest;
           continue;
         }
-        if (op == dxbc::Opcode::EndIf || op == dxbc::Opcode::EndLoop || op == dxbc::Opcode::EndSwitch) {
+        if (op == dxbc::Opcode::END_IF || op == dxbc::Opcode::END_LOOP || op == dxbc::Opcode::END_SWITCH) {
           --nest;
-          if (op == dxbc::Opcode::EndLoop) --loop_nest;
+          if (op == dxbc::Opcode::END_LOOP) --loop_nest;
           if (nest == 0) last_live = n;
           continue;
         }
-        if (loop_nest == 0 && (op == dxbc::Opcode::Continue || op == dxbc::Opcode::ContinueC)) {
+        if (loop_nest == 0 && (op == dxbc::Opcode::CONTINUE || op == dxbc::Opcode::CONTINUE_C)) {
           has_continue_for_loop = true;
           break;
         }
-        if (nest == 0 && !pt.IsDefSkipped(static_cast<uint32_t>(k)) && ctx.skipInst[k] == 0 && op != dxbc::Opcode::Nop) {
+        if (nest == 0 && !pt.IsDefSkipped(static_cast<uint32_t>(k)) && ctx.skip_inst[k] == 0 && op != dxbc::Opcode::NOP) {
           last_live = k;
         }
       }
       if (has_continue_for_loop || last_live >= end_lp) continue;
 
       const auto& step_i = phase.insts[last_live];
-      if (step_i.opcode != dxbc::Opcode::IAdd || step_i.saturate || step_i.numOperands < 3) {
+      if (step_i.opcode != dxbc::Opcode::I_ADD || step_i.saturate || step_i.num_operands < 3) {
         continue;
       }
       const uint32_t step_idx = static_cast<uint32_t>(last_live);
-      if (step_idx < pt.hasCollapse.size() && pt.hasCollapse[step_idx]) continue;
+      if (step_idx < pt.has_collapse.size() && pt.has_collapse[step_idx]) continue;
       const auto& s_dst = step_i.operands[0];
       const auto& s_src1 = step_i.operands[1];
       const auto& s_src2 = step_i.operands[2];
-      if (s_dst.type != dxbc::OperandType::Temp || s_src1.type != dxbc::OperandType::Temp || s_dst.Reg() != s_src1.Reg() || s_src1.modifier != dxbc::OperandModifier::None || s_src2.type != dxbc::OperandType::Immediate32 || s_src2.modifier != dxbc::OperandModifier::None) {
+      if (s_dst.type != dxbc::OperandType::TEMP || s_src1.type != dxbc::OperandType::TEMP || s_dst.Reg() != s_src1.Reg() || s_src1.modifier != dxbc::OperandModifier::NONE || s_src2.type != dxbc::OperandType::IMMEDIATE32 || s_src2.modifier != dxbc::OperandModifier::NONE) {
         continue;
       }
-      const uint8_t wm = s_dst.writeMask & 0xFu;
+      const uint8_t wm = s_dst.write_mask & 0xFu;
       if (MaskLaneCount(wm) != 1) continue;
       uint8_t lane = 0;
       for (uint8_t c = 0; c < 4; ++c) {
@@ -310,14 +310,14 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       if (pt.GetFusedDefInst(step_idx, 1, lane) >= 0) continue;
       const StorageBank db = pt.GetDefBank(step_idx, 0, lane);
       const StorageBank ub = pt.GetUseBank(step_idx, 1, lane);
-      if (db != ub || (db != StorageBank::Sint32 && db != StorageBank::Uint32)) {
+      if (db != ub || (db != StorageBank::SINT32 && db != StorageBank::UINT32)) {
         continue;
       }
       const ValueType vt = BankToValueType(db);
       const std::string lhs = TempName(s_dst.Reg(), db) + "." + LaneChar(lane);
       const uint32_t step_bits = s_src2.imm32[s_src2.SourceLane(lane)];
       std::string step_expr;
-      if (vt == ValueType::Sint32) {
+      if (vt == ValueType::SINT32) {
         const int32_t sv = static_cast<int32_t>(step_bits);
         if (sv == 1)
           step_expr = lhs + "++";
@@ -337,7 +337,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       std::string init_expr;
       size_t prev_live = n;
       for (size_t k = lp; k-- > 0;) {
-        if (pt.IsDefSkipped(static_cast<uint32_t>(k)) || ctx.skipInst[k] != 0 || phase.insts[k].opcode == dxbc::Opcode::Nop) {
+        if (pt.IsDefSkipped(static_cast<uint32_t>(k)) || ctx.skip_inst[k] != 0 || phase.insts[k].opcode == dxbc::Opcode::NOP) {
           continue;
         }
         prev_live = k;
@@ -346,11 +346,11 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       if (prev_live < lp) {
         const auto& init_i = phase.insts[prev_live];
         const uint32_t init_idx = static_cast<uint32_t>(prev_live);
-        if (init_i.opcode == dxbc::Opcode::Mov && !init_i.saturate && init_i.numOperands >= 2 && !(init_idx < pt.hasCollapse.size() && pt.hasCollapse[init_idx]) && init_i.operands[0].type == dxbc::OperandType::Temp && init_i.operands[0].Reg() == s_dst.Reg() && (init_i.operands[0].writeMask & 0xFu) == wm && init_i.operands[1].type == dxbc::OperandType::Immediate32 && init_i.operands[1].modifier == dxbc::OperandModifier::None && pt.GetDefBank(init_idx, 0, lane) == db) {
+        if (init_i.opcode == dxbc::Opcode::MOV && !init_i.saturate && init_i.num_operands >= 2 && !(init_idx < pt.has_collapse.size() && pt.has_collapse[init_idx]) && init_i.operands[0].type == dxbc::OperandType::TEMP && init_i.operands[0].Reg() == s_dst.Reg() && (init_i.operands[0].write_mask & 0xFu) == wm && init_i.operands[1].type == dxbc::OperandType::IMMEDIATE32 && init_i.operands[1].modifier == dxbc::OperandModifier::NONE && pt.GetDefBank(init_idx, 0, lane) == db) {
           const uint32_t init_bits =
               init_i.operands[1].imm32[init_i.operands[1].SourceLane(lane)];
-          init_expr = lhs + " = " + (vt == ValueType::Sint32 ? FormatSint32(init_bits) : FormatUint32(init_bits));
-          ctx.skipInst[init_idx] = 1;
+          init_expr = lhs + " = " + (vt == ValueType::SINT32 ? FormatSint32(init_bits) : FormatUint32(init_bits));
+          ctx.skip_inst[init_idx] = 1;
         }
       }
 
@@ -370,18 +370,18 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
         const size_t c_end = while_line.rfind(") {");
         if (c_end != std::string::npos && c_end > c_start) {
           const std::string cond_expr = while_line.substr(c_start, c_end - c_start);
-          ctx.loopForHeader[static_cast<uint32_t>(lp)] =
+          ctx.loop_for_header[static_cast<uint32_t>(lp)] =
               "for (" + init_expr + "; " + cond_expr + "; " + step_expr + ") {";
-          ctx.skipInst[step_idx] = 1;
+          ctx.skip_inst[step_idx] = 1;
         }
       }
     }
   }
 
-  if (!ctx.hasSubroutines) {
+  if (!ctx.has_subroutines) {
     for (uint32_t i = 0; i < phase.insts.size(); ++i) {
       if (pt.IsDefSkipped(i)) continue;
-      if (i < ctx.skipInst.size() && ctx.skipInst[i] != 0) continue;
+      if (i < ctx.skip_inst.size() && ctx.skip_inst[i] != 0) continue;
       if (!EmitSingleInstAll(phase.insts[i], i, ctx, error)) return false;
     }
     EmitDecls(ctx, out_hlsl);
@@ -393,17 +393,17 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   // Subroutine path: split at first Label. Emit each sub_lK() before main().
   size_t first_label = phase.insts.size();
   for (size_t i = 0; i < phase.insts.size(); ++i) {
-    if (phase.insts[i].opcode == dxbc::Opcode::Label) {
+    if (phase.insts[i].opcode == dxbc::Opcode::LABEL) {
       first_label = i;
       break;
     }
   }
 
   std::string subs_code;
-  ctx.inSubroutine = true;
+  ctx.in_subroutine = true;
   size_t i = first_label;
   while (i < phase.insts.size()) {
-    if (phase.insts[i].opcode != dxbc::Opcode::Label) {
+    if (phase.insts[i].opcode != dxbc::Opcode::LABEL) {
       ++i;
       continue;
     }
@@ -411,7 +411,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     ctx.body.clear();
     ctx.indent = 1;
     ++i;
-    while (i < phase.insts.size() && phase.insts[i].opcode != dxbc::Opcode::Label) {
+    while (i < phase.insts.size() && phase.insts[i].opcode != dxbc::Opcode::LABEL) {
       if (!EmitSingleInstAll(phase.insts[i], static_cast<uint32_t>(i), ctx, error)) {
         return false;
       }
@@ -421,7 +421,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   }
 
   // Emit main() instructions before firstLabel.
-  ctx.inSubroutine = false;
+  ctx.in_subroutine = false;
   ctx.body.clear();
   ctx.indent = 1;
   for (size_t k = 0; k < first_label; ++k) {

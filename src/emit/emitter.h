@@ -21,7 +21,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
               const analysis::ShaderLayout& layout,
               const analysis::SignatureLayout& sigs,
               const analysis::ShaderTypeAnalysis& types,
-              const dxbc::IfceInfo& ifce, const dxbc::DebugInfo& debugInfo,
-              const Options& options, std::string& outHlsl, std::string& error);
+              const dxbc::IfceInfo& ifce, const dxbc::DebugInfo& debug_info,
+              const Options& options, std::string& out_hlsl, std::string& error);
 
 }  // namespace dxbc2hlsl::emit

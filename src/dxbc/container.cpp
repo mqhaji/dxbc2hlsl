@@ -22,7 +22,7 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
     error = "DXBC container smaller than 32-byte header";
     return false;
   }
-  if (ReadU32(bytes, 0) != kFourCC_DXBC) {
+  if (ReadU32(bytes, 0) != FOURCC_DXBC) {
     error = "Invalid DXBC magic header";
     return false;
   }
@@ -52,58 +52,58 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
     const auto payload = bytes.subspan(static_cast<size_t>(chunk_offset) + 8, size);
 
     switch (fourcc) {
-      case kFourCC_SHDR:
-      case kFourCC_SHEX:
+      case FOURCC_SHDR:
+      case FOURCC_SHEX:
         out.shdr = payload;
         break;
-      case kFourCC_RDEF:
+      case FOURCC_RDEF:
         out.rdef = payload;
         break;
-      case kFourCC_ISGN:
+      case FOURCC_ISGN:
         out.isgn = payload;
-        out.isgnHasStream = false;
-        out.isgnHasMinPrec = false;
+        out.isgn_has_stream = false;
+        out.isgn_has_min_prec = false;
         break;
-      case kFourCC_ISG1:
+      case FOURCC_ISG1:
         out.isgn = payload;
-        out.isgnHasStream = true;
-        out.isgnHasMinPrec = true;
+        out.isgn_has_stream = true;
+        out.isgn_has_min_prec = true;
         break;
-      case kFourCC_OSGN:
+      case FOURCC_OSGN:
         out.osgn = payload;
-        out.osgnHasStream = false;
-        out.osgnHasMinPrec = false;
+        out.osgn_has_stream = false;
+        out.osgn_has_min_prec = false;
         break;
-      case kFourCC_OSG5:
+      case FOURCC_OSG5:
         out.osgn = payload;
-        out.osgnHasStream = true;
-        out.osgnHasMinPrec = false;
+        out.osgn_has_stream = true;
+        out.osgn_has_min_prec = false;
         break;
-      case kFourCC_OSG1:
+      case FOURCC_OSG1:
         out.osgn = payload;
-        out.osgnHasStream = true;
-        out.osgnHasMinPrec = true;
+        out.osgn_has_stream = true;
+        out.osgn_has_min_prec = true;
         break;
-      case kFourCC_PCSG:
+      case FOURCC_PCSG:
         out.pcsg = payload;
-        out.pcsgHasStream = false;
-        out.pcsgHasMinPrec = false;
+        out.pcsg_has_stream = false;
+        out.pcsg_has_min_prec = false;
         break;
-      case kFourCC_PSG1:
+      case FOURCC_PSG1:
         out.pcsg = payload;
-        out.pcsgHasStream = true;
-        out.pcsgHasMinPrec = true;
+        out.pcsg_has_stream = true;
+        out.pcsg_has_min_prec = true;
         break;
-      case kFourCC_STAT:
+      case FOURCC_STAT:
         out.stat = payload;
         break;
-      case kFourCC_IFCE:
+      case FOURCC_IFCE:
         out.ifce = payload;
         break;
-      case kFourCC_SPDB:
-      case kFourCC_SDBG:
+      case FOURCC_SPDB:
+      case FOURCC_SDBG:
         out.spdb = payload;
-        out.spdbFourCC = fourcc;
+        out.spdb_four_cc = fourcc;
         break;
       default:
         break;
@@ -142,23 +142,23 @@ bool ParseSignatureChunk(std::span<const uint8_t> chunk, bool has_stream,
     }
     const uint32_t name_offset = ReadU32(chunk, pos);
     pos += 4;
-    el.semanticIndex = ReadU32(chunk, pos);
+    el.semantic_index = ReadU32(chunk, pos);
     pos += 4;
-    el.systemValue = static_cast<SystemValue>(ReadU32(chunk, pos));
+    el.system_value = static_cast<SystemValue>(ReadU32(chunk, pos));
     pos += 4;
-    el.componentType = static_cast<RegisterComponentType>(ReadU32(chunk, pos));
+    el.component_type = static_cast<RegisterComponentType>(ReadU32(chunk, pos));
     pos += 4;
     el.reg = ReadU32(chunk, pos);
     pos += 4;
     const uint32_t masks = ReadU32(chunk, pos);
     pos += 4;
     el.mask = static_cast<uint8_t>(masks & 0xFu);
-    el.readWriteMask = static_cast<uint8_t>((masks >> 8) & 0xFu);
+    el.read_write_mask = static_cast<uint8_t>((masks >> 8) & 0xFu);
     if (has_min_prec) {
-      el.minPrecision = static_cast<MinPrecision>(ReadU32(chunk, pos));
+      el.min_precision = static_cast<MinPrecision>(ReadU32(chunk, pos));
       pos += 4;
     }
-    el.semanticName = ReadCString(chunk, name_offset);
+    el.semantic_name = ReadCString(chunk, name_offset);
     out.push_back(std::move(el));
   }
   return true;

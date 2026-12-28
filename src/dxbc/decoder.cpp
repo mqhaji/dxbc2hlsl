@@ -13,47 +13,47 @@ namespace {
 
 bool IsDeclarationOpcode(Opcode op) {
   switch (op) {
-    case Opcode::DclResource:
-    case Opcode::DclConstantBuffer:
-    case Opcode::DclSampler:
-    case Opcode::DclIndexRange:
-    case Opcode::DclGsOutputPrimitiveTopology:
-    case Opcode::DclGsInputPrimitive:
-    case Opcode::DclMaxOutputVertexCount:
-    case Opcode::DclInput:
-    case Opcode::DclInputSgv:
-    case Opcode::DclInputSiv:
-    case Opcode::DclInputPs:
-    case Opcode::DclInputPsSgv:
-    case Opcode::DclInputPsSiv:
-    case Opcode::DclOutput:
-    case Opcode::DclOutputSgv:
-    case Opcode::DclOutputSiv:
-    case Opcode::DclTemps:
-    case Opcode::DclIndexableTemp:
-    case Opcode::DclGlobalFlags:
-    case Opcode::DclStream:
-    case Opcode::DclFunctionBody:
-    case Opcode::DclFunctionTable:
-    case Opcode::DclInterface:
-    case Opcode::DclInputControlPointCount:
-    case Opcode::DclOutputControlPointCount:
-    case Opcode::DclTessDomain:
-    case Opcode::DclTessPartitioning:
-    case Opcode::DclTessOutputPrimitive:
-    case Opcode::DclHsMaxTessFactor:
-    case Opcode::DclHsForkPhaseInstanceCount:
-    case Opcode::DclHsJoinPhaseInstanceCount:
-    case Opcode::DclThreadGroup:
-    case Opcode::DclUavTyped:
-    case Opcode::DclUavRaw:
-    case Opcode::DclUavStructured:
-    case Opcode::DclTgsmRaw:
-    case Opcode::DclTgsmStructured:
-    case Opcode::DclResourceRaw:
-    case Opcode::DclResourceStructured:
-    case Opcode::DclGsInstanceCount:
-    case Opcode::CustomData:
+    case Opcode::DCL_RESOURCE:
+    case Opcode::DCL_CONSTANT_BUFFER:
+    case Opcode::DCL_SAMPLER:
+    case Opcode::DCL_INDEX_RANGE:
+    case Opcode::DCL_GS_OUTPUT_PRIMITIVE_TOPOLOGY:
+    case Opcode::DCL_GS_INPUT_PRIMITIVE:
+    case Opcode::DCL_MAX_OUTPUT_VERTEX_COUNT:
+    case Opcode::DCL_INPUT:
+    case Opcode::DCL_INPUT_SGV:
+    case Opcode::DCL_INPUT_SIV:
+    case Opcode::DCL_INPUT_PS:
+    case Opcode::DCL_INPUT_PS_SGV:
+    case Opcode::DCL_INPUT_PS_SIV:
+    case Opcode::DCL_OUTPUT:
+    case Opcode::DCL_OUTPUT_SGV:
+    case Opcode::DCL_OUTPUT_SIV:
+    case Opcode::DCL_TEMPS:
+    case Opcode::DCL_INDEXABLE_TEMP:
+    case Opcode::DCL_GLOBAL_FLAGS:
+    case Opcode::DCL_STREAM:
+    case Opcode::DCL_FUNCTION_BODY:
+    case Opcode::DCL_FUNCTION_TABLE:
+    case Opcode::DCL_INTERFACE:
+    case Opcode::DCL_INPUT_CONTROL_POINT_COUNT:
+    case Opcode::DCL_OUTPUT_CONTROL_POINT_COUNT:
+    case Opcode::DCL_TESS_DOMAIN:
+    case Opcode::DCL_TESS_PARTITIONING:
+    case Opcode::DCL_TESS_OUTPUT_PRIMITIVE:
+    case Opcode::DCL_HS_MAX_TESS_FACTOR:
+    case Opcode::DCL_HS_FORK_PHASE_INSTANCE_COUNT:
+    case Opcode::DCL_HS_JOIN_PHASE_INSTANCE_COUNT:
+    case Opcode::DCL_THREAD_GROUP:
+    case Opcode::DCL_UAV_TYPED:
+    case Opcode::DCL_UAV_RAW:
+    case Opcode::DCL_UAV_STRUCTURED:
+    case Opcode::DCL_TGSM_RAW:
+    case Opcode::DCL_TGSM_STRUCTURED:
+    case Opcode::DCL_RESOURCE_RAW:
+    case Opcode::DCL_RESOURCE_STRUCTURED:
+    case Opcode::DCL_GS_INSTANCE_COUNT:
+    case Opcode::CUSTOM_DATA:
       return true;
     default:
       return false;
@@ -71,27 +71,27 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
   op = {};
   op.type = DecodeOperandType(tok);
   const auto num_comp = DecodeOperandNumComponents(tok);
-  if (num_comp == OperandNumComponents::Comp1) {
-    op.numComponents = 1;
-  } else if (num_comp == OperandNumComponents::Comp4) {
-    op.numComponents = 4;
+  if (num_comp == OperandNumComponents::COMP1) {
+    op.num_components = 1;
+  } else if (num_comp == OperandNumComponents::COMP4) {
+    op.num_components = 4;
   } else {
-    op.numComponents = 0;
+    op.num_components = 0;
   }
-  if (op.numComponents == 4) {
-    op.selMode = DecodeOperandSelMode(tok);
-    if (op.selMode == OperandSelectionMode::Mask) {
-      op.writeMask = DecodeOperandMask(tok);
-    } else if (op.selMode == OperandSelectionMode::Swizzle) {
+  if (op.num_components == 4) {
+    op.sel_mode = DecodeOperandSelMode(tok);
+    if (op.sel_mode == OperandSelectionMode::MASK) {
+      op.write_mask = DecodeOperandMask(tok);
+    } else if (op.sel_mode == OperandSelectionMode::SWIZZLE) {
       for (uint32_t c = 0; c < 4; ++c) {
         op.swizzle[c] = DecodeOperandSwizzleComp(tok, c);
       }
-    } else if (op.selMode == OperandSelectionMode::Select1) {
+    } else if (op.sel_mode == OperandSelectionMode::SELECT1) {
       const uint8_t s = DecodeOperandSelect1(tok);
       op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = s;
     }
   }
-  op.indexDims = static_cast<uint8_t>(DecodeOperandIndexDims(tok));
+  op.index_dims = static_cast<uint8_t>(DecodeOperandIndexDims(tok));
 
   bool ext = DecodeIsExtended(tok);
   while (ext) {
@@ -100,16 +100,16 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
       return false;
     }
     const uint32_t ext_tok = tokens[pos++];
-    if (DecodeExtendedOperandType(ext_tok) == ExtendedOperandType::Modifier) {
+    if (DecodeExtendedOperandType(ext_tok) == ExtendedOperandType::MODIFIER) {
       op.modifier = DecodeOperandModifier(ext_tok);
-      op.minPrecision = DecodeOperandMinPrecision(ext_tok);
-      op.nonUniform = DecodeOperandNonUniform(ext_tok);
+      op.min_precision = DecodeOperandMinPrecision(ext_tok);
+      op.non_uniform = DecodeOperandNonUniform(ext_tok);
     }
     ext = DecodeIsExtended(ext_tok);
   }
 
-  if (op.type == OperandType::Immediate32) {
-    const uint32_t count = op.numComponents == 0 ? 1u : op.numComponents;
+  if (op.type == OperandType::IMMEDIATE32) {
+    const uint32_t count = op.num_components == 0 ? 1u : op.num_components;
     if (pos + count > max_tokens) {
       error = "Immediate32 operand out of bounds";
       return false;
@@ -120,8 +120,8 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
     if (count == 1) {
       op.imm32[1] = op.imm32[2] = op.imm32[3] = op.imm32[0];
     }
-  } else if (op.type == OperandType::Immediate64) {
-    const uint32_t count = op.numComponents == 0 ? 1u : (op.numComponents / 2u);
+  } else if (op.type == OperandType::IMMEDIATE64) {
+    const uint32_t count = op.num_components == 0 ? 1u : (op.num_components / 2u);
     const uint32_t pairs = count == 0 ? 1u : count;
     if (pos + pairs * 2u > max_tokens) {
       error = "Immediate64 operand out of bounds";
@@ -134,18 +134,18 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
     }
   }
 
-  for (uint32_t d = 0; d < op.indexDims && d < 3; ++d) {
+  for (uint32_t d = 0; d < op.index_dims && d < 3; ++d) {
     const IndexRep rep = DecodeIndexRep(d, tok);
     op.indices[d].rep = rep;
     switch (rep) {
-      case IndexRep::Imm32:
+      case IndexRep::IMM32:
         if (pos >= max_tokens) {
           error = "Operand imm32 index out of bounds";
           return false;
         }
         op.indices[d].imm = tokens[pos++];
         break;
-      case IndexRep::Imm64:
+      case IndexRep::IMM64:
         if (pos + 2 > max_tokens) {
           error = "Operand imm64 index out of bounds";
           return false;
@@ -153,17 +153,17 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
         op.indices[d].imm = static_cast<uint64_t>(tokens[pos]) | (static_cast<uint64_t>(tokens[pos + 1]) << 32);
         pos += 2;
         break;
-      case IndexRep::Relative: {
+      case IndexRep::RELATIVE: {
         Operand rel;
         if (!DecodeOperandToken(tokens, max_tokens, pos, rel, rel_ops, error)) {
           return false;
         }
         const int32_t idx = static_cast<int32_t>(rel_ops.size());
         rel_ops.push_back(rel);
-        op.indices[d].relOperandIdx = idx;
+        op.indices[d].rel_operand_idx = idx;
         break;
       }
-      case IndexRep::Imm32PlusRelative: {
+      case IndexRep::IMM32_PLUS_RELATIVE: {
         if (pos >= max_tokens) {
           error = "Operand imm32+rel index out of bounds";
           return false;
@@ -175,10 +175,10 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
         }
         const int32_t idx = static_cast<int32_t>(rel_ops.size());
         rel_ops.push_back(rel);
-        op.indices[d].relOperandIdx = idx;
+        op.indices[d].rel_operand_idx = idx;
         break;
       }
-      case IndexRep::Imm64PlusRelative: {
+      case IndexRep::IMM64_PLUS_RELATIVE: {
         if (pos + 2 > max_tokens) {
           error = "Operand imm64+rel index out of bounds";
           return false;
@@ -191,7 +191,7 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
         }
         const int32_t idx = static_cast<int32_t>(rel_ops.size());
         rel_ops.push_back(rel);
-        op.indices[d].relOperandIdx = idx;
+        op.indices[d].rel_operand_idx = idx;
         break;
       }
     }
@@ -205,13 +205,13 @@ bool DecodeDecl(const uint32_t* tokens, size_t inst_len, bool is_sm51,
   const uint32_t tok0 = tokens[0];
   decl = {};
   decl.opcode = DecodeOpcode(tok0);
-  decl.rawToken = tok0;
+  decl.raw_token = tok0;
 
   size_t pos = 1;
-  if (decl.opcode == Opcode::CustomData) {
+  if (decl.opcode == Opcode::CUSTOM_DATA) {
     if (inst_len < 2) return true;
     const auto cls = DecodeCustomDataClass(tok0);
-    if (cls == CustomDataClass::DclImmediateConstantBuffer) {
+    if (cls == CustomDataClass::DCL_IMMEDIATE_CONSTANT_BUFFER) {
       const size_t data_words = inst_len - 2;
       const size_t vec4_count = data_words / 4;
       shader.icb.reserve(shader.icb.size() + vec4_count);
@@ -231,221 +231,221 @@ bool DecodeDecl(const uint32_t* tokens, size_t inst_len, bool is_sm51,
 
   auto read_op = [&](uint32_t slot) -> bool {
     if (pos >= inst_len) return false;
-    decl.numOperands = slot + 1;
+    decl.num_operands = slot + 1;
     return DecodeOperandToken(tokens, inst_len, pos, decl.operands[slot],
-                              shader.relativeOperands, error);
+                              shader.relative_operands, error);
   };
 
   switch (decl.opcode) {
-    case Opcode::DclGlobalFlags:
-      decl.globalFlags = DecodeGlobalFlags(tok0);
-      shader.globalFlags |= decl.globalFlags;
+    case Opcode::DCL_GLOBAL_FLAGS:
+      decl.global_flags = DecodeGlobalFlags(tok0);
+      shader.global_flags |= decl.global_flags;
       break;
-    case Opcode::DclTemps:
+    case Opcode::DCL_TEMPS:
       if (pos < inst_len) {
-        decl.tempCount = tokens[pos++];
-        if (decl.tempCount > 4096u) {
+        decl.temp_count = tokens[pos++];
+        if (decl.temp_count > 4096u) {
           error = "dcl_temps exceeds SM 4.0-5.1 limit (4096)";
           return false;
         }
-        phase.tempCount = decl.tempCount;
-        if (decl.tempCount > shader.tempCount) shader.tempCount = decl.tempCount;
+        phase.temp_count = decl.temp_count;
+        if (decl.temp_count > shader.temp_count) shader.temp_count = decl.temp_count;
       }
       break;
-    case Opcode::DclIndexableTemp:
+    case Opcode::DCL_INDEXABLE_TEMP:
       if (pos + 2 < inst_len) {
-        decl.indexableTempReg = tokens[pos++];
-        decl.indexableTempCount = tokens[pos++];
-        decl.indexableTempComponents = tokens[pos++];
+        decl.indexable_temp_reg = tokens[pos++];
+        decl.indexable_temp_count = tokens[pos++];
+        decl.indexable_temp_components = tokens[pos++];
       }
       break;
-    case Opcode::DclThreadGroup:
+    case Opcode::DCL_THREAD_GROUP:
       if (pos + 2 < inst_len) {
-        decl.threadGroupSize[0] = tokens[pos++];
-        decl.threadGroupSize[1] = tokens[pos++];
-        decl.threadGroupSize[2] = tokens[pos++];
-        shader.threadGroupSize[0] = decl.threadGroupSize[0];
-        shader.threadGroupSize[1] = decl.threadGroupSize[1];
-        shader.threadGroupSize[2] = decl.threadGroupSize[2];
+        decl.thread_group_size[0] = tokens[pos++];
+        decl.thread_group_size[1] = tokens[pos++];
+        decl.thread_group_size[2] = tokens[pos++];
+        shader.thread_group_size[0] = decl.thread_group_size[0];
+        shader.thread_group_size[1] = decl.thread_group_size[1];
+        shader.thread_group_size[2] = decl.thread_group_size[2];
       }
       break;
-    case Opcode::DclConstantBuffer:
-      decl.cbAccessPattern = DecodeCbAccessPattern(tok0);
+    case Opcode::DCL_CONSTANT_BUFFER:
+      decl.cb_access_pattern = DecodeCbAccessPattern(tok0);
       if (!read_op(0)) return false;
       if (is_sm51 && pos + 1 < inst_len) {
-        decl.cbVec4Size = tokens[pos++];
+        decl.cb_vec4_size = tokens[pos++];
         decl.space = tokens[pos++];
-        decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
+        decl.upper_bound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       } else {
-        decl.cbVec4Size = static_cast<uint32_t>(decl.operands[0].indices[1].imm);
+        decl.cb_vec4_size = static_cast<uint32_t>(decl.operands[0].indices[1].imm);
       }
       break;
-    case Opcode::DclResource:
-      decl.resourceDim = DecodeResourceDim(tok0);
-      decl.sampleCount = DecodeRawSampleCount(tok0);
+    case Opcode::DCL_RESOURCE:
+      decl.resource_dim = DecodeResourceDim(tok0);
+      decl.sample_count = DecodeRawSampleCount(tok0);
       if (!read_op(0)) return false;
       if (pos < inst_len) {
         const uint32_t rt = tokens[pos++];
         for (uint32_t c = 0; c < 4; ++c) {
-          decl.returnType[c] = DecodeResourceReturnType(c, rt);
+          decl.return_type[c] = DecodeResourceReturnType(c, rt);
         }
       }
       if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
-        decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
+        decl.upper_bound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
-    case Opcode::DclSampler:
-      decl.samplerMode = DecodeSamplerMode(tok0);
+    case Opcode::DCL_SAMPLER:
+      decl.sampler_mode = DecodeSamplerMode(tok0);
       if (!read_op(0)) return false;
       if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
-        decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
+        decl.upper_bound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
-    case Opcode::DclUavTyped:
-      decl.resourceDim = DecodeResourceDim(tok0);
-      decl.uavGloballyCoherent = DecodeUavGloballyCoherent(tok0);
-      decl.uavRov = DecodeUavRov(tok0);
+    case Opcode::DCL_UAV_TYPED:
+      decl.resource_dim = DecodeResourceDim(tok0);
+      decl.uav_globally_coherent = DecodeUavGloballyCoherent(tok0);
+      decl.uav_rov = DecodeUavRov(tok0);
       if (!read_op(0)) return false;
       if (pos < inst_len) {
         const uint32_t rt = tokens[pos++];
         for (uint32_t c = 0; c < 4; ++c) {
-          decl.returnType[c] = DecodeResourceReturnType(c, rt);
+          decl.return_type[c] = DecodeResourceReturnType(c, rt);
         }
       }
       if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
-        decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
+        decl.upper_bound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
-    case Opcode::DclUavRaw:
-    case Opcode::DclResourceRaw:
-      decl.uavGloballyCoherent = DecodeUavGloballyCoherent(tok0);
-      decl.uavRov = DecodeUavRov(tok0);
+    case Opcode::DCL_UAV_RAW:
+    case Opcode::DCL_RESOURCE_RAW:
+      decl.uav_globally_coherent = DecodeUavGloballyCoherent(tok0);
+      decl.uav_rov = DecodeUavRov(tok0);
       if (!read_op(0)) return false;
       if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
-        decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
+        decl.upper_bound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
-    case Opcode::DclUavStructured:
-    case Opcode::DclResourceStructured:
-      decl.uavGloballyCoherent = DecodeUavGloballyCoherent(tok0);
-      decl.uavRov = DecodeUavRov(tok0);
-      decl.uavHasCounter = DecodeSbHasCounter(tok0);
+    case Opcode::DCL_UAV_STRUCTURED:
+    case Opcode::DCL_RESOURCE_STRUCTURED:
+      decl.uav_globally_coherent = DecodeUavGloballyCoherent(tok0);
+      decl.uav_rov = DecodeUavRov(tok0);
+      decl.uav_has_counter = DecodeSbHasCounter(tok0);
       if (!read_op(0)) return false;
       if (pos < inst_len) decl.stride = tokens[pos++];
       if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
-        decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
+        decl.upper_bound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
-    case Opcode::DclTgsmRaw:
+    case Opcode::DCL_TGSM_RAW:
       if (!read_op(0)) return false;
       decl.stride = 4;
-      if (pos < inst_len) decl.elemCount = tokens[pos++];
+      if (pos < inst_len) decl.elem_count = tokens[pos++];
       break;
-    case Opcode::DclTgsmStructured:
+    case Opcode::DCL_TGSM_STRUCTURED:
       if (!read_op(0)) return false;
       if (pos + 1 < inst_len) {
         decl.stride = tokens[pos++];
-        decl.elemCount = tokens[pos++];
+        decl.elem_count = tokens[pos++];
       }
       break;
-    case Opcode::DclInput:
-    case Opcode::DclOutput:
-    case Opcode::DclStream:
+    case Opcode::DCL_INPUT:
+    case Opcode::DCL_OUTPUT:
+    case Opcode::DCL_STREAM:
       if (!read_op(0)) return false;
       break;
-    case Opcode::DclInputPs:
+    case Opcode::DCL_INPUT_PS:
       decl.interpolation = DecodeInterpolationMode(tok0);
       if (!read_op(0)) return false;
       break;
-    case Opcode::DclInputSgv:
-    case Opcode::DclInputSiv:
-    case Opcode::DclOutputSgv:
-    case Opcode::DclOutputSiv:
+    case Opcode::DCL_INPUT_SGV:
+    case Opcode::DCL_INPUT_SIV:
+    case Opcode::DCL_OUTPUT_SGV:
+    case Opcode::DCL_OUTPUT_SIV:
       if (!read_op(0)) return false;
       if (pos < inst_len) {
-        decl.specialName = static_cast<SystemValue>(tokens[pos++] & 0xFFFFu);
-        decl.operands[0].specialName = decl.specialName;
+        decl.special_name = static_cast<SystemValue>(tokens[pos++] & 0xFFFFu);
+        decl.operands[0].special_name = decl.special_name;
       }
       break;
-    case Opcode::DclInputPsSgv:
-    case Opcode::DclInputPsSiv:
+    case Opcode::DCL_INPUT_PS_SGV:
+    case Opcode::DCL_INPUT_PS_SIV:
       decl.interpolation = DecodeInterpolationMode(tok0);
       if (!read_op(0)) return false;
       if (pos < inst_len) {
-        decl.specialName = static_cast<SystemValue>(tokens[pos++] & 0xFFFFu);
-        decl.operands[0].specialName = decl.specialName;
+        decl.special_name = static_cast<SystemValue>(tokens[pos++] & 0xFFFFu);
+        decl.operands[0].special_name = decl.special_name;
       }
       break;
-    case Opcode::DclIndexRange:
+    case Opcode::DCL_INDEX_RANGE:
       if (!read_op(0)) return false;
-      if (pos < inst_len) decl.indexRange = tokens[pos++];
+      if (pos < inst_len) decl.index_range = tokens[pos++];
       break;
-    case Opcode::DclGsInputPrimitive:
-      decl.gsInputPrim = DecodeGsInputPrimitive(tok0);
+    case Opcode::DCL_GS_INPUT_PRIMITIVE:
+      decl.gs_input_prim = DecodeGsInputPrimitive(tok0);
       break;
-    case Opcode::DclGsOutputPrimitiveTopology:
-      decl.gsOutputTopo = DecodeGsOutputTopology(tok0);
+    case Opcode::DCL_GS_OUTPUT_PRIMITIVE_TOPOLOGY:
+      decl.gs_output_topo = DecodeGsOutputTopology(tok0);
       break;
-    case Opcode::DclMaxOutputVertexCount:
-      if (pos < inst_len) decl.gsMaxVertexCount = tokens[pos++];
+    case Opcode::DCL_MAX_OUTPUT_VERTEX_COUNT:
+      if (pos < inst_len) decl.gs_max_vertex_count = tokens[pos++];
       break;
-    case Opcode::DclGsInstanceCount:
-      if (pos < inst_len) decl.gsInstanceCount = tokens[pos++];
+    case Opcode::DCL_GS_INSTANCE_COUNT:
+      if (pos < inst_len) decl.gs_instance_count = tokens[pos++];
       break;
-    case Opcode::DclTessDomain:
-      decl.tessDomain = DecodeTessDomain(tok0);
+    case Opcode::DCL_TESS_DOMAIN:
+      decl.tess_domain = DecodeTessDomain(tok0);
       break;
-    case Opcode::DclTessPartitioning:
-      decl.tessPartitioning = DecodeTessPartitioning(tok0);
+    case Opcode::DCL_TESS_PARTITIONING:
+      decl.tess_partitioning = DecodeTessPartitioning(tok0);
       break;
-    case Opcode::DclTessOutputPrimitive:
-      decl.tessOutputPrim = DecodeTessOutputPrimitive(tok0);
+    case Opcode::DCL_TESS_OUTPUT_PRIMITIVE:
+      decl.tess_output_prim = DecodeTessOutputPrimitive(tok0);
       break;
-    case Opcode::DclInputControlPointCount:
-    case Opcode::DclOutputControlPointCount:
-      decl.controlPointCount = DecodeControlPointCount(tok0);
+    case Opcode::DCL_INPUT_CONTROL_POINT_COUNT:
+    case Opcode::DCL_OUTPUT_CONTROL_POINT_COUNT:
+      decl.control_point_count = DecodeControlPointCount(tok0);
       break;
-    case Opcode::DclHsMaxTessFactor:
+    case Opcode::DCL_HS_MAX_TESS_FACTOR:
       if (pos < inst_len) {
-        std::memcpy(&decl.maxTessFactor, &tokens[pos++], sizeof(float));
+        std::memcpy(&decl.max_tess_factor, &tokens[pos++], sizeof(float));
       }
       break;
-    case Opcode::DclHsForkPhaseInstanceCount:
-    case Opcode::DclHsJoinPhaseInstanceCount:
+    case Opcode::DCL_HS_FORK_PHASE_INSTANCE_COUNT:
+    case Opcode::DCL_HS_JOIN_PHASE_INSTANCE_COUNT:
       if (pos < inst_len) {
-        decl.hsInstanceCount = tokens[pos++];
-        phase.instanceCount = decl.hsInstanceCount;
+        decl.hs_instance_count = tokens[pos++];
+        phase.instance_count = decl.hs_instance_count;
       }
       break;
-    case Opcode::DclFunctionBody:
-      if (pos < inst_len) decl.funcBodyId = tokens[pos++];
+    case Opcode::DCL_FUNCTION_BODY:
+      if (pos < inst_len) decl.func_body_id = tokens[pos++];
       break;
-    case Opcode::DclFunctionTable:
+    case Opcode::DCL_FUNCTION_TABLE:
       if (pos + 1 < inst_len) {
-        decl.funcTableId = tokens[pos++];
+        decl.func_table_id = tokens[pos++];
         const uint32_t len = tokens[pos++];
-        decl.tableEntries.reserve(len);
+        decl.table_entries.reserve(len);
         for (uint32_t i = 0; i < len && pos < inst_len; ++i) {
-          decl.tableEntries.push_back(tokens[pos++]);
+          decl.table_entries.push_back(tokens[pos++]);
         }
       }
       break;
-    case Opcode::DclInterface:
+    case Opcode::DCL_INTERFACE:
       if (pos + 2 < inst_len) {
-        decl.interfaceId = tokens[pos++];
-        decl.interfaceTableLength = tokens[pos++];
+        decl.interface_id = tokens[pos++];
+        decl.interface_table_length = tokens[pos++];
         const uint32_t packed = tokens[pos++];
         const uint32_t num_tables = DecodeInterfaceTableLength(packed);
-        decl.interfaceArrayLength = DecodeInterfaceArrayLength(packed);
-        if (decl.interfaceArrayLength == 0) decl.interfaceArrayLength = 1;
-        decl.tableEntries.reserve(num_tables);
+        decl.interface_array_length = DecodeInterfaceArrayLength(packed);
+        if (decl.interface_array_length == 0) decl.interface_array_length = 1;
+        decl.table_entries.reserve(num_tables);
         for (uint32_t i = 0; i < num_tables && pos < inst_len; ++i) {
-          decl.tableEntries.push_back(tokens[pos++]);
+          decl.table_entries.push_back(tokens[pos++]);
         }
       }
       break;
@@ -460,16 +460,16 @@ bool DecodeInst(const uint32_t* tokens, size_t inst_len, DecodedShader& shader,
   const uint32_t tok0 = tokens[0];
   inst = {};
   inst.opcode = DecodeOpcode(tok0);
-  inst.rawToken = tok0;
+  inst.raw_token = tok0;
   inst.saturate = DecodeSaturate(tok0);
-  inst.testNonZero = DecodeTestNonZero(tok0);
-  inst.preciseMask = DecodePreciseMask(tok0);
-  if (inst.opcode == Opcode::Sync) {
-    inst.syncFlags = DecodeSyncFlags(tok0);
+  inst.test_non_zero = DecodeTestNonZero(tok0);
+  inst.precise_mask = DecodePreciseMask(tok0);
+  if (inst.opcode == Opcode::SYNC) {
+    inst.sync_flags = DecodeSyncFlags(tok0);
     return true;
   }
-  if (inst.opcode == Opcode::ResInfo) {
-    inst.resInfoReturn = DecodeResInfoReturnType(tok0);
+  if (inst.opcode == Opcode::RES_INFO) {
+    inst.res_info_return = DecodeResInfoReturnType(tok0);
   }
 
   size_t pos = 1;
@@ -477,31 +477,31 @@ bool DecodeInst(const uint32_t* tokens, size_t inst_len, DecodedShader& shader,
   while (ext && pos < inst_len) {
     const uint32_t et = tokens[pos++];
     const auto etype = DecodeExtendedOpcodeType(et);
-    if (etype == ExtendedOpcodeType::SampleControls) {
-      inst.hasSampleOffset = true;
-      inst.sampleOffset[0] = DecodeSampleOffset(0, et);
-      inst.sampleOffset[1] = DecodeSampleOffset(1, et);
-      inst.sampleOffset[2] = DecodeSampleOffset(2, et);
-    } else if (etype == ExtendedOpcodeType::ResourceDim) {
-      inst.extResDim = DecodeExtendedResourceDim(et);
-    } else if (etype == ExtendedOpcodeType::ResourceReturnType) {
+    if (etype == ExtendedOpcodeType::SAMPLE_CONTROLS) {
+      inst.has_sample_offset = true;
+      inst.sample_offset[0] = DecodeSampleOffset(0, et);
+      inst.sample_offset[1] = DecodeSampleOffset(1, et);
+      inst.sample_offset[2] = DecodeSampleOffset(2, et);
+    } else if (etype == ExtendedOpcodeType::RESOURCE_DIM) {
+      inst.ext_res_dim = DecodeExtendedResourceDim(et);
+    } else if (etype == ExtendedOpcodeType::RESOURCE_RETURN_TYPE) {
       for (uint32_t c = 0; c < 4; ++c) {
-        inst.extReturnType[c] = DecodeExtendedReturnType(c, et);
+        inst.ext_return_type[c] = DecodeExtendedReturnType(c, et);
       }
     }
     ext = DecodeIsExtended(et);
   }
 
-  if (inst.opcode == Opcode::InterfaceCall && pos < inst_len) {
-    inst.funcIndex = tokens[pos++];
+  if (inst.opcode == Opcode::INTERFACE_CALL && pos < inst_len) {
+    inst.func_index = tokens[pos++];
   }
 
-  while (pos < inst_len && inst.numOperands < inst.operands.size()) {
-    if (!DecodeOperandToken(tokens, inst_len, pos, inst.operands[inst.numOperands],
-                            shader.relativeOperands, error)) {
+  while (pos < inst_len && inst.num_operands < inst.operands.size()) {
+    if (!DecodeOperandToken(tokens, inst_len, pos, inst.operands[inst.num_operands],
+                            shader.relative_operands, error)) {
       return false;
     }
-    ++inst.numOperands;
+    ++inst.num_operands;
   }
   return true;
 }
@@ -511,22 +511,22 @@ bool DecodeInst(const uint32_t* tokens, size_t inst_len, DecodedShader& shader,
 std::string DecodedShader::ProfileString() const {
   const char* prefix = "xx";
   switch (stage) {
-    case ShaderStage::Pixel:
+    case ShaderStage::PIXEL:
       prefix = "ps";
       break;
-    case ShaderStage::Vertex:
+    case ShaderStage::VERTEX:
       prefix = "vs";
       break;
-    case ShaderStage::Geometry:
+    case ShaderStage::GEOMETRY:
       prefix = "gs";
       break;
-    case ShaderStage::Hull:
+    case ShaderStage::HULL:
       prefix = "hs";
       break;
     case ShaderStage::Domain:
       prefix = "ds";
       break;
-    case ShaderStage::Compute:
+    case ShaderStage::COMPUTE:
       prefix = "cs";
       break;
     default:
@@ -557,11 +557,11 @@ bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
 
   const bool is_sm51 = out.IsSm51();
   Phase current_phase;
-  current_phase.kind = (out.stage == ShaderStage::Hull) ? PhaseKind::HsDecls
-                                                        : PhaseKind::Main;
+  current_phase.kind = (out.stage == ShaderStage::HULL) ? PhaseKind::HS_DECLS
+                                                        : PhaseKind::MAIN;
 
   auto flush_phase = [&]() {
-    if (!current_phase.decls.empty() || !current_phase.insts.empty() || current_phase.kind == PhaseKind::Main) {
+    if (!current_phase.decls.empty() || !current_phase.insts.empty() || current_phase.kind == PhaseKind::MAIN) {
       out.phases.push_back(std::move(current_phase));
     }
     current_phase = {};
@@ -572,7 +572,7 @@ bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
     const uint32_t tok0 = tokens[pos];
     const Opcode op = DecodeOpcode(tok0);
     size_t inst_len = 0;
-    if (op == Opcode::CustomData) {
+    if (op == Opcode::CUSTOM_DATA) {
       if (pos + 1 >= declared_len) {
         error = "Truncated CUSTOMDATA token";
         return false;
@@ -594,16 +594,16 @@ bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
       }
     }
 
-    if (op == Opcode::HsDecls || op == Opcode::HsControlPointPhase || op == Opcode::HsForkPhase || op == Opcode::HsJoinPhase) {
+    if (op == Opcode::HS_DECLS || op == Opcode::HS_CONTROL_POINT_PHASE || op == Opcode::HS_FORK_PHASE || op == Opcode::HS_JOIN_PHASE) {
       flush_phase();
-      if (op == Opcode::HsDecls) {
-        current_phase.kind = PhaseKind::HsDecls;
-      } else if (op == Opcode::HsControlPointPhase) {
-        current_phase.kind = PhaseKind::HsControlPoint;
-      } else if (op == Opcode::HsForkPhase) {
-        current_phase.kind = PhaseKind::HsFork;
+      if (op == Opcode::HS_DECLS) {
+        current_phase.kind = PhaseKind::HS_DECLS;
+      } else if (op == Opcode::HS_CONTROL_POINT_PHASE) {
+        current_phase.kind = PhaseKind::HS_CONTROL_POINT;
+      } else if (op == Opcode::HS_FORK_PHASE) {
+        current_phase.kind = PhaseKind::HS_FORK;
       } else {
-        current_phase.kind = PhaseKind::HsJoin;
+        current_phase.kind = PhaseKind::HS_JOIN;
       }
       pos += inst_len;
       continue;
@@ -615,7 +615,7 @@ bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
                       error)) {
         return false;
       }
-      if (op != Opcode::CustomData) {
+      if (op != Opcode::CUSTOM_DATA) {
         current_phase.decls.push_back(std::move(decl));
       }
     } else {

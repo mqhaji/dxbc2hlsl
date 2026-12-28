@@ -56,6 +56,6 @@ CheckOptions:
   readability-identifier-naming.VariableCase: lower_case
 
 WarningsAsErrors: ""
-HeaderFilterRegex: "(include/dxbc2hlsl/dxbc2hlsl\\.h|src/.*\\.h|tests/.*\\.h)$"
+HeaderFilterRegex: "(include[\\\\/]dxbc2hlsl[\\\\/]dxbc2hlsl\\.h|(src|tests)[\\\\/].*\\.h)$"
 HeaderFileExtensions: ["", "h", "hh", "hpp", "hxx"]
 ImplementationFileExtensions: ["c", "cc", "cpp", "cxx"]

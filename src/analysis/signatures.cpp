@@ -43,11 +43,11 @@ uint8_t PopCount4(uint8_t mask) {
 
 bool IsPostInterpPsSysVal(dxbc::SystemValue sv) {
   switch (sv) {
-    case dxbc::SystemValue::IsFrontFace:
-    case dxbc::SystemValue::SampleIndex:
-    case dxbc::SystemValue::PrimitiveId:
-    case dxbc::SystemValue::Coverage:
-    case dxbc::SystemValue::InnerCoverage:
+    case dxbc::SystemValue::IS_FRONT_FACE:
+    case dxbc::SystemValue::SAMPLE_INDEX:
+    case dxbc::SystemValue::PRIMITIVE_ID:
+    case dxbc::SystemValue::COVERAGE:
+    case dxbc::SystemValue::INNER_COVERAGE:
       return true;
     default:
       return false;
@@ -56,19 +56,19 @@ bool IsPostInterpPsSysVal(dxbc::SystemValue sv) {
 
 bool IsScalarSysVal(dxbc::SystemValue sv) {
   switch (sv) {
-    case dxbc::SystemValue::IsFrontFace:
-    case dxbc::SystemValue::SampleIndex:
-    case dxbc::SystemValue::PrimitiveId:
-    case dxbc::SystemValue::Coverage:
-    case dxbc::SystemValue::InnerCoverage:
-    case dxbc::SystemValue::VertexId:
-    case dxbc::SystemValue::InstanceId:
-    case dxbc::SystemValue::RenderTargetArrayIndex:
-    case dxbc::SystemValue::ViewportArrayIndex:
-    case dxbc::SystemValue::Depth:
-    case dxbc::SystemValue::DepthGreaterEqual:
-    case dxbc::SystemValue::DepthLessEqual:
-    case dxbc::SystemValue::StencilRef:
+    case dxbc::SystemValue::IS_FRONT_FACE:
+    case dxbc::SystemValue::SAMPLE_INDEX:
+    case dxbc::SystemValue::PRIMITIVE_ID:
+    case dxbc::SystemValue::COVERAGE:
+    case dxbc::SystemValue::INNER_COVERAGE:
+    case dxbc::SystemValue::VERTEX_ID:
+    case dxbc::SystemValue::INSTANCE_ID:
+    case dxbc::SystemValue::RENDER_TARGET_ARRAY_INDEX:
+    case dxbc::SystemValue::VIEWPORT_ARRAY_INDEX:
+    case dxbc::SystemValue::DEPTH:
+    case dxbc::SystemValue::DEPTH_GREATER_EQUAL:
+    case dxbc::SystemValue::DEPTH_LESS_EQUAL:
+    case dxbc::SystemValue::STENCIL_REF:
       return true;
     default:
       return false;
@@ -90,12 +90,12 @@ std::pair<std::set<size_t>, std::set<size_t>> ComputeSeparateFields(
   for (size_t i = 0; i < sig.size(); ++i) {
     const auto& a = sig[i];
     if (a.reg == 0xFFFFFFFFu) continue;
-    if (a.mask == 0xFu || (a.mask & 1u) == 0 || a.systemValue != dxbc::SystemValue::Undefined) {
+    if (a.mask == 0xFu || (a.mask & 1u) == 0 || a.system_value != dxbc::SystemValue::UNDEFINED) {
       continue;
     }
     for (size_t j = 0; j < i; ++j) {
       const auto& b = sig[j];
-      if (b.reg == 0xFFFFFFFFu || b.reg == a.reg || b.stream != a.stream || a.componentType != b.componentType || b.systemValue != dxbc::SystemValue::Undefined) {
+      if (b.reg == 0xFFFFFFFFu || b.reg == a.reg || b.stream != a.stream || a.component_type != b.component_type || b.system_value != dxbc::SystemValue::UNDEFINED) {
         continue;
       }
       if (PopCount4(a.mask) + PopCount4(reg_masks[b.reg]) <= 4) {
@@ -121,71 +121,71 @@ dxbc::InterpolationMode FindInputInterp(const dxbc::DecodedShader& shader,
                                         uint32_t reg) {
   for (const auto& phase : shader.phases) {
     for (const auto& decl : phase.decls) {
-      if (decl.opcode == dxbc::Opcode::DclInputPs || decl.opcode == dxbc::Opcode::DclInputPsSiv || decl.opcode == dxbc::Opcode::DclInputPsSgv) {
-        if (decl.numOperands > 0 && decl.operands[0].Reg() == reg) {
+      if (decl.opcode == dxbc::Opcode::DCL_INPUT_PS || decl.opcode == dxbc::Opcode::DCL_INPUT_PS_SIV || decl.opcode == dxbc::Opcode::DCL_INPUT_PS_SGV) {
+        if (decl.num_operands > 0 && decl.operands[0].Reg() == reg) {
           return decl.interpolation;
         }
       }
     }
   }
-  return dxbc::InterpolationMode::Undefined;
+  return dxbc::InterpolationMode::UNDEFINED;
 }
 
 }  // namespace
 
 const char* InterpolationQualifier(dxbc::InterpolationMode mode) {
   switch (mode) {
-    case dxbc::InterpolationMode::Constant:
+    case dxbc::InterpolationMode::CONSTANT:
       return "nointerpolation ";
-    case dxbc::InterpolationMode::LinearCentroid:
+    case dxbc::InterpolationMode::LINEAR_CENTROID:
       return "centroid ";
-    case dxbc::InterpolationMode::LinearNoPerspective:
+    case dxbc::InterpolationMode::LINEAR_NO_PERSPECTIVE:
       return "noperspective ";
-    case dxbc::InterpolationMode::LinearNoPerspectiveCentroid:
+    case dxbc::InterpolationMode::LINEAR_NO_PERSPECTIVE_CENTROID:
       return "noperspective centroid ";
-    case dxbc::InterpolationMode::LinearSample:
+    case dxbc::InterpolationMode::LINEAR_SAMPLE:
       return "sample ";
-    case dxbc::InterpolationMode::LinearNoPerspectiveSample:
+    case dxbc::InterpolationMode::LINEAR_NO_PERSPECTIVE_SAMPLE:
       return "noperspective sample ";
-    case dxbc::InterpolationMode::Linear:
-    case dxbc::InterpolationMode::Undefined:
+    case dxbc::InterpolationMode::LINEAR:
+    case dxbc::InterpolationMode::UNDEFINED:
     default:
       return "";
   }
 }
 
 std::string FormatSemantic(const dxbc::SignatureElement& el) {
-  if (IEquals(el.semanticName, "SV_Position")) return el.semanticName;
-  if (IEquals(el.semanticName, "SV_Target") || IEquals(el.semanticName, "SV_ClipDistance") || IEquals(el.semanticName, "SV_CullDistance") || IEquals(el.semanticName, "SV_TessFactor") || IEquals(el.semanticName, "SV_InsideTessFactor")) {
-    return el.semanticName + std::to_string(el.semanticIndex);
+  if (IEquals(el.semantic_name, "SV_Position")) return el.semantic_name;
+  if (IEquals(el.semantic_name, "SV_Target") || IEquals(el.semantic_name, "SV_ClipDistance") || IEquals(el.semantic_name, "SV_CullDistance") || IEquals(el.semantic_name, "SV_TessFactor") || IEquals(el.semantic_name, "SV_InsideTessFactor")) {
+    return el.semantic_name + std::to_string(el.semantic_index);
   }
-  if (IStartsWith(el.semanticName, "SV_")) {
-    return el.semanticName;
+  if (IStartsWith(el.semantic_name, "SV_")) {
+    return el.semantic_name;
   }
-  return el.semanticName + std::to_string(el.semanticIndex);
+  return el.semantic_name + std::to_string(el.semantic_index);
 }
 
 ValueType ComponentTypeToValueType(dxbc::RegisterComponentType ct,
                                    dxbc::MinPrecision mp) {
   switch (mp) {
-    case dxbc::MinPrecision::Float16:
-    case dxbc::MinPrecision::Float2_8:
-      return ValueType::Min16Float;
-    case dxbc::MinPrecision::Sint16:
-      return ValueType::Min16Int;
-    case dxbc::MinPrecision::Uint16:
-      return ValueType::Min16Uint;
+    case dxbc::MinPrecision::FLOAT16:
+    case dxbc::MinPrecision::FLOAT2_8:
+      return ValueType::MIN16_FLOAT;
+    case dxbc::MinPrecision::SINT16:
+      return ValueType::MIN16_INT;
+    case dxbc::MinPrecision::UINT16:
+      return ValueType::MIN16_UINT;
     default:
       break;
   }
   switch (ct) {
-    case dxbc::RegisterComponentType::Uint32:
-      return ValueType::Uint32;
-    case dxbc::RegisterComponentType::Sint32:
-      return ValueType::Sint32;
-    case dxbc::RegisterComponentType::Float32:
+    case dxbc::RegisterComponentType::UINT32:
+      return ValueType::UINT32;
+    case dxbc::RegisterComponentType::SINT32:
+      return ValueType::SINT32;
+    case dxbc::RegisterComponentType::FLOAT32:
     default:
-      return ValueType::Float32;
+      return ValueType::FLOAT32;
   }
 }
 
@@ -208,7 +208,7 @@ const SigField* SignatureLayout::FindOutput(uint32_t reg, uint8_t lane) const {
 const SigField* SignatureLayout::FindOutputBySysVal(
     dxbc::SystemValue sv) const {
   for (const auto& f : outputs) {
-    if (f.sysVal == sv) return &f;
+    if (f.sys_val == sv) return &f;
   }
   return nullptr;
 }
@@ -289,43 +289,43 @@ std::string MakeSemanticFieldName(const dxbc::SignatureElement& el,
                                   bool include_zero_index,
                                   std::unordered_set<std::string>& used_names) {
   std::string base;
-  if (IEquals(el.semanticName, "SV_Position")) {
+  if (IEquals(el.semantic_name, "SV_Position")) {
     base = std::string(prefix) + "pos";
-  } else if (IEquals(el.semanticName, "SV_IsFrontFace")) {
+  } else if (IEquals(el.semantic_name, "SV_IsFrontFace")) {
     base = std::string(prefix) + "frontFace";
-  } else if (IEquals(el.semanticName, "SV_Target")) {
-    base = std::string(prefix) + "target" + std::to_string(el.semanticIndex);
-  } else if (IEquals(el.semanticName, "SV_ClipDistance")) {
-    base = std::string(prefix) + "clip" + std::to_string(el.semanticIndex);
-  } else if (IEquals(el.semanticName, "SV_CullDistance")) {
-    base = std::string(prefix) + "cull" + std::to_string(el.semanticIndex);
-  } else if (IEquals(el.semanticName, "SV_VertexID")) {
+  } else if (IEquals(el.semantic_name, "SV_Target")) {
+    base = std::string(prefix) + "target" + std::to_string(el.semantic_index);
+  } else if (IEquals(el.semantic_name, "SV_ClipDistance")) {
+    base = std::string(prefix) + "clip" + std::to_string(el.semantic_index);
+  } else if (IEquals(el.semantic_name, "SV_CullDistance")) {
+    base = std::string(prefix) + "cull" + std::to_string(el.semantic_index);
+  } else if (IEquals(el.semantic_name, "SV_VertexID")) {
     base = std::string(prefix) + "vertexId";
-  } else if (IEquals(el.semanticName, "SV_InstanceID")) {
+  } else if (IEquals(el.semantic_name, "SV_InstanceID")) {
     base = std::string(prefix) + "instanceId";
-  } else if (IEquals(el.semanticName, "SV_PrimitiveID")) {
+  } else if (IEquals(el.semantic_name, "SV_PrimitiveID")) {
     base = std::string(prefix) + "primId";
-  } else if (IEquals(el.semanticName, "SV_SampleIndex")) {
+  } else if (IEquals(el.semantic_name, "SV_SampleIndex")) {
     base = std::string(prefix) + "sampleIdx";
-  } else if (IEquals(el.semanticName, "SV_RenderTargetArrayIndex")) {
+  } else if (IEquals(el.semantic_name, "SV_RenderTargetArrayIndex")) {
     base = std::string(prefix) + "rtIndex";
-  } else if (IEquals(el.semanticName, "SV_ViewportArrayIndex")) {
+  } else if (IEquals(el.semantic_name, "SV_ViewportArrayIndex")) {
     base = std::string(prefix) + "vpIndex";
-  } else if (IEquals(el.semanticName, "SV_Coverage")) {
+  } else if (IEquals(el.semantic_name, "SV_Coverage")) {
     base = std::string(prefix) + "coverage";
-  } else if (IEquals(el.semanticName, "SV_InnerCoverage")) {
+  } else if (IEquals(el.semantic_name, "SV_InnerCoverage")) {
     base = std::string(prefix) + "innerCoverage";
   } else {
     base = prefix;
-    for (char ch : el.semanticName) {
+    for (char ch : el.semantic_name) {
       if (base.size() >= 30) break;
       const unsigned char uc = static_cast<unsigned char>(ch);
       base.push_back(std::isalnum(uc) ? static_cast<char>(std::tolower(uc)) : '_');
     }
     if (base.size() == std::string_view(prefix).size()) {
       base += std::to_string(fallback_idx);
-    } else if (el.semanticIndex > 0 || include_zero_index) {
-      base += std::to_string(el.semanticIndex);
+    } else if (el.semantic_index > 0 || include_zero_index) {
+      base += std::to_string(el.semantic_index);
     }
   }
   if (prefix[0] == '\0' && IsHlslKeywordOrReserved(base)) {
@@ -348,12 +348,12 @@ SignatureLayout BuildSignatureLayout(
     Mode mode,
     const ShaderLayout* res_layout) {
   SignatureLayout layout;
-  const bool is_ps = (shader.stage == dxbc::ShaderStage::Pixel);
+  const bool is_ps = (shader.stage == dxbc::ShaderStage::PIXEL);
   std::unordered_set<std::string> used_field_names;
-  if (mode == Mode::Readable && res_layout) {
+  if (mode == Mode::READABLE && res_layout) {
     for (const auto& c : res_layout->cbuffers) {
       used_field_names.insert(c.name);
-      for (const auto& nv : c.namedVars) used_field_names.insert(nv.name);
+      for (const auto& nv : c.named_vars) used_field_names.insert(nv.name);
     }
     for (const auto& s : res_layout->srvs) used_field_names.insert(s.name);
     for (const auto& u : res_layout->uavs) used_field_names.insert(u.name);
@@ -374,7 +374,7 @@ SignatureLayout BuildSignatureLayout(
                        return LowestBit(a.mask) < LowestBit(b.mask);
                      });
     std::map<std::string, uint32_t> in_sem_counts;
-    for (const auto& el : sorted) in_sem_counts[UpperCopy(el.semanticName)]++;
+    for (const auto& el : sorted) in_sem_counts[UpperCopy(el.semantic_name)]++;
     const auto sep_pair =
         is_ps ? ComputeSeparateFields(sorted)
               : std::pair<std::set<size_t>, std::set<size_t>>{};
@@ -386,39 +386,39 @@ SignatureLayout BuildSignatureLayout(
       f.reg = el.reg;
       f.stream = el.stream;
       f.mask = el.mask;
-      f.firstLane = LowestBit(el.mask);
-      f.laneCount = PopCount4(el.mask);
-      f.sysVal = el.systemValue;
+      f.first_lane = LowestBit(el.mask);
+      f.lane_count = PopCount4(el.mask);
+      f.sys_val = el.system_value;
       f.semantic = FormatSemantic(el);
-      f.type = ComponentTypeToValueType(el.componentType, el.minPrecision);
-      f.isScalarSysVal = IsScalarSysVal(el.systemValue) || IEquals(el.semanticName, "SV_Coverage") || IEquals(el.semanticName, "SV_InnerCoverage") || IEquals(el.semanticName, "SV_IsFrontFace") || IEquals(el.semanticName, "SV_SampleIndex") || IEquals(el.semanticName, "SV_PrimitiveID") || IEquals(el.semanticName, "SV_VertexID") || IEquals(el.semanticName, "SV_InstanceID");
-      if (el.systemValue == dxbc::SystemValue::IsFrontFace || IEquals(el.semanticName, "SV_IsFrontFace")) {
-        f.type = ValueType::Uint32;
+      f.type = ComponentTypeToValueType(el.component_type, el.min_precision);
+      f.is_scalar_sys_val = IsScalarSysVal(el.system_value) || IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_InnerCoverage") || IEquals(el.semantic_name, "SV_IsFrontFace") || IEquals(el.semantic_name, "SV_SampleIndex") || IEquals(el.semantic_name, "SV_PrimitiveID") || IEquals(el.semantic_name, "SV_VertexID") || IEquals(el.semantic_name, "SV_InstanceID");
+      if (el.system_value == dxbc::SystemValue::IS_FRONT_FACE || IEquals(el.semantic_name, "SV_IsFrontFace")) {
+        f.type = ValueType::UINT32;
       }
-      if (IEquals(el.semanticName, "SV_Coverage") || IEquals(el.semanticName, "SV_InnerCoverage") || IEquals(el.semanticName, "SV_SampleIndex") || IEquals(el.semanticName, "SV_PrimitiveID") || IEquals(el.semanticName, "SV_ViewportArrayIndex") || IEquals(el.semanticName, "SV_RenderTargetArrayIndex")) {
-        f.type = ValueType::Uint32;
-        if (IEquals(el.semanticName, "SV_Coverage")) {
-          f.sysVal = dxbc::SystemValue::Coverage;
-        } else if (IEquals(el.semanticName, "SV_InnerCoverage")) {
-          f.sysVal = dxbc::SystemValue::InnerCoverage;
-        } else if (IEquals(el.semanticName, "SV_ViewportArrayIndex")) {
-          f.sysVal = dxbc::SystemValue::ViewportArrayIndex;
-        } else if (IEquals(el.semanticName, "SV_RenderTargetArrayIndex")) {
-          f.sysVal = dxbc::SystemValue::RenderTargetArrayIndex;
+      if (IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_InnerCoverage") || IEquals(el.semantic_name, "SV_SampleIndex") || IEquals(el.semantic_name, "SV_PrimitiveID") || IEquals(el.semantic_name, "SV_ViewportArrayIndex") || IEquals(el.semantic_name, "SV_RenderTargetArrayIndex")) {
+        f.type = ValueType::UINT32;
+        if (IEquals(el.semantic_name, "SV_Coverage")) {
+          f.sys_val = dxbc::SystemValue::COVERAGE;
+        } else if (IEquals(el.semantic_name, "SV_InnerCoverage")) {
+          f.sys_val = dxbc::SystemValue::INNER_COVERAGE;
+        } else if (IEquals(el.semantic_name, "SV_ViewportArrayIndex")) {
+          f.sys_val = dxbc::SystemValue::VIEWPORT_ARRAY_INDEX;
+        } else if (IEquals(el.semantic_name, "SV_RenderTargetArrayIndex")) {
+          f.sys_val = dxbc::SystemValue::RENDER_TARGET_ARRAY_INDEX;
         }
       }
       if (is_ps) {
         f.interp = FindInputInterp(shader, el.reg);
-        f.isPostInterpSysVal =
-            IsPostInterpPsSysVal(f.sysVal) || IEquals(el.semanticName, "SV_Coverage") || IEquals(el.semanticName, "SV_InnerCoverage");
-        f.isArray1 = sep.count(i) > 0 && !f.isPostInterpSysVal;
+        f.is_post_interp_sys_val =
+            IsPostInterpPsSysVal(f.sys_val) || IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_InnerCoverage");
+        f.is_array1 = sep.count(i) > 0 && !f.is_post_interp_sys_val;
       }
-      f.fieldName = (mode == Mode::Readable)
-                        ? MakeSemanticFieldName(
-                              el, "v_", i,
-                              in_sem_counts[UpperCopy(el.semanticName)] > 1,
-                              used_field_names)
-                        : ("v" + std::to_string(i));
+      f.field_name = (mode == Mode::READABLE)
+                         ? MakeSemanticFieldName(
+                               el, "v_", i,
+                               in_sem_counts[UpperCopy(el.semantic_name)] > 1,
+                               used_field_names)
+                         : ("v" + std::to_string(i));
       layout.inputs.push_back(std::move(f));
     }
 
@@ -426,7 +426,7 @@ SignatureLayout BuildSignatureLayout(
     if (is_ps) {
       std::stable_sort(layout.inputs.begin(), layout.inputs.end(),
                        [](const auto& a, const auto& b) {
-                         return a.isPostInterpSysVal < b.isPostInterpSysVal;
+                         return a.is_post_interp_sys_val < b.is_post_interp_sys_val;
                        });
     }
   }
@@ -444,7 +444,7 @@ SignatureLayout BuildSignatureLayout(
                        return LowestBit(a.mask) < LowestBit(b.mask);
                      });
     const bool separate_out =
-        (shader.stage == dxbc::ShaderStage::Vertex || shader.stage == dxbc::ShaderStage::Geometry || shader.stage == dxbc::ShaderStage::Domain);
+        (shader.stage == dxbc::ShaderStage::VERTEX || shader.stage == dxbc::ShaderStage::GEOMETRY || shader.stage == dxbc::ShaderStage::Domain);
     const auto sep_pair =
         separate_out ? ComputeSeparateFields(sorted)
                      : std::pair<std::set<size_t>, std::set<size_t>>{};
@@ -452,10 +452,10 @@ SignatureLayout BuildSignatureLayout(
     const auto& sep_no_interp = sep_pair.second;
 
     std::map<std::string, uint32_t> out_sem_counts;
-    for (const auto& el : sorted) out_sem_counts[UpperCopy(el.semanticName)]++;
+    for (const auto& el : sorted) out_sem_counts[UpperCopy(el.semantic_name)]++;
     std::unordered_set<std::string> used_out_struct_names;
     const bool single_local_out =
-        (mode == Mode::Readable && sorted.size() == 1 && (shader.stage == dxbc::ShaderStage::Vertex || shader.stage == dxbc::ShaderStage::Pixel));
+        (mode == Mode::READABLE && sorted.size() == 1 && (shader.stage == dxbc::ShaderStage::VERTEX || shader.stage == dxbc::ShaderStage::PIXEL));
 
     for (size_t i = 0; i < sorted.size(); ++i) {
       const auto& el = sorted[i];
@@ -463,44 +463,44 @@ SignatureLayout BuildSignatureLayout(
       f.reg = el.reg;
       f.stream = el.stream;
       f.mask = el.mask;
-      f.firstLane = LowestBit(el.mask);
-      f.laneCount = PopCount4(el.mask);
-      f.sysVal = el.systemValue;
+      f.first_lane = LowestBit(el.mask);
+      f.lane_count = PopCount4(el.mask);
+      f.sys_val = el.system_value;
       f.semantic = FormatSemantic(el);
-      f.type = ComponentTypeToValueType(el.componentType, el.minPrecision);
-      f.isArray1 = sep.count(i) > 0;
+      f.type = ComponentTypeToValueType(el.component_type, el.min_precision);
+      f.is_array1 = sep.count(i) > 0;
       if (sep_no_interp.count(i) > 0) {
-        f.interp = dxbc::InterpolationMode::Constant;
+        f.interp = dxbc::InterpolationMode::CONSTANT;
       }
-      f.isScalarSysVal = IsScalarSysVal(el.systemValue) || IEquals(el.semanticName, "SV_Depth") || IEquals(el.semanticName, "SV_DepthGreaterEqual") || IEquals(el.semanticName, "SV_DepthLessEqual") || IEquals(el.semanticName, "SV_Coverage") || IEquals(el.semanticName, "SV_StencilRef");
-      if (IEquals(el.semanticName, "SV_Depth")) {
-        f.sysVal = dxbc::SystemValue::Depth;
-        f.fieldName = "oDepth";
-        f.type = ValueType::Float32;
-        layout.hasOutputDepth = true;
-        layout.outputDepthType = dxbc::OperandType::OutputDepth;
-      } else if (IEquals(el.semanticName, "SV_DepthGreaterEqual")) {
-        f.sysVal = dxbc::SystemValue::DepthGreaterEqual;
-        f.fieldName = "oDepthGE";
-        f.type = ValueType::Float32;
-        layout.hasOutputDepth = true;
-        layout.outputDepthType = dxbc::OperandType::OutputDepthGreaterEqual;
-      } else if (IEquals(el.semanticName, "SV_DepthLessEqual")) {
-        f.sysVal = dxbc::SystemValue::DepthLessEqual;
-        f.fieldName = "oDepthLE";
-        f.type = ValueType::Float32;
-        layout.hasOutputDepth = true;
-        layout.outputDepthType = dxbc::OperandType::OutputDepthLessEqual;
-      } else if (IEquals(el.semanticName, "SV_Coverage")) {
-        f.sysVal = dxbc::SystemValue::Coverage;
-        f.fieldName = "oMask";
-        f.type = ValueType::Uint32;
-        layout.hasOutputCoverage = true;
-      } else if (IEquals(el.semanticName, "SV_StencilRef")) {
-        f.sysVal = dxbc::SystemValue::StencilRef;
-        f.fieldName = "oStencilRef";
-        f.type = ValueType::Uint32;
-        layout.hasOutputStencilRef = true;
+      f.is_scalar_sys_val = IsScalarSysVal(el.system_value) || IEquals(el.semantic_name, "SV_Depth") || IEquals(el.semantic_name, "SV_DepthGreaterEqual") || IEquals(el.semantic_name, "SV_DepthLessEqual") || IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_StencilRef");
+      if (IEquals(el.semantic_name, "SV_Depth")) {
+        f.sys_val = dxbc::SystemValue::DEPTH;
+        f.field_name = "oDepth";
+        f.type = ValueType::FLOAT32;
+        layout.has_output_depth = true;
+        layout.output_depth_type = dxbc::OperandType::OUTPUT_DEPTH;
+      } else if (IEquals(el.semantic_name, "SV_DepthGreaterEqual")) {
+        f.sys_val = dxbc::SystemValue::DEPTH_GREATER_EQUAL;
+        f.field_name = "oDepthGE";
+        f.type = ValueType::FLOAT32;
+        layout.has_output_depth = true;
+        layout.output_depth_type = dxbc::OperandType::OUTPUT_DEPTH_GREATER_EQUAL;
+      } else if (IEquals(el.semantic_name, "SV_DepthLessEqual")) {
+        f.sys_val = dxbc::SystemValue::DEPTH_LESS_EQUAL;
+        f.field_name = "oDepthLE";
+        f.type = ValueType::FLOAT32;
+        layout.has_output_depth = true;
+        layout.output_depth_type = dxbc::OperandType::OUTPUT_DEPTH_LESS_EQUAL;
+      } else if (IEquals(el.semantic_name, "SV_Coverage")) {
+        f.sys_val = dxbc::SystemValue::COVERAGE;
+        f.field_name = "oMask";
+        f.type = ValueType::UINT32;
+        layout.has_output_coverage = true;
+      } else if (IEquals(el.semantic_name, "SV_StencilRef")) {
+        f.sys_val = dxbc::SystemValue::STENCIL_REF;
+        f.field_name = "oStencilRef";
+        f.type = ValueType::UINT32;
+        layout.has_output_stencil_ref = true;
       } else if (single_local_out) {
         std::string cand = "o0";
         int suffix = 1;
@@ -508,14 +508,14 @@ SignatureLayout BuildSignatureLayout(
           cand = "o0_" + std::to_string(suffix++);
         }
         used_field_names.insert(cand);
-        f.fieldName = std::move(cand);
+        f.field_name = std::move(cand);
       } else {
-        f.fieldName = (mode == Mode::Readable)
-                          ? MakeSemanticFieldName(
-                                el, "", i,
-                                out_sem_counts[UpperCopy(el.semanticName)] > 1,
-                                used_out_struct_names)
-                          : ("o" + std::to_string(i));
+        f.field_name = (mode == Mode::READABLE)
+                           ? MakeSemanticFieldName(
+                                 el, "", i,
+                                 out_sem_counts[UpperCopy(el.semantic_name)] > 1,
+                                 used_out_struct_names)
+                           : ("o" + std::to_string(i));
       }
       layout.outputs.push_back(std::move(f));
     }
@@ -531,7 +531,7 @@ SignatureLayout BuildSignatureLayout(
                      });
     std::vector<dxbc::SignatureElement> user_patches;
     for (const auto& el : sorted) {
-      if (el.systemValue == dxbc::SystemValue::Undefined && !IStartsWith(el.semanticName, "SV_")) {
+      if (el.system_value == dxbc::SystemValue::UNDEFINED && !IStartsWith(el.semantic_name, "SV_")) {
         user_patches.push_back(el);
       }
     }
@@ -544,7 +544,7 @@ SignatureLayout BuildSignatureLayout(
       if (p.mask == 0xFu || (p.mask & 1u) == 0) continue;
       bool shares_reg = false;
       for (const auto& other : sorted) {
-        if (other.reg == p.reg && (other.semanticName != p.semanticName || other.semanticIndex != p.semanticIndex || other.mask != p.mask)) {
+        if (other.reg == p.reg && (other.semantic_name != p.semantic_name || other.semantic_index != p.semantic_index || other.mask != p.mask)) {
           shares_reg = true;
           break;
         }
@@ -559,17 +559,17 @@ SignatureLayout BuildSignatureLayout(
       f.reg = el.reg;
       f.stream = el.stream;
       f.mask = el.mask;
-      f.firstLane = LowestBit(el.mask);
-      f.laneCount = PopCount4(el.mask);
-      f.sysVal = el.systemValue;
+      f.first_lane = LowestBit(el.mask);
+      f.lane_count = PopCount4(el.mask);
+      f.sys_val = el.system_value;
       f.semantic = FormatSemantic(el);
-      f.type = ComponentTypeToValueType(el.componentType, el.minPrecision);
-      f.fieldName = "pc" + std::to_string(i);
-      if (el.systemValue == dxbc::SystemValue::Undefined && !IStartsWith(el.semanticName, "SV_")) {
-        f.isArray1 = sep_pc.count(user_idx) > 0;
+      f.type = ComponentTypeToValueType(el.component_type, el.min_precision);
+      f.field_name = "pc" + std::to_string(i);
+      if (el.system_value == dxbc::SystemValue::UNDEFINED && !IStartsWith(el.semantic_name, "SV_")) {
+        f.is_array1 = sep_pc.count(user_idx) > 0;
         ++user_idx;
       }
-      layout.patchConstants.push_back(std::move(f));
+      layout.patch_constants.push_back(std::move(f));
     }
   }
   return layout;

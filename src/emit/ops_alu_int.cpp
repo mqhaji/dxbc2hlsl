@@ -9,98 +9,98 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                     EmitContext& ctx) {
   using Op = dxbc::Opcode;
   const auto& dst = inst.operands[0];
-  const uint8_t mask = dst.writeMask & 0xFu;
+  const uint8_t mask = dst.write_mask & 0xFu;
   const uint8_t count = MaskLaneCount(mask);
-  const ValueType s_type = MinPrecToValueType(dst.minPrecision, ValueType::Sint32);
-  const ValueType u_type = MinPrecToValueType(dst.minPrecision, ValueType::Uint32);
+  const ValueType s_type = MinPrecToValueType(dst.min_precision, ValueType::SINT32);
+  const ValueType u_type = MinPrecToValueType(dst.min_precision, ValueType::UINT32);
 
   switch (inst.opcode) {
-    case Op::IAdd: {
+    case Op::I_ADD: {
       const ValueType add_t =
           ShouldUseUnsignedIntArith(inst, inst_idx, 0, 1, 2, mask, ctx)
-              ? ValueType::Uint32
+              ? ValueType::UINT32
               : s_type;
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", add_t, ctx)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "+", add_t, ctx), add_t, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "+", add_t, ctx), add_t, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
     }
-    case Op::IMad: {
+    case Op::I_MAD: {
       const auto a = ReadOperand(inst.operands[1], mask, s_type, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, s_type, inst_idx, 2, ctx);
       const auto c = ReadOperand(inst.operands[3], mask, s_type, inst_idx, 3, ctx);
       TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), s_type, count, false, false, {}, false};
-      WriteOperand(dst, res, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::UMad: {
+    case Op::U_MAD: {
       const auto a = ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, u_type, inst_idx, 2, ctx);
       const auto c = ReadOperand(inst.operands[3], mask, u_type, inst_idx, 3, ctx);
       TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), u_type, count, false, false, {}, false};
-      WriteOperand(dst, res, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::IMin: return EmitAluCall2(inst, inst_idx, "min", s_type, ctx);
-    case Op::IMax: return EmitAluCall2(inst, inst_idx, "max", s_type, ctx);
-    case Op::UMin: return EmitAluCall2(inst, inst_idx, "min", u_type, ctx);
-    case Op::UMax: return EmitAluCall2(inst, inst_idx, "max", u_type, ctx);
-    case Op::INeg: {
+    case Op::I_MIN: return EmitAluCall2(inst, inst_idx, "min", s_type, ctx);
+    case Op::I_MAX: return EmitAluCall2(inst, inst_idx, "max", s_type, ctx);
+    case Op::U_MIN: return EmitAluCall2(inst, inst_idx, "min", u_type, ctx);
+    case Op::U_MAX: return EmitAluCall2(inst, inst_idx, "max", u_type, ctx);
+    case Op::I_NEG: {
       const auto a = ReadOperand(inst.operands[1], mask, s_type, inst_idx, 1, ctx);
-      WriteOperand(dst, {"-" + WrapParens(a), s_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {"-" + WrapParens(a), s_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::And:
+    case Op::AND:
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "&=", "&", u_type, ctx)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "&", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "&", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
-    case Op::Or:
+    case Op::OR:
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "|=", "|", u_type, ctx)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "|", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "|", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
-    case Op::Xor:
+    case Op::XOR:
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "^=", "^", u_type, ctx)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "^", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "^", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
-    case Op::Not: {
+    case Op::NOT: {
       const auto a = ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx);
-      WriteOperand(dst, {"~" + WrapParens(a), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {"~" + WrapParens(a), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::IShl:
+    case Op::I_SHL:
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "<<=", "<<", u_type, ctx, true)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "<<", u_type, ctx, true), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "<<", u_type, ctx, true), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
-    case Op::UShr:
+    case Op::U_SHR:
       if (!TryEmitAluCompoundBinary(inst, inst_idx, ">>=", ">>", u_type, ctx, true)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, ">>", u_type, ctx, true), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, ">>", u_type, ctx, true), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
-    case Op::IShr:
+    case Op::I_SHR:
       if (!TryEmitAluCompoundBinary(inst, inst_idx, ">>=", ">>", s_type, ctx, true)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, ">>", s_type, ctx, true), s_type, count, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, ">>", s_type, ctx, true), s_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
 
-    case Op::IMul:
-    case Op::UMul: {
-      const bool is_signed = (inst.opcode == Op::IMul);
-      const ValueType t = is_signed ? ValueType::Sint32 : ValueType::Uint32;
+    case Op::I_MUL:
+    case Op::U_MUL: {
+      const bool is_signed = (inst.opcode == Op::I_MUL);
+      const ValueType t = is_signed ? ValueType::SINT32 : ValueType::UINT32;
       const auto& d_hi = inst.operands[0];
       const auto& d_lo = inst.operands[1];
-      const uint8_t m = d_hi.type != dxbc::OperandType::Null ? (d_hi.writeMask & 0xFu) : (d_lo.writeMask & 0xFu);
+      const uint8_t m = d_hi.type != dxbc::OperandType::Null ? (d_hi.write_mask & 0xFu) : (d_lo.write_mask & 0xFu);
       const uint8_t cnt = MaskLaneCount(m);
       const auto a = ReadOperand(inst.operands[2], m, t, inst_idx, 2, ctx);
       const auto b = ReadOperand(inst.operands[3], m, t, inst_idx, 3, ctx);
       if (d_hi.type != dxbc::OperandType::Null && d_lo.type != dxbc::OperandType::Null) {
         if (is_signed)
-          ctx.needImulHi = true;
+          ctx.need_imul_hi = true;
         else
-          ctx.needUmulHi = true;
+          ctx.need_umul_hi = true;
         const std::string vt = VectorTypeName(t, cnt);
         ctx.Line("{");
         ctx.indent++;
@@ -118,215 +118,215 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           }
           hi_expr += ")";
         }
-        WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
-        WriteOperand(d_lo, {"_ma * _mb", t, cnt, false, false, {}, false}, inst_idx, 1, false, inst.preciseMask, ctx);
+        WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
+        WriteOperand(d_lo, {"_ma * _mb", t, cnt, false, false, {}, false}, inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
       } else if (d_lo.type != dxbc::OperandType::Null) {
         const ValueType mul_t =
             (is_signed && ShouldUseUnsignedIntArith(inst, inst_idx, 1, 2, 3, m, ctx))
-                ? ValueType::Uint32
+                ? ValueType::UINT32
                 : t;
         const auto ma = (mul_t != t) ? ReadOperand(inst.operands[2], m, mul_t, inst_idx, 2, ctx) : a;
         const auto mb = (mul_t != t) ? ReadOperand(inst.operands[3], m, mul_t, inst_idx, 3, ctx) : b;
-        WriteOperand(d_lo, {WrapForPrec(ma, ExprPrec::Unary, ctx.mode) + " * " + WrapForPrec(mb, ExprPrec::Unary, ctx.mode), mul_t, cnt, false, false, {}, false},
-                     inst_idx, 1, false, inst.preciseMask, ctx);
+        WriteOperand(d_lo, {WrapForPrec(ma, ExprPrec::UNARY, ctx.mode) + " * " + WrapForPrec(mb, ExprPrec::UNARY, ctx.mode), mul_t, cnt, false, false, {}, false},
+                     inst_idx, 1, false, inst.precise_mask, ctx);
       } else if (d_hi.type != dxbc::OperandType::Null) {
         if (is_signed)
-          ctx.needImulHi = true;
+          ctx.need_imul_hi = true;
         else
-          ctx.needUmulHi = true;
+          ctx.need_umul_hi = true;
         std::string hi_expr = std::string(is_signed ? "dxbc_imul_hi(" : "dxbc_umul_hi(") + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")";
-        WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
     }
 
-    case Op::UDiv: {
+    case Op::U_DIV: {
       const auto& d_q = inst.operands[0];
       const auto& d_r = inst.operands[1];
-      const uint8_t m = d_q.type != dxbc::OperandType::Null ? (d_q.writeMask & 0xFu) : (d_r.writeMask & 0xFu);
+      const uint8_t m = d_q.type != dxbc::OperandType::Null ? (d_q.write_mask & 0xFu) : (d_r.write_mask & 0xFu);
       const uint8_t cnt = MaskLaneCount(m);
-      const auto a = ReadOperand(inst.operands[2], m, ValueType::Uint32, inst_idx, 2, ctx);
-      const auto b = ReadOperand(inst.operands[3], m, ValueType::Uint32, inst_idx, 3, ctx);
+      const auto a = ReadOperand(inst.operands[2], m, ValueType::UINT32, inst_idx, 2, ctx);
+      const auto b = ReadOperand(inst.operands[3], m, ValueType::UINT32, inst_idx, 3, ctx);
       if (d_q.type != dxbc::OperandType::Null && d_r.type != dxbc::OperandType::Null) {
-        const std::string vt = VectorTypeName(ValueType::Uint32, cnt);
+        const std::string vt = VectorTypeName(ValueType::UINT32, cnt);
         ctx.Line("{");
         ctx.indent++;
         ctx.Line(vt + " _da = " + a.code + ";");
         ctx.Line(vt + " _db = " + b.code + ";");
-        WriteOperand(d_q, {"_da / _db", ValueType::Uint32, cnt, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
-        WriteOperand(d_r, {"_da % _db", ValueType::Uint32, cnt, false, false, {}, false}, inst_idx, 1, false, inst.preciseMask, ctx);
+        WriteOperand(d_q, {"_da / _db", ValueType::UINT32, cnt, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
+        WriteOperand(d_r, {"_da % _db", ValueType::UINT32, cnt, false, false, {}, false}, inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
       } else if (d_q.type != dxbc::OperandType::Null) {
-        WriteOperand(d_q, {WrapParens(a) + " / " + WrapParens(b), ValueType::Uint32, cnt, false, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(d_q, {WrapParens(a) + " / " + WrapParens(b), ValueType::UINT32, cnt, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       } else if (d_r.type != dxbc::OperandType::Null) {
-        WriteOperand(d_r, {WrapParens(a) + " % " + WrapParens(b), ValueType::Uint32, cnt, false, false, {}, false}, inst_idx, 1, false, inst.preciseMask, ctx);
+        WriteOperand(d_r, {WrapParens(a) + " % " + WrapParens(b), ValueType::UINT32, cnt, false, false, {}, false}, inst_idx, 1, false, inst.precise_mask, ctx);
       }
       return true;
     }
 
-    case Op::UAddC:
-    case Op::USubB: {
-      const bool is_add = (inst.opcode == Op::UAddC);
+    case Op::U_ADD_C:
+    case Op::U_SUB_B: {
+      const bool is_add = (inst.opcode == Op::U_ADD_C);
       const auto& d0 = inst.operands[0];
       const auto& d1 = inst.operands[1];
-      const uint8_t m = d0.type != dxbc::OperandType::Null ? (d0.writeMask & 0xFu) : (d1.writeMask & 0xFu);
+      const uint8_t m = d0.type != dxbc::OperandType::Null ? (d0.write_mask & 0xFu) : (d1.write_mask & 0xFu);
       const uint8_t cnt = MaskLaneCount(m);
-      const auto a = ReadOperand(inst.operands[2], m, ValueType::Uint32, inst_idx, 2, ctx);
-      const auto b = ReadOperand(inst.operands[3], m, ValueType::Uint32, inst_idx, 3, ctx);
-      const std::string vt = VectorTypeName(ValueType::Uint32, cnt);
+      const auto a = ReadOperand(inst.operands[2], m, ValueType::UINT32, inst_idx, 2, ctx);
+      const auto b = ReadOperand(inst.operands[3], m, ValueType::UINT32, inst_idx, 3, ctx);
+      const std::string vt = VectorTypeName(ValueType::UINT32, cnt);
       ctx.Line("{");
       ctx.indent++;
       ctx.Line(vt + " _ua = " + a.code + ";");
       ctx.Line(vt + " _ub = " + b.code + ";");
       ctx.Line(vt + " _ur = _ua " + (is_add ? "+" : "-") + " _ub;");
       if (d0.type != dxbc::OperandType::Null) {
-        WriteOperand(d0, {"_ur", ValueType::Uint32, cnt, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+        WriteOperand(d0, {"_ur", ValueType::UINT32, cnt, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       if (d1.type != dxbc::OperandType::Null) {
         const std::string cb = is_add ? "(_ur < _ua ? 1u : 0u)" : "(_ua < _ub ? 1u : 0u)";
-        WriteOperand(d1, {cb, ValueType::Uint32, cnt, false, false, {}, false}, inst_idx, 1, false, inst.preciseMask, ctx);
+        WriteOperand(d1, {cb, ValueType::UINT32, cnt, false, false, {}, false}, inst_idx, 1, false, inst.precise_mask, ctx);
       }
       ctx.indent--;
       ctx.Line("}");
       return true;
     }
 
-    case Op::CountBits:
-      return EmitAluCall1(inst, inst_idx, "countbits", ValueType::Uint32, ValueType::Uint32, ctx);
-    case Op::BfRev:
-      return EmitAluCall1(inst, inst_idx, "reversebits", ValueType::Uint32, ValueType::Uint32, ctx);
-    case Op::FirstBitHi: {
-      ctx.needFirstBitHi = true;
+    case Op::COUNT_BITS:
+      return EmitAluCall1(inst, inst_idx, "countbits", ValueType::UINT32, ValueType::UINT32, ctx);
+    case Op::BF_REV:
+      return EmitAluCall1(inst, inst_idx, "reversebits", ValueType::UINT32, ValueType::UINT32, ctx);
+    case Op::FIRST_BIT_HI: {
+      ctx.need_first_bit_hi = true;
       std::string expr;
       if (count == 1) {
-        const auto a = ReadOperand(inst.operands[1], mask, ValueType::Uint32, inst_idx, 1, ctx);
+        const auto a = ReadOperand(inst.operands[1], mask, ValueType::UINT32, inst_idx, 1, ctx);
         expr = "dxbc_firstbit_hi(" + a.code + ")";
       } else {
-        expr = VectorTypeName(ValueType::Sint32, count) + "(";
+        expr = VectorTypeName(ValueType::SINT32, count) + "(";
         bool first = true;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const auto a = ReadOperandLane(inst.operands[1], c, ValueType::Uint32, inst_idx, 1, ctx);
+          const auto a = ReadOperandLane(inst.operands[1], c, ValueType::UINT32, inst_idx, 1, ctx);
           expr += "dxbc_firstbit_hi(" + a.code + ")";
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::Sint32, count, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {expr, ValueType::SINT32, count, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::FirstBitSHi: {
-      ctx.needFirstBitSHi = true;
+    case Op::FIRST_BIT_S_HI: {
+      ctx.need_first_bit_s_hi = true;
       std::string expr;
       if (count == 1) {
-        const auto a = ReadOperand(inst.operands[1], mask, ValueType::Sint32, inst_idx, 1, ctx);
+        const auto a = ReadOperand(inst.operands[1], mask, ValueType::SINT32, inst_idx, 1, ctx);
         expr = "dxbc_firstbit_shi(" + StripTopLevelNegParens(a.code, ctx.mode) + ")";
       } else {
-        expr = VectorTypeName(ValueType::Sint32, count) + "(";
+        expr = VectorTypeName(ValueType::SINT32, count) + "(";
         bool first = true;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const auto a = ReadOperandLane(inst.operands[1], c, ValueType::Sint32, inst_idx, 1, ctx);
+          const auto a = ReadOperandLane(inst.operands[1], c, ValueType::SINT32, inst_idx, 1, ctx);
           expr += "dxbc_firstbit_shi(" + StripTopLevelNegParens(a.code, ctx.mode) + ")";
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::Sint32, count, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {expr, ValueType::SINT32, count, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::FirstBitLo:
-      return EmitAluCall1(inst, inst_idx, "firstbitlow", ValueType::Uint32, ValueType::Sint32, ctx);
+    case Op::FIRST_BIT_LO:
+      return EmitAluCall1(inst, inst_idx, "firstbitlow", ValueType::UINT32, ValueType::SINT32, ctx);
 
-    case Op::Bfi: {
-      ctx.needBfi = true;
+    case Op::BFI: {
+      ctx.need_bfi = true;
       std::string expr;
       if (count == 1) {
-        const auto w = ReadOperand(inst.operands[1], mask, ValueType::Uint32, inst_idx, 1, ctx);
-        const auto o = ReadOperand(inst.operands[2], mask, ValueType::Uint32, inst_idx, 2, ctx);
-        const auto s = ReadOperand(inst.operands[3], mask, ValueType::Uint32, inst_idx, 3, ctx);
-        const auto d = ReadOperand(inst.operands[4], mask, ValueType::Uint32, inst_idx, 4, ctx);
+        const auto w = ReadOperand(inst.operands[1], mask, ValueType::UINT32, inst_idx, 1, ctx);
+        const auto o = ReadOperand(inst.operands[2], mask, ValueType::UINT32, inst_idx, 2, ctx);
+        const auto s = ReadOperand(inst.operands[3], mask, ValueType::UINT32, inst_idx, 3, ctx);
+        const auto d = ReadOperand(inst.operands[4], mask, ValueType::UINT32, inst_idx, 4, ctx);
         expr = "dxbc_bfi(" + w.code + ", " + o.code + ", " + s.code + ", " + d.code + ")";
       } else {
-        expr = VectorTypeName(ValueType::Uint32, count) + "(";
+        expr = VectorTypeName(ValueType::UINT32, count) + "(";
         bool first = true;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const auto w = ReadOperandLane(inst.operands[1], c, ValueType::Uint32, inst_idx, 1, ctx);
-          const auto o = ReadOperandLane(inst.operands[2], c, ValueType::Uint32, inst_idx, 2, ctx);
-          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::Uint32, inst_idx, 3, ctx);
-          const auto d = ReadOperandLane(inst.operands[4], c, ValueType::Uint32, inst_idx, 4, ctx);
+          const auto w = ReadOperandLane(inst.operands[1], c, ValueType::UINT32, inst_idx, 1, ctx);
+          const auto o = ReadOperandLane(inst.operands[2], c, ValueType::UINT32, inst_idx, 2, ctx);
+          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::UINT32, inst_idx, 3, ctx);
+          const auto d = ReadOperandLane(inst.operands[4], c, ValueType::UINT32, inst_idx, 4, ctx);
           expr += "dxbc_bfi(" + w.code + ", " + o.code + ", " + s.code + ", " + d.code + ")";
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::UBfe: {
-      ctx.needUbfe = true;
+    case Op::U_BFE: {
+      ctx.need_ubfe = true;
       std::string expr;
       if (count == 1) {
-        const auto w = ReadOperand(inst.operands[1], mask, ValueType::Uint32, inst_idx, 1, ctx);
-        const auto o = ReadOperand(inst.operands[2], mask, ValueType::Uint32, inst_idx, 2, ctx);
-        const auto s = ReadOperand(inst.operands[3], mask, ValueType::Uint32, inst_idx, 3, ctx);
+        const auto w = ReadOperand(inst.operands[1], mask, ValueType::UINT32, inst_idx, 1, ctx);
+        const auto o = ReadOperand(inst.operands[2], mask, ValueType::UINT32, inst_idx, 2, ctx);
+        const auto s = ReadOperand(inst.operands[3], mask, ValueType::UINT32, inst_idx, 3, ctx);
         expr = "dxbc_ubfe(" + w.code + ", " + o.code + ", " + s.code + ")";
       } else {
-        expr = VectorTypeName(ValueType::Uint32, count) + "(";
+        expr = VectorTypeName(ValueType::UINT32, count) + "(";
         bool first = true;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const auto w = ReadOperandLane(inst.operands[1], c, ValueType::Uint32, inst_idx, 1, ctx);
-          const auto o = ReadOperandLane(inst.operands[2], c, ValueType::Uint32, inst_idx, 2, ctx);
-          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::Uint32, inst_idx, 3, ctx);
+          const auto w = ReadOperandLane(inst.operands[1], c, ValueType::UINT32, inst_idx, 1, ctx);
+          const auto o = ReadOperandLane(inst.operands[2], c, ValueType::UINT32, inst_idx, 2, ctx);
+          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::UINT32, inst_idx, 3, ctx);
           expr += "dxbc_ubfe(" + w.code + ", " + o.code + ", " + s.code + ")";
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::IBfe: {
-      ctx.needIbfe = true;
+    case Op::I_BFE: {
+      ctx.need_ibfe = true;
       std::string expr;
       if (count == 1) {
-        const auto w = ReadOperand(inst.operands[1], mask, ValueType::Uint32, inst_idx, 1, ctx);
-        const auto o = ReadOperand(inst.operands[2], mask, ValueType::Uint32, inst_idx, 2, ctx);
-        const auto s = ReadOperand(inst.operands[3], mask, ValueType::Sint32, inst_idx, 3, ctx);
+        const auto w = ReadOperand(inst.operands[1], mask, ValueType::UINT32, inst_idx, 1, ctx);
+        const auto o = ReadOperand(inst.operands[2], mask, ValueType::UINT32, inst_idx, 2, ctx);
+        const auto s = ReadOperand(inst.operands[3], mask, ValueType::SINT32, inst_idx, 3, ctx);
         expr = "dxbc_ibfe(" + w.code + ", " + o.code + ", " + StripTopLevelNegParens(s.code, ctx.mode) + ")";
       } else {
-        expr = VectorTypeName(ValueType::Sint32, count) + "(";
+        expr = VectorTypeName(ValueType::SINT32, count) + "(";
         bool first = true;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const auto w = ReadOperandLane(inst.operands[1], c, ValueType::Uint32, inst_idx, 1, ctx);
-          const auto o = ReadOperandLane(inst.operands[2], c, ValueType::Uint32, inst_idx, 2, ctx);
-          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::Sint32, inst_idx, 3, ctx);
+          const auto w = ReadOperandLane(inst.operands[1], c, ValueType::UINT32, inst_idx, 1, ctx);
+          const auto o = ReadOperandLane(inst.operands[2], c, ValueType::UINT32, inst_idx, 2, ctx);
+          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::SINT32, inst_idx, 3, ctx);
           expr += "dxbc_ibfe(" + w.code + ", " + o.code + ", " + StripTopLevelNegParens(s.code, ctx.mode) + ")";
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::Sint32, count, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {expr, ValueType::SINT32, count, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
-    case Op::Msad: {
-      const auto ref = ReadOperandLane(inst.operands[1], 0, ValueType::Uint32, inst_idx, 1, ctx);
-      const auto src = ReadOperand(inst.operands[2], 0x3u, ValueType::Uint32, inst_idx, 2, ctx);
-      const auto acc = ReadOperand(inst.operands[3], 0xFu, ValueType::Uint32, inst_idx, 3, ctx);
+    case Op::MSAD: {
+      const auto ref = ReadOperandLane(inst.operands[1], 0, ValueType::UINT32, inst_idx, 1, ctx);
+      const auto src = ReadOperand(inst.operands[2], 0x3u, ValueType::UINT32, inst_idx, 2, ctx);
+      const auto acc = ReadOperand(inst.operands[3], 0xFu, ValueType::UINT32, inst_idx, 3, ctx);
       std::string expr = "msad4(" + ref.code + ", " + src.code + ", " + acc.code + ")";
       if (mask != 0xFu) expr += "." + MaskSuffix(mask);
-      WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false}, inst_idx, 0, false, inst.preciseMask, ctx);
+      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
 

@@ -16,7 +16,7 @@ uint32_t CountLaneReadsInInst(const dxbc::Instruction& inst,
   const uint32_t num_dst = NumDestOperands(inst);
   const auto hints = ClassifyOpcode(inst.opcode);
   const bool scalar_op =
-      hints.isBoolCondOp || inst.opcode == dxbc::Opcode::Switch;
+      hints.is_bool_cond_op || inst.opcode == dxbc::Opcode::SWITCH;
   const uint8_t dst_mask = [&]() -> uint8_t {
     if (num_dst == 0) return 0xFu;
     uint8_t m = MaskForOperandWrite(inst.operands[0]);
@@ -25,11 +25,11 @@ uint32_t CountLaneReadsInInst(const dxbc::Instruction& inst,
   }();
   const bool multi_lane = IsMultiLaneReadOpcode(inst.opcode);
 
-  for (uint32_t oi = num_dst; oi < inst.numOperands; ++oi) {
+  for (uint32_t oi = num_dst; oi < inst.num_operands; ++oi) {
     const auto& src = inst.operands[oi];
-    if (src.type == dxbc::OperandType::Temp && src.Reg() == reg) {
+    if (src.type == dxbc::OperandType::TEMP && src.Reg() == reg) {
       const bool is_scalar =
-          scalar_op || src.numComponents == 1 || src.selMode == dxbc::OperandSelectionMode::Select1 || (hints.isMovC && oi == 1 && src.selMode == dxbc::OperandSelectionMode::Select1);
+          scalar_op || src.num_components == 1 || src.sel_mode == dxbc::OperandSelectionMode::SELECT1 || (hints.is_mov_c && oi == 1 && src.sel_mode == dxbc::OperandSelectionMode::SELECT1);
       if (is_scalar) {
         if (src.SourceLane(0) == lane) ++total;
       } else {
@@ -39,11 +39,11 @@ uint32_t CountLaneReadsInInst(const dxbc::Instruction& inst,
         }
       }
     }
-    for (uint32_t d = 0; d < src.indexDims && d < 3; ++d) {
-      const int32_t ridx = src.indices[d].relOperandIdx;
-      if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relativeOperands.size()) {
-        const auto& rel = shader.relativeOperands[ridx];
-        if (rel.type == dxbc::OperandType::Temp && rel.Reg() == reg && rel.SourceLane(0) == lane) {
+    for (uint32_t d = 0; d < src.index_dims && d < 3; ++d) {
+      const int32_t ridx = src.indices[d].rel_operand_idx;
+      if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relative_operands.size()) {
+        const auto& rel = shader.relative_operands[ridx];
+        if (rel.type == dxbc::OperandType::TEMP && rel.Reg() == reg && rel.SourceLane(0) == lane) {
           ++total;
         }
       }
@@ -51,11 +51,11 @@ uint32_t CountLaneReadsInInst(const dxbc::Instruction& inst,
   }
   for (uint32_t di = 0; di < num_dst; ++di) {
     const auto& dst = inst.operands[di];
-    for (uint32_t d = 0; d < dst.indexDims && d < 3; ++d) {
-      const int32_t ridx = dst.indices[d].relOperandIdx;
-      if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relativeOperands.size()) {
-        const auto& rel = shader.relativeOperands[ridx];
-        if (rel.type == dxbc::OperandType::Temp && rel.Reg() == reg && rel.SourceLane(0) == lane) {
+    for (uint32_t d = 0; d < dst.index_dims && d < 3; ++d) {
+      const int32_t ridx = dst.indices[d].rel_operand_idx;
+      if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relative_operands.size()) {
+        const auto& rel = shader.relative_operands[ridx];
+        if (rel.type == dxbc::OperandType::TEMP && rel.Reg() == reg && rel.SourceLane(0) == lane) {
           ++total;
         }
       }
@@ -80,31 +80,31 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
   }();
   for (uint32_t k = root_def_idx + 1; k < use_idx; ++k) {
     const auto& mid = phase.insts[k];
-    if (mid.opcode == dxbc::Opcode::Discard || mid.opcode == dxbc::Opcode::Sync) {
+    if (mid.opcode == dxbc::Opcode::DISCARD || mid.opcode == dxbc::Opcode::SYNC) {
       return true;
     }
-    for (uint32_t si = num_dst; si < expr_inst.numOperands; ++si) {
+    for (uint32_t si = num_dst; si < expr_inst.num_operands; ++si) {
       const auto& src = expr_inst.operands[si];
-      if (src.type == dxbc::OperandType::Temp || src.type == dxbc::OperandType::Output || src.type == dxbc::OperandType::IndexableTemp) {
+      if (src.type == dxbc::OperandType::TEMP || src.type == dxbc::OperandType::OUTPUT || src.type == dxbc::OperandType::INDEXABLE_TEMP) {
         const uint8_t rm =
             ReadLaneMaskForOperand(src, multi_lane ? 0xFu : dst_mask, false);
         if (InstructionClobbersOperand(mid, src, rm)) return true;
       }
-      for (uint32_t d = 0; d < src.indexDims && d < 3; ++d) {
-        const int32_t ridx = src.indices[d].relOperandIdx;
-        if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relativeOperands.size()) {
-          const auto& rel = shader.relativeOperands[ridx];
-          if (rel.type == dxbc::OperandType::Temp && InstructionClobbersOperand(mid, rel, ReadLaneMaskForOperand(rel, 1u, true))) {
+      for (uint32_t d = 0; d < src.index_dims && d < 3; ++d) {
+        const int32_t ridx = src.indices[d].rel_operand_idx;
+        if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relative_operands.size()) {
+          const auto& rel = shader.relative_operands[ridx];
+          if (rel.type == dxbc::OperandType::TEMP && InstructionClobbersOperand(mid, rel, ReadLaneMaskForOperand(rel, 1u, true))) {
             return true;
           }
         }
       }
     }
   }
-  if (info.instHasFusedUse[cur_inst_idx]) {
-    for (uint32_t si = num_dst; si < expr_inst.numOperands; ++si) {
+  if (info.inst_has_fused_use[cur_inst_idx]) {
+    for (uint32_t si = num_dst; si < expr_inst.num_operands; ++si) {
       const auto& src = expr_inst.operands[si];
-      if (src.type != dxbc::OperandType::Temp) continue;
+      if (src.type != dxbc::OperandType::TEMP) continue;
       for (uint8_t c = 0; c < 4; ++c) {
         const int32_t sub_def = info.GetFusedDefInst(cur_inst_idx, si, src.SourceLane(c));
         if (sub_def >= 0) {
@@ -121,11 +121,11 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
 
 bool WouldReassociateOrContractFp(dxbc::Opcode def_op, dxbc::Opcode use_op) {
   using Op = dxbc::Opcode;
-  const bool def_add_mul = (def_op == Op::Add || def_op == Op::Mul);
+  const bool def_add_mul = (def_op == Op::ADD || def_op == Op::MUL);
   const bool use_add_mul_mad =
-      (use_op == Op::Add || use_op == Op::Mul || use_op == Op::Mad);
+      (use_op == Op::ADD || use_op == Op::MUL || use_op == Op::MAD);
   if (def_add_mul && use_add_mul_mad) return true;
-  if ((def_op == Op::Div || def_op == Op::Rcp) && (use_op == Op::Div || use_op == Op::Mul || use_op == Op::Mad)) {
+  if ((def_op == Op::DIV || def_op == Op::RCP) && (use_op == Op::DIV || use_op == Op::MUL || use_op == Op::MAD)) {
     return true;
   }
   return false;
@@ -137,31 +137,31 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
                    const std::vector<FusionDefInfo>& defs,
                    const std::vector<FusionUseInfo>& uses, Mode mode,
                    PhaseTypeInfo& info) {
-  if (info.hasSubroutines) return;
+  if (info.has_subroutines) return;
   const uint32_t n = static_cast<uint32_t>(phase.insts.size());
   std::vector<uint8_t> fold_depth(n, 0);
 
   for (const auto& u : uses) {
-    if (u.isRelIndex || u.reachingDefCount != 1) continue;
-    const auto& dr = defs[u.singleDefId];
-    if (dr.useCount != 1 || dr.blockIdx != u.blockIdx || dr.instIdx >= u.instIdx) {
+    if (u.is_rel_index || u.reaching_def_count != 1) continue;
+    const auto& dr = defs[u.single_def_id];
+    if (dr.use_count != 1 || dr.block_idx != u.block_idx || dr.inst_idx >= u.inst_idx) {
       continue;
     }
-    if (info.fusedDefSkip[dr.instIdx]) continue;
-    const auto& def_inst = phase.insts[dr.instIdx];
-    const auto& use_inst = phase.insts[u.instIdx];
+    if (info.fused_def_skip[dr.inst_idx]) continue;
+    const auto& def_inst = phase.insts[dr.inst_idx];
+    const auto& use_inst = phase.insts[u.inst_idx];
     if (MaskForOperandWrite(def_inst.operands[0]) != (1u << dr.lane)) continue;
 
     const bool is_cmp_fuse =
-        u.boolOnlyUse && dr.isCmp && IsComparisonOpcode(def_inst.opcode) && dr.bank == StorageBank::Bool;
+        u.bool_only_use && dr.is_cmp && IsComparisonOpcode(def_inst.opcode) && dr.bank == StorageBank::BOOL;
     const bool is_alu_fuse =
-        !is_cmp_fuse && (mode == Mode::Readable) && IsFoldableAluOpcode(def_inst.opcode) && def_inst.preciseMask == 0 && def_inst.operands[0].minPrecision == dxbc::MinPrecision::Default && !(use_inst.opcode == dxbc::Opcode::Mov && use_inst.numOperands > 0 && use_inst.operands[0].type == dxbc::OperandType::IndexableTemp);
+        !is_cmp_fuse && (mode == Mode::READABLE) && IsFoldableAluOpcode(def_inst.opcode) && def_inst.precise_mask == 0 && def_inst.operands[0].min_precision == dxbc::MinPrecision::DEFAULT && !(use_inst.opcode == dxbc::Opcode::MOV && use_inst.num_operands > 0 && use_inst.operands[0].type == dxbc::OperandType::INDEXABLE_TEMP);
 
     if (!is_cmp_fuse && !is_alu_fuse) continue;
     if (is_alu_fuse) {
       bool any_min_prec = false;
-      for (uint32_t si = 1; si < def_inst.numOperands; ++si) {
-        if (def_inst.operands[si].minPrecision != dxbc::MinPrecision::Default) {
+      for (uint32_t si = 1; si < def_inst.num_operands; ++si) {
+        if (def_inst.operands[si].min_precision != dxbc::MinPrecision::DEFAULT) {
           any_min_prec = true;
           break;
         }
@@ -169,23 +169,23 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
       if (any_min_prec) continue;
       if (WouldReassociateOrContractFp(def_inst.opcode, use_inst.opcode)) continue;
       if (CountLaneReadsInInst(use_inst, shader, u.reg, u.lane) != 1) continue;
-      if (fold_depth[dr.instIdx] >= 2) continue;
-      const StorageBank u_bank = info.GetUseBank(u.instIdx, u.opIdx, u.lane);
+      if (fold_depth[dr.inst_idx] >= 2) continue;
+      const StorageBank u_bank = info.GetUseBank(u.inst_idx, u.op_idx, u.lane);
       if (dr.bank != u_bank) continue;
     } else {
-      if (info.instHasFusedUse[dr.instIdx]) continue;
+      if (info.inst_has_fused_use[dr.inst_idx]) continue;
     }
 
-    if (HasInterveningClobber(phase, info, shader, dr.instIdx, u.instIdx,
-                              dr.instIdx)) {
+    if (HasInterveningClobber(phase, info, shader, dr.inst_idx, u.inst_idx,
+                              dr.inst_idx)) {
       continue;
     }
 
-    info.fusedDefSkip[dr.instIdx] = 1;
-    info.instHasFusedUse[u.instIdx] = 1;
-    info.fusedUseToDef[FuseKey(u.instIdx, u.opIdx, u.lane)] = dr.instIdx;
-    const uint8_t new_depth = static_cast<uint8_t>(fold_depth[dr.instIdx] + 1);
-    if (new_depth > fold_depth[u.instIdx]) fold_depth[u.instIdx] = new_depth;
+    info.fused_def_skip[dr.inst_idx] = 1;
+    info.inst_has_fused_use[u.inst_idx] = 1;
+    info.fused_use_to_def[FuseKey(u.inst_idx, u.op_idx, u.lane)] = dr.inst_idx;
+    const uint8_t new_depth = static_cast<uint8_t>(fold_depth[dr.inst_idx] + 1);
+    if (new_depth > fold_depth[u.inst_idx]) fold_depth[u.inst_idx] = new_depth;
   }
 }
 
@@ -201,17 +201,17 @@ bool IsSubnormalOrRawIntBits(uint32_t bits) {
 bool IsComparisonOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   switch (op) {
-    case Op::Eq:
-    case Op::Ne:
-    case Op::Ge:
-    case Op::Lt:
-    case Op::IEq:
-    case Op::INe:
-    case Op::IGe:
-    case Op::ILt:
-    case Op::UGe:
-    case Op::ULt:
-    case Op::CheckAccessFullyMapped:
+    case Op::EQ:
+    case Op::NE:
+    case Op::GE:
+    case Op::LT:
+    case Op::I_EQ:
+    case Op::I_NE:
+    case Op::I_GE:
+    case Op::I_LT:
+    case Op::U_GE:
+    case Op::U_LT:
+    case Op::CHECK_ACCESS_FULLY_MAPPED:
       return true;
     default:
       return false;
@@ -221,39 +221,39 @@ bool IsComparisonOpcode(dxbc::Opcode op) {
 bool IsFoldableAluOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   switch (op) {
-    case Op::Add:
-    case Op::Mul:
-    case Op::Div:
-    case Op::Min:
-    case Op::Max:
-    case Op::Rcp:
-    case Op::Rsq:
-    case Op::Sqrt:
-    case Op::Exp:
-    case Op::Log:
-    case Op::Frc:
-    case Op::RoundNe:
-    case Op::RoundNi:
-    case Op::RoundPi:
-    case Op::RoundZ:
-    case Op::IAdd:
-    case Op::INeg:
-    case Op::And:
-    case Op::Or:
-    case Op::Xor:
-    case Op::Not:
-    case Op::IShl:
-    case Op::UShr:
-    case Op::IShr:
-    case Op::ItoF:
-    case Op::UtoF:
-    case Op::FtoI:
-    case Op::FtoU:
-    case Op::F16toF32:
-    case Op::F32toF16:
-    case Op::Dp2:
-    case Op::Dp3:
-    case Op::Dp4:
+    case Op::ADD:
+    case Op::MUL:
+    case Op::DIV:
+    case Op::MIN:
+    case Op::MAX:
+    case Op::RCP:
+    case Op::RSQ:
+    case Op::SQRT:
+    case Op::EXP:
+    case Op::LOG:
+    case Op::FRC:
+    case Op::ROUND_NE:
+    case Op::ROUND_NI:
+    case Op::ROUND_PI:
+    case Op::ROUND_Z:
+    case Op::I_ADD:
+    case Op::I_NEG:
+    case Op::AND:
+    case Op::OR:
+    case Op::XOR:
+    case Op::NOT:
+    case Op::I_SHL:
+    case Op::U_SHR:
+    case Op::I_SHR:
+    case Op::ITO_F:
+    case Op::UTO_F:
+    case Op::FTO_I:
+    case Op::FTO_U:
+    case Op::F16TO_F32:
+    case Op::F32TO_F16:
+    case Op::DP2:
+    case Op::DP3:
+    case Op::DP4:
       return true;
     default:
       return false;

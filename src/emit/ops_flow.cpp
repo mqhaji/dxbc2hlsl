@@ -9,61 +9,61 @@ namespace {
 
 std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
                            EmitContext& ctx, bool invert = false) {
-  const bool test_non_zero = invert ? !inst.testNonZero : inst.testNonZero;
-  if (ctx.mode == Mode::Readable && !test_non_zero && inst.operands[0].type == dxbc::OperandType::Temp) {
+  const bool test_non_zero = invert ? !inst.test_non_zero : inst.test_non_zero;
+  if (ctx.mode == Mode::READABLE && !test_non_zero && inst.operands[0].type == dxbc::OperandType::TEMP) {
     const uint8_t sl = inst.operands[0].SourceLane(0);
     const int32_t fused = ctx.PhaseTypes().GetFusedDefInst(inst_idx, 0, sl);
     if (fused >= 0) {
-      const auto& def_inst = ctx.shader.phases[ctx.phaseIdx].insts[fused];
+      const auto& def_inst = ctx.shader.phases[ctx.phase_idx].insts[fused];
       // ONLY invert integer comparisons (never float comparisons, due to NaN!).
       const char* inv_op = nullptr;
-      ValueType cmp_type = ValueType::Sint32;
+      ValueType cmp_type = ValueType::SINT32;
       switch (def_inst.opcode) {
-        case dxbc::Opcode::IEq:
+        case dxbc::Opcode::I_EQ:
           inv_op = "!=";
-          cmp_type = ValueType::Sint32;
+          cmp_type = ValueType::SINT32;
           break;
-        case dxbc::Opcode::INe:
+        case dxbc::Opcode::I_NE:
           inv_op = "==";
-          cmp_type = ValueType::Sint32;
+          cmp_type = ValueType::SINT32;
           break;
-        case dxbc::Opcode::ILt:
+        case dxbc::Opcode::I_LT:
           inv_op = ">=";
-          cmp_type = ValueType::Sint32;
+          cmp_type = ValueType::SINT32;
           break;
-        case dxbc::Opcode::IGe:
+        case dxbc::Opcode::I_GE:
           inv_op = "<";
-          cmp_type = ValueType::Sint32;
+          cmp_type = ValueType::SINT32;
           break;
-        case dxbc::Opcode::ULt:
+        case dxbc::Opcode::U_LT:
           inv_op = ">=";
-          cmp_type = ValueType::Uint32;
+          cmp_type = ValueType::UINT32;
           break;
-        case dxbc::Opcode::UGe:
+        case dxbc::Opcode::U_GE:
           inv_op = "<";
-          cmp_type = ValueType::Uint32;
+          cmp_type = ValueType::UINT32;
           break;
         default: break;
       }
       if (inv_op) {
         const uint8_t dst_lane = static_cast<uint8_t>(
-            (def_inst.operands[0].writeMask & 1)   ? 0
-            : (def_inst.operands[0].writeMask & 2) ? 1
-            : (def_inst.operands[0].writeMask & 4) ? 2
-                                                   : 3);
+            (def_inst.operands[0].write_mask & 1)   ? 0
+            : (def_inst.operands[0].write_mask & 2) ? 1
+            : (def_inst.operands[0].write_mask & 4) ? 2
+                                                    : 3);
         const auto lhs =
             ReadOperandLane(def_inst.operands[1], dst_lane, cmp_type,
                             static_cast<uint32_t>(fused), 1, ctx);
         const auto rhs =
             ReadOperandLane(def_inst.operands[2], dst_lane, cmp_type,
                             static_cast<uint32_t>(fused), 2, ctx);
-        return WrapForPrec(lhs, ExprPrec::AddSub, ctx.mode) + " " + inv_op + " " + WrapForPrec(rhs, ExprPrec::AddSub, ctx.mode);
+        return WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + inv_op + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode);
       }
     }
   }
   const auto cond =
-      ReadOperandLane(inst.operands[0], 0, ValueType::Bool, inst_idx, 0, ctx);
-  if (ctx.mode == Mode::Readable) {
+      ReadOperandLane(inst.operands[0], 0, ValueType::BOOL, inst_idx, 0, ctx);
+  if (ctx.mode == Mode::READABLE) {
     const std::string inner = StripOuterBalancedParens(cond.code, ctx.mode);
     if (test_non_zero) return inner;
     // Flip simple (x != 0u) -> x == 0u or (x != 0) -> x == 0 safely.
@@ -85,15 +85,15 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
 }
 
 void EmitReturnStmt(EmitContext& ctx) {
-  if (ctx.hullPhaseBreakOnRet) {
-    ctx.Line(ctx.hullPhaseIsLoop ? "continue;" : "break;");
+  if (ctx.hull_phase_break_on_ret) {
+    ctx.Line(ctx.hull_phase_is_loop ? "continue;" : "break;");
     return;
   }
-  if (ctx.inSubroutine) {
+  if (ctx.in_subroutine) {
     ctx.Line("return;");
-  } else if (ctx.singleReturnOutput) {
-    ctx.Line("return " + ctx.sigs.outputs[0].fieldName + ";");
-  } else if (ctx.returnsStruct) {
+  } else if (ctx.single_return_output) {
+    ctx.Line("return " + ctx.sigs.outputs[0].field_name + ";");
+  } else if (ctx.returns_struct) {
     ctx.Line("return o;");
   } else {
     ctx.Line("return;");
@@ -106,15 +106,15 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                   EmitContext& ctx) {
   using Op = dxbc::Opcode;
   switch (inst.opcode) {
-    case Op::Nop:
+    case Op::NOP:
       return true;
-    case Op::If:
-      if (inst_idx < ctx.isElseIfHead.size() && ctx.isElseIfHead[inst_idx] == 2) {
+    case Op::IF:
+      if (inst_idx < ctx.is_else_if_head.size() && ctx.is_else_if_head[inst_idx] == 2) {
         if (ctx.indent > 1) ctx.indent--;
         ctx.Line("} else if (" + FormatBoolCond(inst, inst_idx, ctx) + ") {");
         ctx.indent++;
-      } else if (auto mit = ctx.mergedIfConds.find(inst_idx);
-                 mit != ctx.mergedIfConds.end()) {
+      } else if (auto mit = ctx.merged_if_conds.find(inst_idx);
+                 mit != ctx.merged_if_conds.end()) {
         auto wrap_if_needed = [](const std::string& c) -> std::string {
           if (c.find("||") != std::string::npos || c.find('?') != std::string::npos) {
             return "(" + c + ")";
@@ -122,7 +122,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           return c;
         };
         std::string cond = wrap_if_needed(FormatBoolCond(inst, inst_idx, ctx));
-        const auto& insts = ctx.shader.phases[ctx.phaseIdx].insts;
+        const auto& insts = ctx.shader.phases[ctx.phase_idx].insts;
         for (uint32_t sub_idx : mit->second) {
           cond += " && " + wrap_if_needed(FormatBoolCond(insts[sub_idx], sub_idx, ctx));
         }
@@ -133,111 +133,111 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         ctx.indent++;
       }
       return true;
-    case Op::Else:
-      if (inst_idx < ctx.isElseIfHead.size() && ctx.isElseIfHead[inst_idx] == 1) {
+    case Op::ELSE:
+      if (inst_idx < ctx.is_else_if_head.size() && ctx.is_else_if_head[inst_idx] == 1) {
         return true;
       }
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("} else {");
       ctx.indent++;
       return true;
-    case Op::EndIf:
-      if (inst_idx < ctx.skipEndIf.size() && ctx.skipEndIf[inst_idx] != 0) {
+    case Op::END_IF:
+      if (inst_idx < ctx.skip_end_if.size() && ctx.skip_end_if[inst_idx] != 0) {
         return true;
       }
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("}");
       return true;
-    case Op::Loop:
+    case Op::LOOP:
       ctx.Line("[loop]");
-      if (auto fit = ctx.loopForHeader.find(inst_idx);
-          fit != ctx.loopForHeader.end()) {
+      if (auto fit = ctx.loop_for_header.find(inst_idx);
+          fit != ctx.loop_for_header.end()) {
         ctx.Line(fit->second);
-      } else if (inst_idx < ctx.loopHeaderBreak.size() && ctx.loopHeaderBreak[inst_idx] >= 0) {
-        const uint32_t bc_idx = static_cast<uint32_t>(ctx.loopHeaderBreak[inst_idx]);
-        const auto& bc_inst = ctx.shader.phases[ctx.phaseIdx].insts[bc_idx];
+      } else if (inst_idx < ctx.loop_header_break.size() && ctx.loop_header_break[inst_idx] >= 0) {
+        const uint32_t bc_idx = static_cast<uint32_t>(ctx.loop_header_break[inst_idx]);
+        const auto& bc_inst = ctx.shader.phases[ctx.phase_idx].insts[bc_idx];
         ctx.Line("while (" + FormatBoolCond(bc_inst, bc_idx, ctx, true) + ") {");
       } else {
         ctx.Line("while (true) {");
       }
       ctx.indent++;
       return true;
-    case Op::EndLoop:
+    case Op::END_LOOP:
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("}");
       return true;
-    case Op::Break:
+    case Op::BREAK:
       ctx.Line("break;");
       return true;
-    case Op::BreakC:
+    case Op::BREAK_C:
       ctx.Line("if (" + FormatBoolCond(inst, inst_idx, ctx) + ") break;");
       return true;
-    case Op::Continue:
+    case Op::CONTINUE:
       ctx.Line("continue;");
       return true;
-    case Op::ContinueC:
+    case Op::CONTINUE_C:
       ctx.Line("if (" + FormatBoolCond(inst, inst_idx, ctx) + ") continue;");
       return true;
-    case Op::Switch: {
+    case Op::SWITCH: {
       const auto sel =
-          ReadOperandLane(inst.operands[0], 0, ValueType::Uint32, inst_idx, 0, ctx);
+          ReadOperandLane(inst.operands[0], 0, ValueType::UINT32, inst_idx, 0, ctx);
       ctx.Line("switch (" + sel.code + ") {");
       ctx.indent += 2;
       return true;
     }
-    case Op::Case: {
+    case Op::CASE: {
       const uint32_t val = inst.operands[0].imm32[0];
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("case " + FormatUint32(val) + ":");
       ctx.indent++;
       return true;
     }
-    case Op::Default:
+    case Op::DEFAULT:
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("default:");
       ctx.indent++;
       return true;
-    case Op::EndSwitch:
+    case Op::END_SWITCH:
       ctx.indent = (ctx.indent >= 2 ? ctx.indent - 2 : 0);
       ctx.Line("}");
       return true;
-    case Op::Discard:
+    case Op::DISCARD:
       ctx.Line("if (" + FormatBoolCond(inst, inst_idx, ctx) + ") discard;");
       return true;
-    case Op::Ret:
+    case Op::RET:
       EmitReturnStmt(ctx);
       return true;
-    case Op::RetC:
+    case Op::RET_C:
       ctx.Line("if (" + FormatBoolCond(inst, inst_idx, ctx) + ") {");
       ctx.indent++;
       EmitReturnStmt(ctx);
       ctx.indent--;
       ctx.Line("}");
       return true;
-    case Op::Call:
+    case Op::CALL:
       ctx.Line("sub_l" + std::to_string(inst.operands[0].Reg()) + "();");
       return true;
-    case Op::CallC:
+    case Op::CALL_C:
       ctx.Line("if (" + FormatBoolCond(inst, inst_idx, ctx) + ") sub_l" + std::to_string(inst.operands[1].Reg()) + "();");
       return true;
-    case Op::InterfaceCall: {
+    case Op::INTERFACE_CALL: {
       const auto& op = inst.operands[0];
       const uint32_t fp_id = op.Reg();
-      const auto it = ctx.ifaceArraySizes.find(fp_id);
-      const uint32_t arr_size = it != ctx.ifaceArraySizes.end() ? it->second : 1u;
+      const auto it = ctx.iface_array_sizes.find(fp_id);
+      const uint32_t arr_size = it != ctx.iface_array_sizes.end() ? it->second : 1u;
       if (arr_size <= 1u) {
-        ctx.Line("fp" + std::to_string(fp_id) + ".m" + std::to_string(inst.funcIndex) + "();");
+        ctx.Line("fp" + std::to_string(fp_id) + ".m" + std::to_string(inst.func_index) + "();");
       } else {
         std::string idx_code = "0u";
-        if (op.indexDims >= 2) {
+        if (op.index_dims >= 2) {
           const auto& idx = op.indices[1];
-          if (idx.rep == dxbc::IndexRep::Imm32) {
+          if (idx.rep == dxbc::IndexRep::IMM32) {
             idx_code = std::to_string(idx.imm) + "u";
-          } else if (idx.relOperandIdx < 0 || static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
+          } else if (idx.rel_operand_idx < 0 || static_cast<size_t>(idx.rel_operand_idx) >= ctx.shader.relative_operands.size()) {
             idx_code = "0u";
           } else {
-            const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
-            if (rel.type == dxbc::OperandType::Temp) {
+            const auto& rel = ctx.shader.relative_operands[idx.rel_operand_idx];
+            if (rel.type == dxbc::OperandType::TEMP) {
               const uint8_t lane = rel.SourceLane(0);
               const StorageBank bank =
                   ctx.PhaseTypes().GetRelUseBank(inst_idx, 0, 1, lane);
@@ -248,42 +248,42 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                            false,
                            {},
                            false};
-              idx_code = Coerce(te, ValueType::Uint32, ctx).code;
+              idx_code = Coerce(te, ValueType::UINT32, ctx).code;
             } else {
               idx_code =
-                  ReadOperandLane(rel, 0, ValueType::Uint32, inst_idx, 0, ctx)
+                  ReadOperandLane(rel, 0, ValueType::UINT32, inst_idx, 0, ctx)
                       .code;
             }
-            if (idx.rep == dxbc::IndexRep::Imm32PlusRelative && idx.imm != 0) {
+            if (idx.rep == dxbc::IndexRep::IMM32_PLUS_RELATIVE && idx.imm != 0) {
               idx_code = "(" + idx_code + " + " + std::to_string(idx.imm) + "u)";
             }
           }
         }
-        ctx.Line("fp" + std::to_string(fp_id) + "[" + idx_code + "].m" + std::to_string(inst.funcIndex) + "();");
+        ctx.Line("fp" + std::to_string(fp_id) + "[" + idx_code + "].m" + std::to_string(inst.func_index) + "();");
       }
       return true;
     }
-    case Op::Emit:
+    case Op::EMIT:
       EmitGsStreamEmit(0, ctx);
       return true;
-    case Op::Cut:
+    case Op::CUT:
       EmitGsStreamCut(0, ctx);
       return true;
-    case Op::EmitThenCut:
+    case Op::EMIT_THEN_CUT:
       EmitGsStreamEmit(0, ctx);
       EmitGsStreamCut(0, ctx);
       return true;
-    case Op::EmitStream:
+    case Op::EMIT_STREAM:
       EmitGsStreamEmit(inst.operands[0].Reg(), ctx);
       return true;
-    case Op::CutStream:
+    case Op::CUT_STREAM:
       EmitGsStreamCut(inst.operands[0].Reg(), ctx);
       return true;
-    case Op::EmitThenCutStream:
+    case Op::EMIT_THEN_CUT_STREAM:
       EmitGsStreamEmit(inst.operands[0].Reg(), ctx);
       EmitGsStreamCut(inst.operands[0].Reg(), ctx);
       return true;
-    case Op::Abort:
+    case Op::ABORT:
       ctx.Line("/* abort */");
       return true;
     default:

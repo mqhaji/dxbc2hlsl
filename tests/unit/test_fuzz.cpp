@@ -30,11 +30,11 @@ void WriteU32(std::vector<uint8_t>& buf, size_t off, uint32_t v) {
 
 void ExerciseAllApis(const std::vector<uint8_t>& buf) {
   Options opts_r;
-  opts_r.mode = Mode::Readable;
+  opts_r.mode = Mode::READABLE;
   (void)dxbc2hlsl::Decompile(buf, opts_r);
 
   Options opts_e;
-  opts_e.mode = Mode::Exact;
+  opts_e.mode = Mode::EXACT;
   (void)dxbc2hlsl::Decompile(buf, opts_e);
 
   (void)dxbc2hlsl::Inspect(buf);
@@ -109,7 +109,7 @@ void TestFuzzDecoderAndCAbi() {
     WriteU32(rdef, 8, 0x7FFFFFFFu);  // resCount
     WriteU32(rdef, 12, 28u);
     WriteU32(rdef, 16, 0x0501u);
-    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_RDEF, rdef));
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_RDEF, rdef));
 
     // Self-referential struct type (depth cap must stop recursion cleanly).
     std::vector<uint8_t> cyc(160, 0);
@@ -127,7 +127,7 @@ void TestFuzzDecoderAndCAbi() {
     WriteU32(cyc, 104, 108u);
     // member[0] at 108 (12 bytes): typeOff=92 (cycle!)
     WriteU32(cyc, 112, 92u);
-    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_RDEF, cyc));
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_RDEF, cyc));
   }
 
   // Huge SDBG counts & offsets.
@@ -137,7 +137,7 @@ void TestFuzzDecoderAndCAbi() {
     WriteU32(sdbg, 5u * 4u, 0x7FFFFFFFu);  // numFiles
     WriteU32(sdbg, 6u * 4u, 0u);
     WriteU32(sdbg, 20u * 4u, 16u);
-    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_SDBG, sdbg));
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SDBG, sdbg));
   }
 
   // Malformed SHEX with huge tempCount / indexable temp / invalid opcodes.
@@ -149,7 +149,7 @@ void TestFuzzDecoderAndCAbi() {
     WriteU32(shex, 12, 0x00100000u);
     WriteU32(shex, 16, 0xFFFFFFFFu);
     WriteU32(shex, 20, 0xFFFFFFFFu);
-    ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_SHEX, shex));
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SHEX, shex));
   }
 
   // 3. Deterministic random bit-flips & dword corruptions (1,200 cases).

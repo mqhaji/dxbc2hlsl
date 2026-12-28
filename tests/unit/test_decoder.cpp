@@ -45,25 +45,25 @@ void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef) {
 
   dxbc2hlsl::dxbc::DecodedShader shader;
   CHECK(dxbc2hlsl::dxbc::DecodeShader(c.shdr, shader, err));
-  CHECK(shader.stage == dxbc2hlsl::dxbc::ShaderStage::Compute);
+  CHECK(shader.stage == dxbc2hlsl::dxbc::ShaderStage::COMPUTE);
   CHECK(shader.major == 5 && shader.minor == 0);
-  CHECK(shader.tempCount == 9);
-  CHECK(shader.threadGroupSize[0] == 1);
-  CHECK(shader.threadGroupSize[1] == 1);
-  CHECK(shader.threadGroupSize[2] == 1);
+  CHECK(shader.temp_count == 9);
+  CHECK(shader.thread_group_size[0] == 1);
+  CHECK(shader.thread_group_size[1] == 1);
+  CHECK(shader.thread_group_size[2] == 1);
   CHECK(!shader.phases.empty());
 
   bool saw_u_add_c = false, saw_u_sub_b = false, saw_u_mul = false, saw_d_add = false;
   bool saw_call_c = false, saw_ret_c = false, saw_label = false;
   for (const auto& inst : shader.phases[0].insts) {
     using Op = dxbc2hlsl::dxbc::Opcode;
-    if (inst.opcode == Op::UAddC) saw_u_add_c = true;
-    if (inst.opcode == Op::USubB) saw_u_sub_b = true;
-    if (inst.opcode == Op::UMul) saw_u_mul = true;
-    if (inst.opcode == Op::DAdd) saw_d_add = true;
-    if (inst.opcode == Op::CallC) saw_call_c = true;
-    if (inst.opcode == Op::RetC) saw_ret_c = true;
-    if (inst.opcode == Op::Label) saw_label = true;
+    if (inst.opcode == Op::U_ADD_C) saw_u_add_c = true;
+    if (inst.opcode == Op::U_SUB_B) saw_u_sub_b = true;
+    if (inst.opcode == Op::U_MUL) saw_u_mul = true;
+    if (inst.opcode == Op::D_ADD) saw_d_add = true;
+    if (inst.opcode == Op::CALL_C) saw_call_c = true;
+    if (inst.opcode == Op::RET_C) saw_ret_c = true;
+    if (inst.opcode == Op::LABEL) saw_label = true;
   }
   CHECK(saw_u_add_c);
   CHECK(saw_u_sub_b);
@@ -102,16 +102,16 @@ void TestSdbgParser() {
     buf[84 + i] = static_cast<uint8_t>(payload[i]);
   }
   DebugInfo info;
-  CHECK(ParseDebugInfo(buf, kFourCC_SDBG, info));
+  CHECK(ParseDebugInfo(buf, FOURCC_SDBG, info));
   CHECK(info.valid);
-  CHECK(info.sourceFile == "shaders/test_post.hlsl");
-  CHECK(info.compilerInfo == comp);
-  CHECK(info.entryPoint == entry);
+  CHECK(info.source_file == "shaders/test_post.hlsl");
+  CHECK(info.compiler_info == comp);
+  CHECK(info.entry_point == entry);
   CHECK(info.profile == prof);
 
   // Truncated / malformed SDBG fails safely without crashing.
   std::vector<uint8_t> small(12, 0);
-  CHECK(!ParseDebugInfo(small, kFourCC_SDBG, info));
+  CHECK(!ParseDebugInfo(small, FOURCC_SDBG, info));
   CHECK(!info.valid);
 }
 
@@ -140,14 +140,14 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   std::copy(fsrc.begin(), fsrc.end(), chunk.begin() + 100 + fname.size());
 
   std::vector<dxbc::DebugSourceChunkFile> extracted;
-  CHECK(dxbc::ExtractSdbgSources(chunk, dxbc::kFourCC_SDBG, extracted));
+  CHECK(dxbc::ExtractSdbgSources(chunk, dxbc::FOURCC_SDBG, extracted));
   CHECK(extracted.size() == 1);
   CHECK(extracted[0].filename == fname);
   CHECK(extracted[0].content == fsrc);
 
   // Out-of-bounds srcLen must be rejected cleanly.
   put_u32(84u + 12u, 999999u);
-  CHECK(!dxbc::ExtractSdbgSources(chunk, dxbc::kFourCC_SDBG, extracted));
+  CHECK(!dxbc::ExtractSdbgSources(chunk, dxbc::FOURCC_SDBG, extracted));
   CHECK(extracted.empty());
 
   // 2. Inspect() and C ABI on asm_edge_ops fixture.
@@ -162,9 +162,9 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   const auto info = Inspect(bytes);
   CHECK(info.ok);
   CHECK(info.stage == "cs");
-  CHECK(info.targetProfile == "cs_5_0");
-  CHECK(info.instructionCount > 0);
-  CHECK(info.hasRdef);
+  CHECK(info.target_profile == "cs_5_0");
+  CHECK(info.instruction_count > 0);
+  CHECK(info.has_rdef);
 
   dxbc2hlsl_options_t copts = dxbc2hlsl_default_options();
   CHECK(copts.mode == DXBC2HLSL_MODE_READABLE);

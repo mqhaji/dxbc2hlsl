@@ -17,201 +17,201 @@
 namespace dxbc2hlsl::analysis {
 
 enum class ValueType : uint8_t {
-  Unknown = 0,
-  Float32,
-  Uint32,
-  Sint32,
-  Bool,
-  Double64,
-  Min16Float,
-  Min16Int,
-  Min16Uint,
+  UNKNOWN = 0,
+  FLOAT32,
+  UINT32,
+  SINT32,
+  BOOL,
+  DOUBLE64,
+  MIN16_FLOAT,
+  MIN16_INT,
+  MIN16_UINT,
 };
 
 struct CBufferMemberRef {
   const dxbc::ReflectionVar* var = nullptr;
   const dxbc::ReflectionVarType* type = nullptr;
   std::string expr;  // e.g. "scale", "transforms[0]", "bFlag"
-  uint32_t byteOffset = 0;
-  ValueType baseType = ValueType::Float32;
+  uint32_t byte_offset = 0;
+  ValueType base_type = ValueType::FLOAT32;
   uint16_t rows = 1;
   uint16_t cols = 1;
   uint16_t elements = 0;
-  bool isRowMajor = false;
-  bool isColMajor = false;
-  bool isBool = false;
-  bool isMatrix = false;
+  bool is_row_major = false;
+  bool is_col_major = false;
+  bool is_bool = false;
+  bool is_matrix = false;
 };
 
 struct NamedCBufferVar {
   std::string name;
-  uint32_t startOffset = 0;
-  ValueType type = ValueType::Float32;
+  uint32_t start_offset = 0;
+  ValueType type = ValueType::FLOAT32;
   uint8_t cols = 1;
-  uint16_t arrayLen = 0;  // 0 = scalar/vector; >0 = T name[arrayLen] (16-byte stride)
+  uint16_t array_len = 0;  // 0 = scalar/vector; >0 = T name[arrayLen] (16-byte stride)
 };
 
 struct HoistedCBufferStruct {
-  std::string typeName;
+  std::string type_name;
   std::vector<NamedCBufferVar> fields;
 };
 
 struct CBufferDeclItem {
-  bool isStruct = false;
-  std::string structTypeName;
-  std::string varName;
-  uint32_t startOffset = 0;
-  ValueType type = ValueType::Float32;
+  bool is_struct = false;
+  std::string struct_type_name;
+  std::string var_name;
+  uint32_t start_offset = 0;
+  ValueType type = ValueType::FLOAT32;
   uint8_t cols = 1;
-  uint16_t arrayLen = 0;
+  uint16_t array_len = 0;
 };
 
 struct CBufferLayout {
-  uint32_t rangeId = 0;   // register slot in SM4/5, rangeId in SM5.1
-  uint32_t bindSlot = 0;  // register(bN)
-  uint32_t space = 0;     // spaceN
-  uint32_t lowerBound = 0;
-  uint32_t upperBound = 0;
-  uint32_t vec4Size = 0;
+  uint32_t range_id = 0;   // register slot in SM4/5, rangeId in SM5.1
+  uint32_t bind_slot = 0;  // register(bN)
+  uint32_t space = 0;      // spaceN
+  uint32_t lower_bound = 0;
+  uint32_t upper_bound = 0;
+  uint32_t vec4_size = 0;
   std::string name;
-  std::string declBufferName;  // cbuffer block name (drops _cb when collision-free)
+  std::string decl_buffer_name;  // cbuffer block name (drops _cb when collision-free)
   const dxbc::ReflectionCBuffer* rdef = nullptr;
-  bool useRawArray = true;  // safe fallback for stripped / heterogeneous dynamic indexing
-  bool hasDynamicIndex = false;
-  bool canUseNamedMembers = false;
-  std::vector<NamedCBufferVar> namedVars;
-  std::vector<CBufferDeclItem> declItems;
-  std::vector<uint32_t> boolOffsets;  // byte offsets of bool members (emit raw uint if read as bits)
+  bool use_raw_array = true;  // safe fallback for stripped / heterogeneous dynamic indexing
+  bool has_dynamic_index = false;
+  bool can_use_named_members = false;
+  std::vector<NamedCBufferVar> named_vars;
+  std::vector<CBufferDeclItem> decl_items;
+  std::vector<uint32_t> bool_offsets;  // byte offsets of bool members (emit raw uint if read as bits)
 
-  const NamedCBufferVar* FindNamedVarAt(uint32_t byteOffset,
-                                        uint32_t& outElemIdx,
-                                        uint8_t& outLocalLane) const;
+  const NamedCBufferVar* FindNamedVarAt(uint32_t byte_offset,
+                                        uint32_t& out_elem_idx,
+                                        uint8_t& out_local_lane) const;
 };
 
 struct SrvLayout {
-  uint32_t rangeId = 0;
-  uint32_t bindSlot = 0;
+  uint32_t range_id = 0;
+  uint32_t bind_slot = 0;
   uint32_t space = 0;
-  uint32_t upperBound = 0;
+  uint32_t upper_bound = 0;
   std::string name;
-  dxbc::ResourceDim dim = dxbc::ResourceDim::Unknown;
-  dxbc::ReturnType returnType = dxbc::ReturnType::Float;
-  uint32_t sampleCount = 0;
+  dxbc::ResourceDim dim = dxbc::ResourceDim::UNKNOWN;
+  dxbc::ReturnType return_type = dxbc::ReturnType::FLOAT;
+  uint32_t sample_count = 0;
   uint32_t stride = 0;
-  bool isStructured = false;
-  bool isRaw = false;
-  bool isShadow = false;
-  std::string elemTypeName;
-  const dxbc::ReflectionCBuffer* rdefStruct = nullptr;
+  bool is_structured = false;
+  bool is_raw = false;
+  bool is_shadow = false;
+  std::string elem_type_name;
+  const dxbc::ReflectionCBuffer* rdef_struct = nullptr;
 };
 
 struct UavLayout {
-  uint32_t rangeId = 0;
-  uint32_t bindSlot = 0;
+  uint32_t range_id = 0;
+  uint32_t bind_slot = 0;
   uint32_t space = 0;
-  uint32_t upperBound = 0;
+  uint32_t upper_bound = 0;
   std::string name;
-  dxbc::ResourceDim dim = dxbc::ResourceDim::Unknown;
-  dxbc::ReturnType returnType = dxbc::ReturnType::Float;
+  dxbc::ResourceDim dim = dxbc::ResourceDim::UNKNOWN;
+  dxbc::ReturnType return_type = dxbc::ReturnType::FLOAT;
   uint32_t stride = 0;
-  bool isStructured = false;
-  bool isRaw = false;
-  bool hasCounter = false;
-  bool isAppend = false;
-  bool isConsume = false;
-  bool globallyCoherent = false;
-  bool isRov = false;
-  bool isScalar = false;               // true if targeted by Atomic*/ImmAtomic* on typed UAV
-  bool hasSignedAtomic = false;        // true if targeted by imin/imax atomic
-  std::vector<bool> signedDwordSlots;  // per-dword slot for structured UAVs
-  std::string elemTypeName;
-  const dxbc::ReflectionCBuffer* rdefStruct = nullptr;
+  bool is_structured = false;
+  bool is_raw = false;
+  bool has_counter = false;
+  bool is_append = false;
+  bool is_consume = false;
+  bool globally_coherent = false;
+  bool is_rov = false;
+  bool is_scalar = false;                // true if targeted by Atomic*/ImmAtomic* on typed UAV
+  bool has_signed_atomic = false;        // true if targeted by imin/imax atomic
+  std::vector<bool> signed_dword_slots;  // per-dword slot for structured UAVs
+  std::string elem_type_name;
+  const dxbc::ReflectionCBuffer* rdef_struct = nullptr;
 };
 
 struct SamplerLayout {
-  uint32_t rangeId = 0;
-  uint32_t bindSlot = 0;
+  uint32_t range_id = 0;
+  uint32_t bind_slot = 0;
   uint32_t space = 0;
-  uint32_t upperBound = 0;
+  uint32_t upper_bound = 0;
   std::string name;
-  dxbc::SamplerMode mode = dxbc::SamplerMode::Default;
+  dxbc::SamplerMode mode = dxbc::SamplerMode::DEFAULT;
 };
 
 enum class TgsmMode : uint8_t {
-  RawUintArray = 0,
-  RawSintArray,
-  RawMixedStruct,
-  StructUintArray,
-  StructTypedFields,
+  RAW_UINT_ARRAY = 0,
+  RAW_SINT_ARRAY,
+  RAW_MIXED_STRUCT,
+  STRUCT_UINT_ARRAY,
+  STRUCT_TYPED_FIELDS,
 };
 
 struct TgsmLayout {
   uint32_t reg = 0;
   std::string name;
-  bool isStructured = false;
+  bool is_structured = false;
   uint32_t stride = 4;
   uint32_t count = 1;
-  bool hasSignedAtomic = false;
-  bool hasUnsignedMinMax = false;
-  TgsmMode mode = TgsmMode::RawUintArray;
-  std::vector<bool> signedDwordSlots;
+  bool has_signed_atomic = false;
+  bool has_unsigned_min_max = false;
+  TgsmMode mode = TgsmMode::RAW_UINT_ARRAY;
+  std::vector<bool> signed_dword_slots;
 };
 
 struct IndexableTempLayout {
-  size_t phaseIdx = 0;
+  size_t phase_idx = 0;
   uint32_t reg = 0;
   uint32_t count = 0;
   uint32_t components = 4;
-  ValueType storageType = ValueType::Float32;
+  ValueType storage_type = ValueType::FLOAT32;
 };
 
 struct ShaderLayout {
   std::vector<CBufferLayout> cbuffers;
-  std::vector<HoistedCBufferStruct> hoistedCBufferStructs;
+  std::vector<HoistedCBufferStruct> hoisted_c_buffer_structs;
   std::vector<SrvLayout> srvs;
   std::vector<UavLayout> uavs;
   std::vector<SamplerLayout> samplers;
   std::vector<TgsmLayout> tgsm;
-  std::vector<IndexableTempLayout> indexableTemps;
-  std::array<int32_t, 64> cbufferIdx;
-  std::array<int32_t, 64> srvIdx;
-  std::array<int32_t, 64> uavIdx;
-  std::array<int32_t, 64> samplerIdx;
-  ValueType icbStorageType = ValueType::Float32;
+  std::vector<IndexableTempLayout> indexable_temps;
+  std::array<int32_t, 64> cbuffer_idx;
+  std::array<int32_t, 64> srv_idx;
+  std::array<int32_t, 64> uav_idx;
+  std::array<int32_t, 64> sampler_idx;
+  ValueType icb_storage_type = ValueType::FLOAT32;
   ShaderLayout() {
-    cbufferIdx.fill(-1);
-    srvIdx.fill(-1);
-    uavIdx.fill(-1);
-    samplerIdx.fill(-1);
+    cbuffer_idx.fill(-1);
+    srv_idx.fill(-1);
+    uav_idx.fill(-1);
+    sampler_idx.fill(-1);
   }
   // Known constant byte offsets for atomic/structured instruction operands.
   // Key = (phaseIdx << 32) | (instIdx << 4) | (opIdx << 2) | (lane & 3)
-  std::unordered_map<uint64_t, uint32_t> constAddrOffsets;
+  std::unordered_map<uint64_t, uint32_t> const_addr_offsets;
 
-  bool TryGetConstAddrOffset(size_t phaseIdx, uint32_t instIdx, uint32_t opIdx,
-                             uint8_t lane, uint32_t& outByteOff) const;
+  bool TryGetConstAddrOffset(size_t phase_idx, uint32_t inst_idx, uint32_t op_idx,
+                             uint8_t lane, uint32_t& out_byte_off) const;
 
-  const CBufferLayout* FindCBuffer(uint32_t rangeId) const;
-  const SrvLayout* FindSrv(uint32_t rangeId) const;
-  const UavLayout* FindUav(uint32_t rangeId) const;
-  const SamplerLayout* FindSampler(uint32_t rangeId) const;
+  const CBufferLayout* FindCBuffer(uint32_t range_id) const;
+  const SrvLayout* FindSrv(uint32_t range_id) const;
+  const UavLayout* FindUav(uint32_t range_id) const;
+  const SamplerLayout* FindSampler(uint32_t range_id) const;
   const TgsmLayout* FindTgsm(uint32_t reg) const;
   const IndexableTempLayout* FindIndexableTemp(uint32_t reg,
-                                               size_t phaseIdx = 0) const;
+                                               size_t phase_idx = 0) const;
 };
 
-std::string StructTypeNameForResource(bool isUav, uint32_t rangeId);
+std::string StructTypeNameForResource(bool is_uav, uint32_t range_id);
 ValueType ReflectionScalarToValueType(dxbc::ShaderVarType t);
 bool IsValidHlslIdentifier(const std::string& name);
 
 // Looks up a reflected struct/cbuffer member covering byteOffset (for static indexing).
 bool ResolveCBufferMemberAtByteOffset(const dxbc::ReflectionCBuffer& cb,
-                                      uint32_t byteOffset,
+                                      uint32_t byte_offset,
                                       CBufferMemberRef& out);
 
 // Internal Stage 2 helpers defined in atomics.cpp / rdef_layout.cpp
 void FindBoolOffsetsRecursive(const dxbc::ReflectionVarType& t,
-                              uint32_t baseOff,
+                              uint32_t base_off,
                               std::vector<uint32_t>& out);
 void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     const dxbc::DecodedShader& shader, ShaderLayout& layout);

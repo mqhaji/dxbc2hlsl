@@ -18,13 +18,13 @@
 namespace dxbc2hlsl::analysis {
 
 enum class StorageBank : uint8_t {
-  Float32 = 0,     // rN
-  Uint32 = 1,      // rN_u
-  Sint32 = 2,      // rN_i
-  Bool = 3,        // rN_b
-  Min16Float = 4,  // rN_f16
-  Min16Int = 5,    // rN_i16
-  Min16Uint = 6,   // rN_u16
+  FLOAT32 = 0,      // rN
+  UINT32 = 1,       // rN_u
+  SINT32 = 2,       // rN_i
+  BOOL = 3,         // rN_b
+  MIN16_FLOAT = 4,  // rN_f16
+  MIN16_INT = 5,    // rN_i16
+  MIN16_UINT = 6,   // rN_u16
 };
 
 struct RegLaneKey {
@@ -36,43 +36,43 @@ struct RegLaneKey {
 };
 
 struct PhaseTypeInfo {
-  uint32_t instCount = 0;
+  uint32_t inst_count = 0;
 
   // Per-temp register -> bit mask indexed by StorageBank.
-  std::vector<uint8_t> tempBankUsed;
-  std::vector<uint8_t> tempBankPrecise;
+  std::vector<uint8_t> temp_bank_used;
+  std::vector<uint8_t> temp_bank_precise;
 
   // Flat bank tables indexed by instruction / operand / lane:
   // defBank index = (instIdx << 3) | ((dstSlot & 1u) << 2) | (lane & 3u)
-  std::vector<StorageBank> defBank;
+  std::vector<StorageBank> def_bank;
   // useBank index = (instIdx << 5) | ((opIdx & 7u) << 2) | (lane & 3u)
-  std::vector<StorageBank> useBank;
+  std::vector<StorageBank> use_bank;
 
   // Single-use comparisons (and pure ALU ops in Mode::Readable) fused into consumer.
-  std::vector<uint8_t> fusedDefSkip;
-  std::vector<uint8_t> instHasFusedUse;
-  std::unordered_map<uint64_t, uint32_t> fusedUseToDef;
+  std::vector<uint8_t> fused_def_skip;
+  std::vector<uint8_t> inst_has_fused_use;
+  std::unordered_map<uint64_t, uint32_t> fused_use_to_def;
 
   // Per-instruction flag: Op::Mad requires `precise` temp guard to avoid
   // driver/hardware FFMA reassociation against preceding mul/mad or phis.
-  std::vector<uint8_t> madNeedsPrecise;
+  std::vector<uint8_t> mad_needs_precise;
 
   // Multi-instruction bit-exact intrinsic collapses (Mode::Readable only).
-  std::vector<uint8_t> hasCollapse;
-  std::unordered_map<uint32_t, CollapsedOp> collapsedOps;
+  std::vector<uint8_t> has_collapse;
+  std::unordered_map<uint32_t, CollapsedOp> collapsed_ops;
 
   // (instIdx, opIdx, dim, srcLane) -> StorageBank for relative index operands.
-  std::unordered_map<uint64_t, StorageBank> relUseBank;
+  std::unordered_map<uint64_t, StorageBank> rel_use_bank;
 
-  bool hasSubroutines = false;
+  bool has_subroutines = false;
 
-  StorageBank GetDefBank(uint32_t instIdx, uint32_t dstSlot, uint8_t lane) const;
-  StorageBank GetUseBank(uint32_t instIdx, uint32_t opIdx, uint8_t lane) const;
-  StorageBank GetRelUseBank(uint32_t instIdx, uint32_t opIdx, uint32_t dim,
+  StorageBank GetDefBank(uint32_t inst_idx, uint32_t dst_slot, uint8_t lane) const;
+  StorageBank GetUseBank(uint32_t inst_idx, uint32_t op_idx, uint8_t lane) const;
+  StorageBank GetRelUseBank(uint32_t inst_idx, uint32_t op_idx, uint32_t dim,
                             uint8_t lane) const;
-  bool IsDefSkipped(uint32_t instIdx) const;
-  bool MadNeedsPrecise(uint32_t instIdx) const;
-  int32_t GetFusedDefInst(uint32_t instIdx, uint32_t opIdx, uint8_t lane) const;
+  bool IsDefSkipped(uint32_t inst_idx) const;
+  bool MadNeedsPrecise(uint32_t inst_idx) const;
+  int32_t GetFusedDefInst(uint32_t inst_idx, uint32_t op_idx, uint8_t lane) const;
   bool IsTempBankUsed(uint32_t reg, StorageBank bank) const;
   bool IsTempBankPrecise(uint32_t reg, StorageBank bank) const;
 };
@@ -87,6 +87,6 @@ bool IsComparisonOpcode(dxbc::Opcode op);
 ShaderTypeAnalysis AnalyzeTypes(const dxbc::DecodedShader& shader,
                                 const ShaderLayout& layout,
                                 const SignatureLayout& sigs,
-                                Mode mode = Mode::Exact);
+                                Mode mode = Mode::EXACT);
 
 }  // namespace dxbc2hlsl::analysis

@@ -15,57 +15,57 @@ namespace dxbc2hlsl::analysis {
 bool IsFoldableAluOpcode(dxbc::Opcode op);
 
 struct FusionDefInfo {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
-  uint32_t useCount = 0;
+  uint32_t inst_idx = 0;
+  uint32_t block_idx = 0;
+  uint32_t use_count = 0;
   uint8_t lane = 0;
-  bool isCmp = false;
-  StorageBank bank = StorageBank::Float32;
+  bool is_cmp = false;
+  StorageBank bank = StorageBank::FLOAT32;
 };
 
 struct FusionUseInfo {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
+  uint32_t inst_idx = 0;
+  uint32_t block_idx = 0;
   uint32_t reg = 0;
-  uint32_t singleDefId = 0;
-  uint32_t reachingDefCount = 0;
-  uint8_t opIdx = 0;
+  uint32_t single_def_id = 0;
+  uint32_t reaching_def_count = 0;
+  uint8_t op_idx = 0;
   uint8_t lane = 0;
-  bool boolOnlyUse = false;
-  bool isRelIndex = false;
+  bool bool_only_use = false;
+  bool is_rel_index = false;
 };
 
 struct TypeDefRec {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
+  uint32_t inst_idx = 0;
+  uint32_t block_idx = 0;
   uint32_t reg = 0;
-  uint32_t useCount = 0;
-  uint8_t dstSlot = 0;
+  uint32_t use_count = 0;
+  uint8_t dst_slot = 0;
   uint8_t lane = 0;
   uint8_t flags = 0;
-  bool hasRawBits = false;
-  bool isPrecise = false;
-  bool isCmp = false;
+  bool has_raw_bits = false;
+  bool is_precise = false;
+  bool is_cmp = false;
 };
 
 struct TypeUseRec {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
+  uint32_t inst_idx = 0;
+  uint32_t block_idx = 0;
   uint32_t reg = 0;
-  uint8_t opIdx = 0;
+  uint8_t op_idx = 0;
   uint8_t lane = 0;
   uint8_t flags = 0;
-  uint8_t relDim = 0;
-  bool wantsRawBits = false;
-  bool boolOnlyUse = false;
-  bool isRelIndex = false;
-  std::vector<uint32_t> reachingDefs;
+  uint8_t rel_dim = 0;
+  bool wants_raw_bits = false;
+  bool bool_only_use = false;
+  bool is_rel_index = false;
+  std::vector<uint32_t> reaching_defs;
 };
 
 void SolveReachingDefsAndMadPrecise(
-    const dxbc::Phase& phase, const Cfg& cfg, uint32_t numLanes,
-    const std::vector<std::vector<uint32_t>>& laneDefs,
-    const std::vector<std::vector<uint32_t>>& upwardUses,
+    const dxbc::Phase& phase, const Cfg& cfg, uint32_t num_lanes,
+    const std::vector<std::vector<uint32_t>>& lane_defs,
+    const std::vector<std::vector<uint32_t>>& upward_uses,
     std::vector<TypeDefRec>& defs, std::vector<TypeUseRec>& uses,
     PhaseTypeInfo& info);
 
@@ -76,11 +76,11 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
 
 void RunCollapsePass(const dxbc::DecodedShader& shader,
                      const dxbc::Phase& phase, const Cfg& cfg,
-                     const std::vector<uint32_t>& defIdTable,
+                     const std::vector<uint32_t>& def_id_table,
                      const std::vector<TypeDefRec>& defs,
                      const std::vector<TypeUseRec>& uses,
-                     const std::vector<StorageBank>& defBanks,
+                     const std::vector<StorageBank>& def_banks,
                      Mode mode, PhaseTypeInfo& info,
-                     std::vector<uint8_t>& outClaimed);
+                     std::vector<uint8_t>& out_claimed);
 
 }  // namespace dxbc2hlsl::analysis

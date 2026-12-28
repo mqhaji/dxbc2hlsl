@@ -143,15 +143,15 @@ install(FILES
 enable_testing()
 
 add_executable(unit_tests
-    tests/unit_tests.cpp
-    tests/test_decoder.cpp
-    tests/test_types.cpp
-    tests/test_readable.cpp
-    tests/test_collapse.cpp
-    tests/test_fuzz.cpp
+    tests/unit/unit_tests.cpp
+    tests/unit/test_decoder.cpp
+    tests/unit/test_types.cpp
+    tests/unit/test_readable.cpp
+    tests/unit/test_collapse.cpp
+    tests/unit/test_fuzz.cpp
 )
 target_link_libraries(unit_tests PRIVATE dxbc2hlsl_lib)
-target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src" "${CMAKE_CURRENT_LIST_DIR}/tests")
+target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src" "${CMAKE_CURRENT_LIST_DIR}/tests/unit")
 target_compile_features(unit_tests PRIVATE cxx_std_20)
 target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
@@ -160,10 +160,14 @@ endif()
 add_test(NAME unit_tests COMMAND unit_tests WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
 
 add_executable(warp_verify
-    tests/warp_verify.cpp
+    tests/warp/warp_meta.cpp
+    tests/warp/warp_d3d.cpp
+    tests/warp/warp_run.cpp
+    tests/warp/warp_main.cpp
 )
+target_include_directories(warp_verify PRIVATE "${CMAKE_CURRENT_LIST_DIR}/tests/warp")
 target_link_libraries(warp_verify PRIVATE d3d12.lib d3d11.lib dxgi.lib d3dcompiler.lib)
 set_target_properties(warp_verify PROPERTIES
-    CXX_STANDARD 17
+    CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF)

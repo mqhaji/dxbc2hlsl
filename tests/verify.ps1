@@ -226,7 +226,7 @@ if ($useParallel) {
                 Copy-Item -LiteralPath $fixture -Destination $file -Force
                 & $Fxc /nologo /dumpbin /Fc $origAsm $file 2>&1 | Out-Null
             } else {
-                $source = if ($entry.StartsWith("eq_")) { "equivalence.hlsl" } elseif ($entry.Length -eq 2) { "roundtrip.hlsl" } else { "edgecases.hlsl" }
+                $source = if ($entry.StartsWith("eq_")) { "shaders\equivalence.hlsl" } elseif ($entry.Length -eq 2) { "shaders\roundtrip.hlsl" } else { "shaders\edgecases.hlsl" }
                 $flags = @()
                 if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
                 if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
@@ -335,7 +335,7 @@ if ($useParallel) {
                 Copy-Item -LiteralPath $fixture -Destination $file -Force
                 & $Fxc /nologo /dumpbin /Fc $origAsm $file 2>&1 | Out-Null
             } else {
-                $source = if ($entry.StartsWith("eq_")) { "equivalence.hlsl" } elseif ($entry.Length -eq 2) { "roundtrip.hlsl" } else { "edgecases.hlsl" }
+                $source = if ($entry.StartsWith("eq_")) { "shaders\equivalence.hlsl" } elseif ($entry.Length -eq 2) { "shaders\roundtrip.hlsl" } else { "shaders\edgecases.hlsl" }
                 $flags = @()
                 if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
                 if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }

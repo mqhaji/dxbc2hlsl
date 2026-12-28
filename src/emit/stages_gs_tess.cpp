@@ -13,9 +13,9 @@ namespace dxbc2hlsl::emit {
 namespace {
 
 std::string SigType(const analysis::SigField& f) {
-  if (f.sysVal == dxbc::SystemValue::IsFrontFace) return "bool";
-  if (f.isScalarSysVal || f.laneCount == 1) return ScalarTypeName(f.type);
-  return VectorTypeName(f.type, f.laneCount);
+  if (f.sys_val == dxbc::SystemValue::IS_FRONT_FACE) return "bool";
+  if (f.is_scalar_sys_val || f.lane_count == 1) return ScalarTypeName(f.type);
+  return VectorTypeName(f.type, f.lane_count);
 }
 
 std::string FieldSwiz(const analysis::SigField& f) {
@@ -29,11 +29,11 @@ void BuildRegTypeTable(const std::vector<analysis::SigField>& fields,
   for (const auto& f : fields) {
     if (f.reg != 0xFFFFFFFFu && f.reg + 1u > out_slots) out_slots = f.reg + 1u;
   }
-  out_types.assign(out_slots, ValueType::Float32);
+  out_types.assign(out_slots, ValueType::FLOAT32);
   for (const auto& f : fields) {
     if (f.reg == 0xFFFFFFFFu) continue;
-    if (f.type == ValueType::Uint32 || f.type == ValueType::Sint32 || f.type == ValueType::Min16Uint || f.type == ValueType::Min16Int) {
-      out_types[f.reg] = ValueType::Uint32;
+    if (f.type == ValueType::UINT32 || f.type == ValueType::SINT32 || f.type == ValueType::MIN16_UINT || f.type == ValueType::MIN16_INT) {
+      out_types[f.reg] = ValueType::UINT32;
     }
   }
 }
@@ -44,7 +44,7 @@ std::string EmitStructDecl(const char* name,
   std::string out = std::string("struct ") + name + " {\n";
   for (const auto& f : fields) {
     if (stream_filter != 0xFFFFFFFFu && f.stream != stream_filter) continue;
-    out += std::string("  ") + (f.interp == dxbc::InterpolationMode::Constant ? "nointerpolation " : "") + SigType(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
+    out += std::string("  ") + (f.interp == dxbc::InterpolationMode::CONSTANT ? "nointerpolation " : "") + SigType(f) + " " + f.field_name + (f.is_array1 ? "[1]" : "") + " : " + f.semantic + ";\n";
   }
   out += "};\n\n";
   return out;
@@ -52,10 +52,10 @@ std::string EmitStructDecl(const char* name,
 
 bool PhaseUsesOperandType(const dxbc::Phase& phase, dxbc::OperandType t) {
   for (const auto& d : phase.decls) {
-    if (d.numOperands > 0 && d.operands[0].type == t) return true;
+    if (d.num_operands > 0 && d.operands[0].type == t) return true;
   }
   for (const auto& inst : phase.insts) {
-    for (uint32_t i = 0; i < inst.numOperands; ++i) {
+    for (uint32_t i = 0; i < inst.num_operands; ++i) {
       if (inst.operands[i].type == t) return true;
     }
   }
@@ -64,47 +64,47 @@ bool PhaseUsesOperandType(const dxbc::Phase& phase, dxbc::OperandType t) {
 
 bool PhaseHasRetC(const dxbc::Phase& phase) {
   for (const auto& inst : phase.insts) {
-    if (inst.opcode == dxbc::Opcode::RetC) return true;
+    if (inst.opcode == dxbc::Opcode::RET_C) return true;
   }
   return false;
 }
 
 const char* GsInputPrimStr(dxbc::GsPrimitive p, uint32_t& out_count) {
   switch (p) {
-    case dxbc::GsPrimitive::Point:       out_count = 1; return "point";
-    case dxbc::GsPrimitive::Line:        out_count = 2; return "line";
-    case dxbc::GsPrimitive::Triangle:    out_count = 3; return "triangle";
-    case dxbc::GsPrimitive::LineAdj:     out_count = 4; return "lineadj";
-    case dxbc::GsPrimitive::TriangleAdj: out_count = 6; return "triangleadj";
-    default:                             out_count = 1; return "point";
+    case dxbc::GsPrimitive::POINT:        out_count = 1; return "point";
+    case dxbc::GsPrimitive::LINE:         out_count = 2; return "line";
+    case dxbc::GsPrimitive::TRIANGLE:     out_count = 3; return "triangle";
+    case dxbc::GsPrimitive::LINE_ADJ:     out_count = 4; return "lineadj";
+    case dxbc::GsPrimitive::TRIANGLE_ADJ: out_count = 6; return "triangleadj";
+    default:                              out_count = 1; return "point";
   }
 }
 
 const char* GsOutputStreamType(dxbc::GsPrimitiveTopology topo) {
   switch (topo) {
-    case dxbc::GsPrimitiveTopology::PointList:     return "PointStream";
-    case dxbc::GsPrimitiveTopology::LineStrip:
-    case dxbc::GsPrimitiveTopology::LineList:      return "LineStream";
-    case dxbc::GsPrimitiveTopology::TriangleStrip:
-    case dxbc::GsPrimitiveTopology::TriangleList:
-    default:                                       return "TriangleStream";
+    case dxbc::GsPrimitiveTopology::POINT_LIST:     return "PointStream";
+    case dxbc::GsPrimitiveTopology::LINE_STRIP:
+    case dxbc::GsPrimitiveTopology::LINE_LIST:      return "LineStream";
+    case dxbc::GsPrimitiveTopology::TRIANGLE_STRIP:
+    case dxbc::GsPrimitiveTopology::TRIANGLE_LIST:
+    default:                                        return "TriangleStream";
   }
 }
 
 const char* TessDomainStr(dxbc::TessDomain d, uint32_t& out_edge_count,
                           uint32_t& out_inside_count, uint32_t& out_domain_dim) {
   switch (d) {
-    case dxbc::TessDomain::Isoline:
+    case dxbc::TessDomain::ISOLINE:
       out_edge_count = 2;
       out_inside_count = 0;
       out_domain_dim = 2;
       return "isoline";
-    case dxbc::TessDomain::Quad:
+    case dxbc::TessDomain::QUAD:
       out_edge_count = 4;
       out_inside_count = 2;
       out_domain_dim = 2;
       return "quad";
-    case dxbc::TessDomain::Tri:
+    case dxbc::TessDomain::TRI:
     default:
       out_edge_count = 3;
       out_inside_count = 1;
@@ -115,21 +115,21 @@ const char* TessDomainStr(dxbc::TessDomain d, uint32_t& out_edge_count,
 
 const char* TessPartitionStr(dxbc::TessPartitioning p) {
   switch (p) {
-    case dxbc::TessPartitioning::Pow2:           return "pow2";
-    case dxbc::TessPartitioning::FractionalOdd:  return "fractional_odd";
-    case dxbc::TessPartitioning::FractionalEven: return "fractional_even";
-    case dxbc::TessPartitioning::Integer:
-    default:                                     return "integer";
+    case dxbc::TessPartitioning::POW2:            return "pow2";
+    case dxbc::TessPartitioning::FRACTIONAL_ODD:  return "fractional_odd";
+    case dxbc::TessPartitioning::FRACTIONAL_EVEN: return "fractional_even";
+    case dxbc::TessPartitioning::INTEGER:
+    default:                                      return "integer";
   }
 }
 
 const char* TessOutPrimStr(dxbc::TessOutputPrimitive p) {
   switch (p) {
-    case dxbc::TessOutputPrimitive::Point:       return "point";
-    case dxbc::TessOutputPrimitive::Line:        return "line";
-    case dxbc::TessOutputPrimitive::TriangleCcw: return "triangle_ccw";
-    case dxbc::TessOutputPrimitive::TriangleCw:
-    default:                                     return "triangle_cw";
+    case dxbc::TessOutputPrimitive::POINT:        return "point";
+    case dxbc::TessOutputPrimitive::LINE:         return "line";
+    case dxbc::TessOutputPrimitive::TRIANGLE_CCW: return "triangle_ccw";
+    case dxbc::TessOutputPrimitive::TRIANGLE_CW:
+    default:                                      return "triangle_cw";
   }
 }
 
@@ -139,9 +139,9 @@ void ClassifyPatchConstants(
     std::vector<analysis::SigField>& inside,
     std::vector<analysis::SigField>& user) {
   for (const auto& f : all) {
-    if (f.sysVal == dxbc::SystemValue::FinalQuadEdgeTessFactor || f.sysVal == dxbc::SystemValue::FinalTriEdgeTessFactor || f.sysVal == dxbc::SystemValue::FinalLineDetailTessFactor || f.sysVal == dxbc::SystemValue::FinalLineDensityTessFactor || f.semantic.starts_with("SV_TessFactor")) {
+    if (f.sys_val == dxbc::SystemValue::FINAL_QUAD_EDGE_TESS_FACTOR || f.sys_val == dxbc::SystemValue::FINAL_TRI_EDGE_TESS_FACTOR || f.sys_val == dxbc::SystemValue::FINAL_LINE_DETAIL_TESS_FACTOR || f.sys_val == dxbc::SystemValue::FINAL_LINE_DENSITY_TESS_FACTOR || f.semantic.starts_with("SV_TessFactor")) {
       edges.push_back(f);
-    } else if (f.sysVal == dxbc::SystemValue::FinalQuadInsideTessFactor || f.sysVal == dxbc::SystemValue::FinalTriInsideTessFactor || f.semantic.starts_with("SV_InsideTessFactor")) {
+    } else if (f.sys_val == dxbc::SystemValue::FINAL_QUAD_INSIDE_TESS_FACTOR || f.sys_val == dxbc::SystemValue::FINAL_TRI_INSIDE_TESS_FACTOR || f.semantic.starts_with("SV_InsideTessFactor")) {
       inside.push_back(f);
     } else {
       user.push_back(f);
@@ -164,7 +164,7 @@ std::string EmitPatchStruct(
     out += "  float inside[" + std::to_string(inside.size()) + "] : SV_InsideTessFactor;\n";
   }
   for (const auto& u : user) {
-    out += "  " + SigType(u) + " " + u.fieldName + (u.isArray1 ? "[1]" : "") + " : " + u.semantic + ";\n";
+    out += "  " + SigType(u) + " " + u.field_name + (u.is_array1 ? "[1]" : "") + " : " + u.semantic + ";\n";
   }
   out += "};\n\n";
   return out;
@@ -182,11 +182,11 @@ void EmitUnpackArray(const char* dst_arr, const char* idx_var, uint32_t slots,
   for (const auto& f : fields) {
     if (f.reg == 0xFFFFFFFFu) continue;
     const ValueType rt = reg_types[f.reg];
-    std::string val = std::string(src_elem) + "." + f.fieldName + (f.isArray1 ? "[0]" : "");
+    std::string val = std::string(src_elem) + "." + f.field_name + (f.is_array1 ? "[0]" : "");
     if (rt != f.type) {
-      if (rt == ValueType::Uint32)
+      if (rt == ValueType::UINT32)
         val = "asuint(" + val + ")";
-      else if (rt == ValueType::Float32)
+      else if (rt == ValueType::FLOAT32)
         val = "asfloat(" + val + ")";
     }
     out += "    " + std::string(dst_arr) + "[" + idx_var + "][" + std::to_string(f.reg) + "]." + FieldSwiz(f) + " = " + val + ";\n";
@@ -200,11 +200,11 @@ void EmitUnpack1D(const char* dst_arr, const char* src_struct,
   for (const auto& f : fields) {
     if (f.reg == 0xFFFFFFFFu) continue;
     const ValueType rt = reg_types[f.reg];
-    std::string val = std::string(src_struct) + "." + f.fieldName + (f.isArray1 ? "[0]" : "");
+    std::string val = std::string(src_struct) + "." + f.field_name + (f.is_array1 ? "[0]" : "");
     if (rt != f.type) {
-      if (rt == ValueType::Uint32)
+      if (rt == ValueType::UINT32)
         val = "asuint(" + val + ")";
-      else if (rt == ValueType::Float32)
+      else if (rt == ValueType::FLOAT32)
         val = "asfloat(" + val + ")";
     }
     out += "  " + std::string(dst_arr) + "[" + std::to_string(f.reg) + "]." + FieldSwiz(f) + " = " + val + ";\n";
@@ -215,13 +215,13 @@ std::string PackStructFieldExpr(const char* src_arr, uint32_t reg,
                                 const analysis::SigField& f,
                                 const std::vector<ValueType>& reg_types) {
   std::string expr = std::string(src_arr) + "[" + std::to_string(reg) + "]." + FieldSwiz(f);
-  const ValueType rt = reg < reg_types.size() ? reg_types[reg] : ValueType::Float32;
+  const ValueType rt = reg < reg_types.size() ? reg_types[reg] : ValueType::FLOAT32;
   if (rt != f.type) {
-    if (f.type == ValueType::Uint32)
+    if (f.type == ValueType::UINT32)
       expr = "asuint(" + expr + ")";
-    else if (f.type == ValueType::Sint32)
+    else if (f.type == ValueType::SINT32)
       expr = "asint(" + expr + ")";
-    else if (f.type == ValueType::Float32)
+    else if (f.type == ValueType::FLOAT32)
       expr = "asfloat(" + expr + ")";
   }
   return expr;
@@ -245,9 +245,9 @@ void EmitDeclRawRegArrays(const char* name, uint32_t slots,
 ValueType UnifyRegTypes(std::vector<ValueType>& reg_types) {
   bool any_int = false;
   for (auto t : reg_types) {
-    if (t == ValueType::Uint32 || t == ValueType::Sint32) any_int = true;
+    if (t == ValueType::UINT32 || t == ValueType::SINT32) any_int = true;
   }
-  const ValueType unified = any_int ? ValueType::Uint32 : ValueType::Float32;
+  const ValueType unified = any_int ? ValueType::UINT32 : ValueType::FLOAT32;
   for (auto& t : reg_types) t = unified;
   return unified;
 }
@@ -261,8 +261,8 @@ void EmitGsStreamEmit(uint32_t stream_idx, EmitContext& ctx) {
   ctx.Line("GSOut" + sn + " _go = (GSOut" + sn + ")0;");
   for (const auto& f : ctx.sigs.outputs) {
     if (f.stream != stream_idx || f.reg == 0xFFFFFFFFu) continue;
-    const std::string lhs = "_go." + f.fieldName + (f.isArray1 ? "[0]" : "");
-    ctx.Line(lhs + " = " + PackStructFieldExpr("oRaw", f.reg, f, ctx.outputRegTypes) + ";");
+    const std::string lhs = "_go." + f.field_name + (f.is_array1 ? "[0]" : "");
+    ctx.Line(lhs + " = " + PackStructFieldExpr("oRaw", f.reg, f, ctx.output_reg_types) + ";");
   }
   ctx.Line("stream" + sn + ".Append(_go);");
   ctx.indent--;
@@ -276,7 +276,7 @@ void EmitGsStreamCut(uint32_t stream_idx, EmitContext& ctx) {
 bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
                         std::string& error) {
   const auto& phase = ctx.shader.phases[0];
-  dxbc::GsPrimitive in_prim = dxbc::GsPrimitive::Point;
+  dxbc::GsPrimitive in_prim = dxbc::GsPrimitive::POINT;
   uint32_t max_verts = 1;
   uint32_t gs_instances = 1;
   std::map<uint32_t, dxbc::GsPrimitiveTopology> stream_topos;
@@ -284,39 +284,39 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
 
   for (const auto& d : phase.decls) {
     switch (d.opcode) {
-      case dxbc::Opcode::DclGsInputPrimitive:
-        in_prim = d.gsInputPrim;
+      case dxbc::Opcode::DCL_GS_INPUT_PRIMITIVE:
+        in_prim = d.gs_input_prim;
         break;
-      case dxbc::Opcode::DclMaxOutputVertexCount:
-        max_verts = d.gsMaxVertexCount;
+      case dxbc::Opcode::DCL_MAX_OUTPUT_VERTEX_COUNT:
+        max_verts = d.gs_max_vertex_count;
         break;
-      case dxbc::Opcode::DclGsInstanceCount:
-        gs_instances = d.gsInstanceCount ? d.gsInstanceCount : 1u;
+      case dxbc::Opcode::DCL_GS_INSTANCE_COUNT:
+        gs_instances = d.gs_instance_count ? d.gs_instance_count : 1u;
         break;
-      case dxbc::Opcode::DclStream:
-        if (d.numOperands > 0) cur_stream = d.operands[0].Reg();
+      case dxbc::Opcode::DCL_STREAM:
+        if (d.num_operands > 0) cur_stream = d.operands[0].Reg();
         break;
-      case dxbc::Opcode::DclGsOutputPrimitiveTopology:
-        stream_topos[cur_stream] = d.gsOutputTopo;
+      case dxbc::Opcode::DCL_GS_OUTPUT_PRIMITIVE_TOPOLOGY:
+        stream_topos[cur_stream] = d.gs_output_topo;
         break;
       default:
         break;
     }
   }
   if (stream_topos.empty()) {
-    stream_topos[0] = dxbc::GsPrimitiveTopology::TriangleStrip;
+    stream_topos[0] = dxbc::GsPrimitiveTopology::TRIANGLE_STRIP;
   }
 
   uint32_t in_vert_count = 1;
   const char* in_prim_str = GsInputPrimStr(in_prim, in_vert_count);
   uint32_t in_slots = 0, out_slots = 0;
-  BuildRegTypeTable(ctx.sigs.inputs, in_slots, ctx.inputRegTypes);
-  BuildRegTypeTable(ctx.sigs.outputs, out_slots, ctx.outputRegTypes);
-  const ValueType in_arr_type = UnifyRegTypes(ctx.inputRegTypes);
-  const ValueType out_arr_type = UnifyRegTypes(ctx.outputRegTypes);
-  ctx.useRawRegArrays = true;
-  ctx.returnsStruct = false;
-  ctx.phaseIdx = 0;
+  BuildRegTypeTable(ctx.sigs.inputs, in_slots, ctx.input_reg_types);
+  BuildRegTypeTable(ctx.sigs.outputs, out_slots, ctx.output_reg_types);
+  const ValueType in_arr_type = UnifyRegTypes(ctx.input_reg_types);
+  const ValueType out_arr_type = UnifyRegTypes(ctx.output_reg_types);
+  ctx.use_raw_reg_arrays = true;
+  ctx.returns_struct = false;
+  ctx.phase_idx = 0;
 
   // Emit body first so conditional helpers (e.g. asfloatbits) are discovered!
   ctx.body.clear();
@@ -330,7 +330,7 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
   EmitResourceDeclsOnly(ctx, out_hlsl);
   std::vector<analysis::SigField> gs_in_fields;
   for (const auto& f : ctx.sigs.inputs) {
-    if (f.sysVal == dxbc::SystemValue::PrimitiveId || f.semantic == "SV_PrimitiveID") {
+    if (f.sys_val == dxbc::SystemValue::PRIMITIVE_ID || f.semantic == "SV_PrimitiveID") {
       continue;
     }
     gs_in_fields.push_back(f);
@@ -347,10 +347,10 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
   }
   out_hlsl += "[maxvertexcount(" + std::to_string(max_verts) + ")]\n";
   out_hlsl += "void main(" + std::string(in_prim_str) + " GSIn inp[" + std::to_string(in_vert_count) + "]";
-  if (PhaseUsesOperandType(phase, dxbc::OperandType::InputPrimitiveId)) {
+  if (PhaseUsesOperandType(phase, dxbc::OperandType::INPUT_PRIMITIVE_ID)) {
     out_hlsl += ",\n          uint vPrim: SV_PrimitiveID";
   }
-  if (PhaseUsesOperandType(phase, dxbc::OperandType::InputGsInstanceId)) {
+  if (PhaseUsesOperandType(phase, dxbc::OperandType::INPUT_GS_INSTANCE_ID)) {
     out_hlsl += ",\n          uint vGSInstanceID: SV_GSInstanceID";
   }
   for (const auto& [sIdx, topo] : stream_topos) {
@@ -362,7 +362,7 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
     const std::string it = VectorTypeName(in_arr_type, 4);
     out_hlsl += "  " + it + " vicp[" + std::to_string(in_vert_count) + "][" + std::to_string(in_slots) + "];\n";
     out_hlsl += "  [unroll]\n  for (uint _v = 0u; _v < " + std::to_string(in_vert_count) + "u; ++_v) {\n";
-    EmitUnpackArray("vicp", "_v", in_slots, ctx.inputRegTypes, gs_in_fields,
+    EmitUnpackArray("vicp", "_v", in_slots, ctx.input_reg_types, gs_in_fields,
                     "inp[_v]", out_hlsl);
     out_hlsl += "  }\n";
   }
@@ -379,35 +379,35 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
 bool EmitDomainShader(EmitContext& ctx, std::string& out_hlsl,
                       std::string& error) {
   const auto& phase = ctx.shader.phases[0];
-  dxbc::TessDomain dom = dxbc::TessDomain::Tri;
+  dxbc::TessDomain dom = dxbc::TessDomain::TRI;
   uint32_t in_cp = 3;
   for (const auto& d : phase.decls) {
-    if (d.opcode == dxbc::Opcode::DclTessDomain) dom = d.tessDomain;
-    if (d.opcode == dxbc::Opcode::DclInputControlPointCount) {
-      in_cp = d.controlPointCount;
+    if (d.opcode == dxbc::Opcode::DCL_TESS_DOMAIN) dom = d.tess_domain;
+    if (d.opcode == dxbc::Opcode::DCL_INPUT_CONTROL_POINT_COUNT) {
+      in_cp = d.control_point_count;
     }
   }
   uint32_t edge_n = 3, inside_n = 1, dom_dim = 3;
   const char* dom_str = TessDomainStr(dom, edge_n, inside_n, dom_dim);
 
   std::vector<analysis::SigField> edges, inside, user;
-  ClassifyPatchConstants(ctx.sigs.patchConstants, edges, inside, user);
+  ClassifyPatchConstants(ctx.sigs.patch_constants, edges, inside, user);
 
   uint32_t in_slots = 0, patch_slots = 0;
-  BuildRegTypeTable(ctx.sigs.inputs, in_slots, ctx.inputRegTypes);
-  ctx.outputRegTypes = ctx.inputRegTypes;
-  BuildRegTypeTable(ctx.sigs.patchConstants, patch_slots, ctx.patchRegTypes);
-  const ValueType cp_arr_type = UnifyRegTypes(ctx.inputRegTypes);
-  UnifyRegTypes(ctx.outputRegTypes);
-  const ValueType pc_arr_type = UnifyRegTypes(ctx.patchRegTypes);
+  BuildRegTypeTable(ctx.sigs.inputs, in_slots, ctx.input_reg_types);
+  ctx.output_reg_types = ctx.input_reg_types;
+  BuildRegTypeTable(ctx.sigs.patch_constants, patch_slots, ctx.patch_reg_types);
+  const ValueType cp_arr_type = UnifyRegTypes(ctx.input_reg_types);
+  UnifyRegTypes(ctx.output_reg_types);
+  const ValueType pc_arr_type = UnifyRegTypes(ctx.patch_reg_types);
   const bool uses_vicp =
-      PhaseUsesOperandType(phase, dxbc::OperandType::InputControlPoint);
+      PhaseUsesOperandType(phase, dxbc::OperandType::INPUT_CONTROL_POINT);
   const bool uses_vocp =
-      PhaseUsesOperandType(phase, dxbc::OperandType::OutputControlPoint);
+      PhaseUsesOperandType(phase, dxbc::OperandType::OUTPUT_CONTROL_POINT);
 
-  ctx.returnsStruct = !ctx.sigs.outputs.empty();
-  ctx.useRawRegArrays = false;
-  ctx.phaseIdx = 0;
+  ctx.returns_struct = !ctx.sigs.outputs.empty();
+  ctx.use_raw_reg_arrays = false;
+  ctx.phase_idx = 0;
 
   ctx.body.clear();
   ctx.indent = 1;
@@ -426,7 +426,7 @@ bool EmitDomainShader(EmitContext& ctx, std::string& out_hlsl,
   out_hlsl += "DSOut main(DSPatch patch,\n";
   out_hlsl += "           float" + std::to_string(dom_dim) + " vDomain: SV_DomainLocation,\n";
   out_hlsl += "           const OutputPatch<DSCP, " + std::to_string(in_cp) + "> op";
-  if (PhaseUsesOperandType(phase, dxbc::OperandType::InputPrimitiveId)) {
+  if (PhaseUsesOperandType(phase, dxbc::OperandType::INPUT_PRIMITIVE_ID)) {
     out_hlsl += ",\n           uint vPrim: SV_PrimitiveID";
   }
   out_hlsl += ") {\n";
@@ -437,14 +437,14 @@ bool EmitDomainShader(EmitContext& ctx, std::string& out_hlsl,
     if (uses_vicp || !uses_vocp) {
       out_hlsl += "  " + ct + " vicp[" + std::to_string(in_cp) + "][" + std::to_string(in_slots) + "];\n";
       out_hlsl += "  [unroll]\n  for (uint _c = 0u; _c < " + std::to_string(in_cp) + "u; ++_c) {\n";
-      EmitUnpackArray("vicp", "_c", in_slots, ctx.inputRegTypes, ctx.sigs.inputs,
+      EmitUnpackArray("vicp", "_c", in_slots, ctx.input_reg_types, ctx.sigs.inputs,
                       "op[_c]", out_hlsl);
       out_hlsl += "  }\n";
     }
     if (uses_vocp) {
       out_hlsl += "  " + ct + " vocp[" + std::to_string(in_cp) + "][" + std::to_string(in_slots) + "];\n";
       out_hlsl += "  [unroll]\n  for (uint _c = 0u; _c < " + std::to_string(in_cp) + "u; ++_c) {\n";
-      EmitUnpackArray("vocp", "_c", in_slots, ctx.outputRegTypes, ctx.sigs.inputs,
+      EmitUnpackArray("vocp", "_c", in_slots, ctx.output_reg_types, ctx.sigs.inputs,
                       "op[_c]", out_hlsl);
       out_hlsl += "  }\n";
     }
@@ -463,7 +463,7 @@ bool EmitDomainShader(EmitContext& ctx, std::string& out_hlsl,
                                   : ("patch.inside[" + std::to_string(i) + "]");
       out_hlsl += "  vpc[" + std::to_string(f.reg) + "]." + FieldSwiz(f) + " = " + rhs + ";\n";
     }
-    EmitUnpack1D("vpc", "patch", ctx.patchRegTypes, user, out_hlsl);
+    EmitUnpack1D("vpc", "patch", ctx.patch_reg_types, user, out_hlsl);
   }
   EmitTempDecls(ctx, out_hlsl, "", "  ");
   out_hlsl += ctx.body;
@@ -473,9 +473,9 @@ bool EmitDomainShader(EmitContext& ctx, std::string& out_hlsl,
 
 bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
                     std::string& error) {
-  dxbc::TessDomain dom = dxbc::TessDomain::Tri;
-  dxbc::TessPartitioning part = dxbc::TessPartitioning::Integer;
-  dxbc::TessOutputPrimitive out_prim = dxbc::TessOutputPrimitive::TriangleCw;
+  dxbc::TessDomain dom = dxbc::TessDomain::TRI;
+  dxbc::TessPartitioning part = dxbc::TessPartitioning::INTEGER;
+  dxbc::TessOutputPrimitive out_prim = dxbc::TessOutputPrimitive::TRIANGLE_CW;
   uint32_t in_cp = 3, out_cp = 3;
   bool has_max_tess = false;
   float max_tess = 0.0f;
@@ -486,19 +486,19 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
   for (size_t p_idx = 0; p_idx < ctx.shader.phases.size(); ++p_idx) {
     const auto& ph = ctx.shader.phases[p_idx];
     for (const auto& d : ph.decls) {
-      if (d.opcode == dxbc::Opcode::DclTessDomain) dom = d.tessDomain;
-      if (d.opcode == dxbc::Opcode::DclTessPartitioning) part = d.tessPartitioning;
-      if (d.opcode == dxbc::Opcode::DclTessOutputPrimitive) out_prim = d.tessOutputPrim;
-      if (d.opcode == dxbc::Opcode::DclInputControlPointCount) in_cp = d.controlPointCount;
-      if (d.opcode == dxbc::Opcode::DclOutputControlPointCount) out_cp = d.controlPointCount;
-      if (d.opcode == dxbc::Opcode::DclHsMaxTessFactor) {
+      if (d.opcode == dxbc::Opcode::DCL_TESS_DOMAIN) dom = d.tess_domain;
+      if (d.opcode == dxbc::Opcode::DCL_TESS_PARTITIONING) part = d.tess_partitioning;
+      if (d.opcode == dxbc::Opcode::DCL_TESS_OUTPUT_PRIMITIVE) out_prim = d.tess_output_prim;
+      if (d.opcode == dxbc::Opcode::DCL_INPUT_CONTROL_POINT_COUNT) in_cp = d.control_point_count;
+      if (d.opcode == dxbc::Opcode::DCL_OUTPUT_CONTROL_POINT_COUNT) out_cp = d.control_point_count;
+      if (d.opcode == dxbc::Opcode::DCL_HS_MAX_TESS_FACTOR) {
         has_max_tess = true;
-        max_tess = d.maxTessFactor;
+        max_tess = d.max_tess_factor;
       }
     }
-    if (ph.kind == dxbc::PhaseKind::HsControlPoint && !ph.insts.empty()) {
+    if (ph.kind == dxbc::PhaseKind::HS_CONTROL_POINT && !ph.insts.empty()) {
       ctrl_phase_idx = p_idx;
-    } else if (ph.kind == dxbc::PhaseKind::HsFork || ph.kind == dxbc::PhaseKind::HsJoin) {
+    } else if (ph.kind == dxbc::PhaseKind::HS_FORK || ph.kind == dxbc::PhaseKind::HS_JOIN) {
       pc_phases.push_back(p_idx);
     }
   }
@@ -506,43 +506,43 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
   uint32_t edge_n = 3, inside_n = 1, dom_dim = 3;
   const char* dom_str = TessDomainStr(dom, edge_n, inside_n, dom_dim);
   std::vector<analysis::SigField> edges, inside, user;
-  ClassifyPatchConstants(ctx.sigs.patchConstants, edges, inside, user);
+  ClassifyPatchConstants(ctx.sigs.patch_constants, edges, inside, user);
 
   uint32_t in_slots = 0, out_slots = 0, patch_slots = 0;
-  BuildRegTypeTable(ctx.sigs.inputs, in_slots, ctx.inputRegTypes);
-  BuildRegTypeTable(ctx.sigs.outputs, out_slots, ctx.outputRegTypes);
-  BuildRegTypeTable(ctx.sigs.patchConstants, patch_slots, ctx.patchRegTypes);
-  const ValueType in_arr_type = UnifyRegTypes(ctx.inputRegTypes);
-  const ValueType out_arr_type = UnifyRegTypes(ctx.outputRegTypes);
-  const ValueType pc_arr_type = UnifyRegTypes(ctx.patchRegTypes);
+  BuildRegTypeTable(ctx.sigs.inputs, in_slots, ctx.input_reg_types);
+  BuildRegTypeTable(ctx.sigs.outputs, out_slots, ctx.output_reg_types);
+  BuildRegTypeTable(ctx.sigs.patch_constants, patch_slots, ctx.patch_reg_types);
+  const ValueType in_arr_type = UnifyRegTypes(ctx.input_reg_types);
+  const ValueType out_arr_type = UnifyRegTypes(ctx.output_reg_types);
+  const ValueType pc_arr_type = UnifyRegTypes(ctx.patch_reg_types);
 
   bool pc_uses_output_cp = false;
   bool pc_uses_prim_id = false;
   for (size_t p_idx : pc_phases) {
     const auto& ph = ctx.shader.phases[p_idx];
-    if (PhaseUsesOperandType(ph, dxbc::OperandType::OutputControlPoint)) {
+    if (PhaseUsesOperandType(ph, dxbc::OperandType::OUTPUT_CONTROL_POINT)) {
       pc_uses_output_cp = true;
     }
-    if (PhaseUsesOperandType(ph, dxbc::OperandType::InputPrimitiveId)) {
+    if (PhaseUsesOperandType(ph, dxbc::OperandType::INPUT_PRIMITIVE_ID)) {
       pc_uses_prim_id = true;
     }
   }
 
   // Emit PatchConstantFunc bodies first (to catch any conditional helpers).
   std::string pc_bodies;
-  ctx.useRawRegArrays = true;
-  ctx.inHullPatchFunc = true;
+  ctx.use_raw_reg_arrays = true;
+  ctx.in_hull_patch_func = true;
   for (size_t p_idx : pc_phases) {
     const auto& ph = ctx.shader.phases[p_idx];
-    ctx.phaseIdx = p_idx;
-    const bool is_join = (ph.kind == dxbc::PhaseKind::HsJoin);
+    ctx.phase_idx = p_idx;
+    const bool is_join = (ph.kind == dxbc::PhaseKind::HS_JOIN);
     const bool uses_inst = PhaseUsesOperandType(
-        ph, is_join ? dxbc::OperandType::InputJoinInstanceId
-                    : dxbc::OperandType::InputForkInstanceId);
-    const bool is_loop = uses_inst || ph.instanceCount > 1;
+        ph, is_join ? dxbc::OperandType::INPUT_JOIN_INSTANCE_ID
+                    : dxbc::OperandType::INPUT_FORK_INSTANCE_ID);
+    const bool is_loop = uses_inst || ph.instance_count > 1;
     const bool has_ret_c = PhaseHasRetC(ph);
-    ctx.hullPhaseIsLoop = is_loop;
-    ctx.hullPhaseBreakOnRet = true;
+    ctx.hull_phase_is_loop = is_loop;
+    ctx.hull_phase_break_on_ret = true;
 
     ctx.body.clear();
     ctx.indent = 2;
@@ -550,7 +550,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
     for (uint32_t i = 0; i < ph.insts.size(); ++i) {
       if (pt.IsDefSkipped(i)) continue;
       // Skip final top-level Ret (doesn't need break/continue at end).
-      if (i + 1 == ph.insts.size() && ph.insts[i].opcode == dxbc::Opcode::Ret) {
+      if (i + 1 == ph.insts.size() && ph.insts[i].opcode == dxbc::Opcode::RET) {
         continue;
       }
       if (!EmitSingleInstAll(ph.insts[i], i, ctx, error)) return false;
@@ -559,7 +559,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
     std::string block;
     if (is_loop) {
       const char* id_name = is_join ? "vJoinInstanceID" : "vForkInstanceID";
-      block += "  [unroll]\n  for (uint " + std::string(id_name) + " = 0u; " + id_name + " < " + std::to_string(ph.instanceCount) + "u; ++" + id_name + ") {\n";
+      block += "  [unroll]\n  for (uint " + std::string(id_name) + " = 0u; " + id_name + " < " + std::to_string(ph.instance_count) + "u; ++" + id_name + ") {\n";
       EmitTempDecls(ctx, block, "", "    ");
       block += ctx.body;
       block += "  }\n";
@@ -580,27 +580,27 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
   // Emit control point phase body if present.
   std::string cp_body;
   std::string cp_temps;
-  ctx.inHullPatchFunc = false;
-  ctx.hullPhaseBreakOnRet = false;
-  ctx.hullPhaseIsLoop = false;
+  ctx.in_hull_patch_func = false;
+  ctx.hull_phase_break_on_ret = false;
+  ctx.hull_phase_is_loop = false;
   if (ctrl_phase_idx != SIZE_MAX) {
     const auto& ph = ctx.shader.phases[ctrl_phase_idx];
-    ctx.phaseIdx = ctrl_phase_idx;
-    ctx.returnsStruct = true;
+    ctx.phase_idx = ctrl_phase_idx;
+    ctx.returns_struct = true;
     ctx.body.clear();
     ctx.indent = 1;
     const auto& pt = ctx.PhaseTypes();
     for (uint32_t i = 0; i < ph.insts.size(); ++i) {
       if (pt.IsDefSkipped(i)) continue;
-      if (ph.insts[i].opcode == dxbc::Opcode::Ret || ph.insts[i].opcode == dxbc::Opcode::RetC) {
+      if (ph.insts[i].opcode == dxbc::Opcode::RET || ph.insts[i].opcode == dxbc::Opcode::RET_C) {
         // Pack oRaw -> HSOut o before returning!
         const std::string ret_cond =
-            ph.insts[i].opcode == dxbc::Opcode::RetC
-                ? (ph.insts[i].testNonZero
+            ph.insts[i].opcode == dxbc::Opcode::RET_C
+                ? (ph.insts[i].test_non_zero
                        ? ReadOperandLane(ph.insts[i].operands[0], 0,
-                                         ValueType::Bool, i, 0, ctx)
+                                         ValueType::BOOL, i, 0, ctx)
                              .code
-                       : ("!(" + WrapParens(ReadOperandLane(ph.insts[i].operands[0], 0, ValueType::Bool, i, 0, ctx)) + ")"))
+                       : ("!(" + WrapParens(ReadOperandLane(ph.insts[i].operands[0], 0, ValueType::BOOL, i, 0, ctx)) + ")"))
                 : "";
         if (!ret_cond.empty()) {
           ctx.Line("if (" + ret_cond + ") {");
@@ -609,7 +609,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
         ctx.Line("HSOut _ho = (HSOut)0;");
         for (const auto& f : ctx.sigs.outputs) {
           if (f.reg == 0xFFFFFFFFu) continue;
-          ctx.Line("_ho." + f.fieldName + (f.isArray1 ? "[0]" : "") + " = " + PackStructFieldExpr("oRaw", f.reg, f, ctx.outputRegTypes) + ";");
+          ctx.Line("_ho." + f.field_name + (f.is_array1 ? "[0]" : "") + " = " + PackStructFieldExpr("oRaw", f.reg, f, ctx.output_reg_types) + ";");
         }
         ctx.Line("return _ho;");
         if (!ret_cond.empty()) {
@@ -644,7 +644,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
     const std::string it = VectorTypeName(in_arr_type, 4);
     out_hlsl += "  " + it + " vicp[" + std::to_string(in_cp) + "][" + std::to_string(in_slots) + "];\n";
     out_hlsl += "  [unroll]\n  for (uint _i = 0u; _i < " + std::to_string(in_cp) + "u; ++_i) {\n";
-    EmitUnpackArray("vicp", "_i", in_slots, ctx.inputRegTypes, ctx.sigs.inputs,
+    EmitUnpackArray("vicp", "_i", in_slots, ctx.input_reg_types, ctx.sigs.inputs,
                     "ip[_i]", out_hlsl);
     out_hlsl += "  }\n";
   }
@@ -652,7 +652,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
     const std::string ot = VectorTypeName(out_arr_type, 4);
     out_hlsl += "  " + ot + " vocp[" + std::to_string(out_cp) + "][" + std::to_string(out_slots) + "];\n";
     out_hlsl += "  [unroll]\n  for (uint _j = 0u; _j < " + std::to_string(out_cp) + "u; ++_j) {\n";
-    EmitUnpackArray("vocp", "_j", out_slots, ctx.outputRegTypes, ctx.sigs.outputs,
+    EmitUnpackArray("vocp", "_j", out_slots, ctx.output_reg_types, ctx.sigs.outputs,
                     "op[_j]", out_hlsl);
     out_hlsl += "  }\n";
   }
@@ -664,17 +664,17 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
   out_hlsl += "  HSPatch _patch = (HSPatch)0;\n";
   for (size_t i = 0; i < edges.size(); ++i) {
     const auto& f = edges[i];
-    out_hlsl += "  _patch.edges[" + std::to_string(i) + "] = " + PackStructFieldExpr("oPC", f.reg, f, ctx.patchRegTypes) + ";\n";
+    out_hlsl += "  _patch.edges[" + std::to_string(i) + "] = " + PackStructFieldExpr("oPC", f.reg, f, ctx.patch_reg_types) + ";\n";
   }
   for (size_t i = 0; i < inside.size(); ++i) {
     const auto& f = inside[i];
     const std::string dst = inside.size() == 1
                                 ? "_patch.inside"
                                 : ("_patch.inside[" + std::to_string(i) + "]");
-    out_hlsl += "  " + dst + " = " + PackStructFieldExpr("oPC", f.reg, f, ctx.patchRegTypes) + ";\n";
+    out_hlsl += "  " + dst + " = " + PackStructFieldExpr("oPC", f.reg, f, ctx.patch_reg_types) + ";\n";
   }
   for (const auto& u : user) {
-    out_hlsl += "  _patch." + u.fieldName + (u.isArray1 ? "[0]" : "") + " = " + PackStructFieldExpr("oPC", u.reg, u, ctx.patchRegTypes) + ";\n";
+    out_hlsl += "  _patch." + u.field_name + (u.is_array1 ? "[0]" : "") + " = " + PackStructFieldExpr("oPC", u.reg, u, ctx.patch_reg_types) + ";\n";
   }
   out_hlsl += "  return _patch;\n}\n\n";
 
@@ -695,7 +695,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
   }
   out_hlsl += "HSOut main(InputPatch<HSIn, " + std::to_string(in_cp) + "> ip,\n";
   out_hlsl += "           uint vOutputControlPointID: SV_OutputControlPointID";
-  if (ctrl_phase_idx != SIZE_MAX && PhaseUsesOperandType(ctx.shader.phases[ctrl_phase_idx], dxbc::OperandType::InputPrimitiveId)) {
+  if (ctrl_phase_idx != SIZE_MAX && PhaseUsesOperandType(ctx.shader.phases[ctrl_phase_idx], dxbc::OperandType::INPUT_PRIMITIVE_ID)) {
     out_hlsl += ",\n           uint vPrim: SV_PrimitiveID";
   }
   out_hlsl += ") {\n";
@@ -704,7 +704,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
       const std::string it = VectorTypeName(in_arr_type, 4);
       out_hlsl += "  " + it + " vicp[" + std::to_string(in_cp) + "][" + std::to_string(in_slots) + "];\n";
       out_hlsl += "  [unroll]\n  for (uint _i = 0u; _i < " + std::to_string(in_cp) + "u; ++_i) {\n";
-      EmitUnpackArray("vicp", "_i", in_slots, ctx.inputRegTypes, ctx.sigs.inputs,
+      EmitUnpackArray("vicp", "_i", in_slots, ctx.input_reg_types, ctx.sigs.inputs,
                       "ip[_i]", out_hlsl);
       out_hlsl += "  }\n";
     }
@@ -721,7 +721,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
       if (f.reg == 0xFFFFFFFFu) continue;
       for (const auto& inf : ctx.sigs.inputs) {
         if (inf.reg == f.reg && inf.mask == f.mask) {
-          out_hlsl += "  _ho." + f.fieldName + (f.isArray1 ? "[0]" : "") + " = ip[vOutputControlPointID]." + inf.fieldName + (inf.isArray1 ? "[0]" : "") + ";\n";
+          out_hlsl += "  _ho." + f.field_name + (f.is_array1 ? "[0]" : "") + " = ip[vOutputControlPointID]." + inf.field_name + (inf.is_array1 ? "[0]" : "") + ";\n";
           break;
         }
       }

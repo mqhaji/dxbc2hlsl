@@ -3,7 +3,7 @@
 
 #include "test_common.h"
 
-int gFailures = 0;
+int g_failures = 0;
 
 int main() {
   TestInvalidInputs();
@@ -34,8 +34,8 @@ int main() {
   TestWave8ExtraCollapsesIfAndRdefComments();
   TestSharedLibraryDllExports();
   TestFuzzDecoderAndCAbi();
-  if (gFailures > 0) {
-    std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
+  if (g_failures > 0) {
+    std::fprintf(stderr, "unit_tests: %d failure(s)\n", g_failures);
     return 1;
   }
   std::printf("unit_tests: all passed\n");

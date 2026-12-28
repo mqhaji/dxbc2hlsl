@@ -33,7 +33,7 @@ void SolveReachingDefsAndMadPrecise(
 
     std::fill(block_gen_local.begin(), block_gen_local.end(), k_invalid_id);
     for (size_t k = 0; k < k_count; ++k) {
-      block_gen_local[defs[ldefs[k]].blockIdx] = static_cast<uint32_t>(k);
+      block_gen_local[defs[ldefs[k]].block_idx] = static_cast<uint32_t>(k);
     }
 
     if (words == 1) {
@@ -62,12 +62,12 @@ void SolveReachingDefsAndMadPrecise(
       }
       for (uint32_t use_idx : upward_uses[l]) {
         auto& ur = uses[use_idx];
-        uint64_t bits = in_bits[ur.blockIdx];
+        uint64_t bits = in_bits[ur.block_idx];
         while (bits != 0) {
           const int tz = std::countr_zero(bits);
           const uint32_t did = ldefs[static_cast<size_t>(tz)];
-          ur.reachingDefs.push_back(did);
-          defs[did].useCount++;
+          ur.reaching_defs.push_back(did);
+          defs[did].use_count++;
           bits &= (bits - 1ULL);
         }
       }
@@ -116,14 +116,14 @@ void SolveReachingDefsAndMadPrecise(
       }
       for (uint32_t use_idx : upward_uses[l]) {
         auto& ur = uses[use_idx];
-        const size_t base = static_cast<size_t>(ur.blockIdx) * words;
+        const size_t base = static_cast<size_t>(ur.block_idx) * words;
         for (size_t w = 0; w < words; ++w) {
           uint64_t bits = in_bits[base + w];
           while (bits != 0) {
             const int tz = std::countr_zero(bits);
             const uint32_t did = ldefs[w * 64u + static_cast<size_t>(tz)];
-            ur.reachingDefs.push_back(did);
-            defs[did].useCount++;
+            ur.reaching_defs.push_back(did);
+            defs[did].use_count++;
             bits &= (bits - 1ULL);
           }
         }
@@ -135,28 +135,28 @@ void SolveReachingDefsAndMadPrecise(
   // from a preceding Mul/Mad, a multi-def phi, or explicit precise.
   for (uint32_t i = 0; i < n; ++i) {
     const auto& inst = phase.insts[i];
-    if (inst.opcode != dxbc::Opcode::Mad) continue;
-    if (inst.preciseMask != 0) {
-      info.madNeedsPrecise[i] = 1;
+    if (inst.opcode != dxbc::Opcode::MAD) continue;
+    if (inst.precise_mask != 0) {
+      info.mad_needs_precise[i] = 1;
       continue;
     }
-    if (inst.numOperands >= 4 && inst.operands[3].type == dxbc::OperandType::Temp && info.hasSubroutines) {
-      info.madNeedsPrecise[i] = 1;
+    if (inst.num_operands >= 4 && inst.operands[3].type == dxbc::OperandType::TEMP && info.has_subroutines) {
+      info.mad_needs_precise[i] = 1;
     }
   }
   for (const auto& u : uses) {
-    if (u.isRelIndex || u.opIdx != 3) continue;
-    const auto& inst = phase.insts[u.instIdx];
-    if (inst.opcode != dxbc::Opcode::Mad) continue;
-    if (info.madNeedsPrecise[u.instIdx]) continue;
-    if (u.reachingDefs.size() >= 2) {
-      info.madNeedsPrecise[u.instIdx] = 1;
+    if (u.is_rel_index || u.op_idx != 3) continue;
+    const auto& inst = phase.insts[u.inst_idx];
+    if (inst.opcode != dxbc::Opcode::MAD) continue;
+    if (info.mad_needs_precise[u.inst_idx]) continue;
+    if (u.reaching_defs.size() >= 2) {
+      info.mad_needs_precise[u.inst_idx] = 1;
       continue;
     }
-    for (uint32_t rd : u.reachingDefs) {
-      const auto def_op = phase.insts[defs[rd].instIdx].opcode;
-      if (def_op == dxbc::Opcode::Mul || def_op == dxbc::Opcode::Mad || defs[rd].isPrecise) {
-        info.madNeedsPrecise[u.instIdx] = 1;
+    for (uint32_t rd : u.reaching_defs) {
+      const auto def_op = phase.insts[defs[rd].inst_idx].opcode;
+      if (def_op == dxbc::Opcode::MUL || def_op == dxbc::Opcode::MAD || defs[rd].is_precise) {
+        info.mad_needs_precise[u.inst_idx] = 1;
         break;
       }
     }

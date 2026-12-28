@@ -13,7 +13,7 @@ namespace {
 
 uint32_t ScalarByteSize(ShaderVarType t) {
   switch (t) {
-    case ShaderVarType::Double:
+    case ShaderVarType::DOUBLE:
       return 8;
     default:
       return 4;
@@ -23,8 +23,8 @@ uint32_t ScalarByteSize(ShaderVarType t) {
 void ReadVarType(std::span<const uint8_t> chunk, uint32_t offset,
                  bool is_rd11, ReflectionVarType& out, int depth) {
   if (depth > 16 || offset > chunk.size() || chunk.size() - offset < 16) return;
-  out.varClass = static_cast<ShaderVarClass>(ReadU16(chunk, offset));
-  out.varType = static_cast<ShaderVarType>(ReadU16(chunk, offset + 2));
+  out.var_class = static_cast<ShaderVarClass>(ReadU16(chunk, offset));
+  out.var_type = static_cast<ShaderVarType>(ReadU16(chunk, offset + 2));
   out.rows = ReadU16(chunk, offset + 4);
   out.cols = ReadU16(chunk, offset + 6);
   out.elements = ReadU16(chunk, offset + 8);
@@ -33,7 +33,7 @@ void ReadVarType(std::span<const uint8_t> chunk, uint32_t offset,
   if (is_rd11 && chunk.size() - offset >= 36) {
     const uint32_t type_name_off = ReadU32(chunk, offset + 32);
     if (type_name_off != 0 && type_name_off < chunk.size()) {
-      out.typeName = ReadCString(chunk, type_name_off);
+      out.type_name = ReadCString(chunk, type_name_off);
     }
   }
   if (member_count == 0 || member_offset == 0 || member_offset > chunk.size()) return;
@@ -61,7 +61,7 @@ std::string StripArraySuffix(const std::string& name) {
 
 uint32_t ComputeVarTypeByteSize(const ReflectionVarType& t) {
   uint32_t single = 0;
-  if (t.varClass == ShaderVarClass::Struct || !t.members.empty()) {
+  if (t.var_class == ShaderVarClass::STRUCT || !t.members.empty()) {
     uint32_t max_end = 0;
     for (const auto& m : t.members) {
       const uint32_t end = m.offset + ComputeVarTypeByteSize(m);
@@ -69,12 +69,12 @@ uint32_t ComputeVarTypeByteSize(const ReflectionVarType& t) {
     }
     single = max_end;
   } else {
-    const uint32_t elem = ScalarByteSize(t.varType);
+    const uint32_t elem = ScalarByteSize(t.var_type);
     const uint32_t rows = t.rows ? t.rows : 1u;
     const uint32_t cols = t.cols ? t.cols : 1u;
-    if (t.varClass == ShaderVarClass::MatrixRows) {
+    if (t.var_class == ShaderVarClass::MATRIX_ROWS) {
       single = (rows > 0 ? (rows - 1u) * 16u : 0u) + cols * elem;
-    } else if (t.varClass == ShaderVarClass::MatrixColumns) {
+    } else if (t.var_class == ShaderVarClass::MATRIX_COLUMNS) {
       single = (cols > 0 ? (cols - 1u) * 16u : 0u) + rows * elem;
     } else {
       single = rows * cols * elem;
@@ -102,13 +102,13 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
   const uint32_t res_count = ReadU32(chunk, 8);
   const uint32_t res_offset = ReadU32(chunk, 12);
   const uint32_t version = ReadU32(chunk, 16);
-  out.compileFlags = ReadU32(chunk, 20);
-  out.majorVersion = (version >> 8) & 0xFFu;
-  out.minorVersion = version & 0xFFu;
+  out.compile_flags = ReadU32(chunk, 20);
+  out.major_version = (version >> 8) & 0xFFu;
+  out.minor_version = version & 0xFFu;
 
-  const bool is_rd11 = (chunk.size() >= 32 && ReadU32(chunk, 28) == kFourCC_RD11);
-  const bool is_sm51 = (out.majorVersion == 5 && out.minorVersion == 1);
-  const bool has_tex_samp_fields = (out.majorVersion >= 5 || is_rd11);
+  const bool is_rd11 = (chunk.size() >= 32 && ReadU32(chunk, 28) == FOURCC_RD11);
+  const bool is_sm51 = (out.major_version == 5 && out.minor_version == 1);
+  const bool has_tex_samp_fields = (out.major_version >= 5 || is_rd11);
 
   // Resource bindings
   const size_t res_stride = is_sm51 ? 40u : 32u;
@@ -123,18 +123,18 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
       auto& r = out.resources[i];
       r.name = ReadCString(chunk, ReadU32(chunk, p));
       r.type = static_cast<ShaderInputType>(ReadU32(chunk, p + 4));
-      r.returnType = static_cast<ReturnType>(ReadU32(chunk, p + 8));
+      r.return_type = static_cast<ReturnType>(ReadU32(chunk, p + 8));
       r.dimension = ReadU32(chunk, p + 12);
-      r.numSamples = ReadU32(chunk, p + 16);
-      r.bindPoint = ReadU32(chunk, p + 20);
-      r.bindCount = ReadU32(chunk, p + 24);
+      r.num_samples = ReadU32(chunk, p + 16);
+      r.bind_point = ReadU32(chunk, p + 20);
+      r.bind_count = ReadU32(chunk, p + 24);
       r.flags = ReadU32(chunk, p + 28);
       if (is_sm51) {
         r.space = ReadU32(chunk, p + 32);
-        r.rangeId = ReadU32(chunk, p + 36);
+        r.range_id = ReadU32(chunk, p + 36);
       } else {
         r.space = 0;
-        r.rangeId = r.bindPoint;
+        r.range_id = r.bind_point;
       }
     }
   }
@@ -154,9 +154,9 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
       cb.name = ReadCString(chunk, ReadU32(chunk, p));
       const uint32_t var_count = ReadU32(chunk, p + 4);
       const uint32_t var_offset = ReadU32(chunk, p + 8);
-      cb.sizeInBytes = ReadU32(chunk, p + 12);
+      cb.size_in_bytes = ReadU32(chunk, p + 12);
       cb.flags = ReadU32(chunk, p + 16);
-      cb.bufferType = ReadU32(chunk, p + 20);
+      cb.buffer_type = ReadU32(chunk, p + 20);
 
       if (var_count > 0) {
         if (var_offset > chunk.size() || var_count > (chunk.size() - var_offset) / var_stride) {
@@ -168,7 +168,7 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
           const size_t vp = static_cast<size_t>(var_offset) + static_cast<size_t>(v) * var_stride;
           auto& var = cb.vars[v];
           var.name = ReadCString(chunk, ReadU32(chunk, vp));
-          var.startOffset = ReadU32(chunk, vp + 4);
+          var.start_offset = ReadU32(chunk, vp + 4);
           var.size = ReadU32(chunk, vp + 8);
           var.flags = ReadU32(chunk, vp + 12);
           const uint32_t type_offset = ReadU32(chunk, vp + 16);
@@ -178,9 +178,9 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
           ReadVarType(chunk, type_offset, is_rd11, var.type, 0);
           if (def_val_offset != 0 && var.size >= 4 && def_val_offset <= chunk.size() && var.size <= chunk.size() - def_val_offset) {
             const uint32_t dwords = var.size / 4u;
-            var.defaultValues.resize(dwords);
+            var.default_values.resize(dwords);
             for (uint32_t d = 0; d < dwords; ++d) {
-              var.defaultValues[d] = ReadU32(chunk, def_val_offset + d * 4u);
+              var.default_values[d] = ReadU32(chunk, def_val_offset + d * 4u);
             }
           }
         }
@@ -193,7 +193,7 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
     for (size_t c = 0; c < out.cbuffers.size(); ++c) {
       const auto& cb_name = out.cbuffers[c].name;
       if (cb_name == r.name || StripArraySuffix(cb_name) == r.name) {
-        r.cbufferIndex = static_cast<int32_t>(c);
+        r.cbuffer_index = static_cast<int32_t>(c);
         break;
       }
     }

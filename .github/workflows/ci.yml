@@ -40,7 +40,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.sccache
-          key: sccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**', 'tests/*.cpp', 'tests/*.h') }}
+          key: sccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**', 'tests/**/*.cpp', 'tests/**/*.h') }}
           restore-keys: |
             sccache-${{ runner.os }}-
 

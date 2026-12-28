@@ -46,10 +46,10 @@ int dxbc2hlsl_decompile(const uint8_t* data, size_t size,  // NOLINT(readability
     dxbc2hlsl::Options cpp_opts;
     if (options) {
       cpp_opts.mode = (options->mode == DXBC2HLSL_MODE_EXACT)
-                          ? dxbc2hlsl::Mode::Exact
-                          : dxbc2hlsl::Mode::Readable;
-      cpp_opts.emitDebugNames = (options->emit_debug_names != 0);
-      cpp_opts.emitComments = (options->emit_comments != 0);
+                          ? dxbc2hlsl::Mode::EXACT
+                          : dxbc2hlsl::Mode::READABLE;
+      cpp_opts.emit_debug_names = (options->emit_debug_names != 0);
+      cpp_opts.emit_comments = (options->emit_comments != 0);
     }
 
     const dxbc2hlsl::Result res =
@@ -57,8 +57,8 @@ int dxbc2hlsl_decompile(const uint8_t* data, size_t size,  // NOLINT(readability
     out_result->ok = res.ok ? 1 : 0;
     out_result->hlsl = DupString(res.hlsl);
     out_result->hlsl_len = res.hlsl.size();
-    out_result->entry_point = DupString(res.entryPoint);
-    out_result->target_profile = DupString(res.targetProfile);
+    out_result->entry_point = DupString(res.entry_point);
+    out_result->target_profile = DupString(res.target_profile);
     if (!res.error.empty()) {
       out_result->error = DupString(res.error);
     }

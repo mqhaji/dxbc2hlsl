@@ -10,13 +10,13 @@ namespace dxbc2hlsl::analysis {
 
 uint8_t MinPrecToFlag(dxbc::MinPrecision mp) {
   switch (mp) {
-    case dxbc::MinPrecision::Float16:
-    case dxbc::MinPrecision::Float2_8:
-      return kMF;
-    case dxbc::MinPrecision::Sint16:
-      return kMI;
-    case dxbc::MinPrecision::Uint16:
-      return kMU;
+    case dxbc::MinPrecision::FLOAT16:
+    case dxbc::MinPrecision::FLOAT2_8:
+      return FLAG_MF;
+    case dxbc::MinPrecision::SINT16:
+      return FLAG_MI;
+    case dxbc::MinPrecision::UINT16:
+      return FLAG_MU;
     default:
       return 0;
   }
@@ -25,21 +25,21 @@ uint8_t MinPrecToFlag(dxbc::MinPrecision mp) {
 bool IsTiledStatusOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   switch (op) {
-    case Op::Gather4S:
-    case Op::Gather4CS:
-    case Op::Gather4PoS:
-    case Op::Gather4PoCS:
-    case Op::LdS:
-    case Op::LdMsS:
-    case Op::LdUavTypedS:
-    case Op::LdRawS:
-    case Op::LdStructuredS:
-    case Op::SampleLS:
-    case Op::SampleCLzS:
-    case Op::SampleClS:
-    case Op::SampleBClS:
-    case Op::SampleDClS:
-    case Op::SampleCClS:
+    case Op::GATHER4_S:
+    case Op::GATHER4_CS:
+    case Op::GATHER4_PO_S:
+    case Op::GATHER4_PO_CS:
+    case Op::LD_S:
+    case Op::LD_MS_S:
+    case Op::LD_UAV_TYPED_S:
+    case Op::LD_RAW_S:
+    case Op::LD_STRUCTURED_S:
+    case Op::SAMPLE_LS:
+    case Op::SAMPLE_C_LZ_S:
+    case Op::SAMPLE_CL_S:
+    case Op::SAMPLE_B_CL_S:
+    case Op::SAMPLE_D_CL_S:
+    case Op::SAMPLE_C_CL_S:
       return true;
     default:
       return false;
@@ -49,13 +49,13 @@ bool IsTiledStatusOpcode(dxbc::Opcode op) {
 bool IsTwoDestOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   switch (op) {
-    case Op::SinCos:
-    case Op::UDiv:
-    case Op::UMul:
-    case Op::IMul:
-    case Op::UAddC:
-    case Op::USubB:
-    case Op::SwapC:
+    case Op::SIN_COS:
+    case Op::U_DIV:
+    case Op::U_MUL:
+    case Op::I_MUL:
+    case Op::U_ADD_C:
+    case Op::U_SUB_B:
+    case Op::SWAP_C:
       return true;
     default:
       return IsTiledStatusOpcode(op);
@@ -65,91 +65,91 @@ bool IsTwoDestOpcode(dxbc::Opcode op) {
 bool IsMultiLaneReadOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   switch (op) {
-    case Op::Dp2:
-    case Op::Dp3:
-    case Op::Dp4:
-    case Op::Msad:
-    case Op::Sample:
-    case Op::SampleB:
-    case Op::SampleC:
-    case Op::SampleCLz:
-    case Op::SampleD:
-    case Op::SampleL:
-    case Op::SampleLS:
-    case Op::SampleCLzS:
-    case Op::SampleClS:
-    case Op::SampleBClS:
-    case Op::SampleDClS:
-    case Op::SampleCClS:
-    case Op::Gather4:
-    case Op::Gather4C:
-    case Op::Gather4Po:
-    case Op::Gather4PoC:
-    case Op::Gather4S:
-    case Op::Gather4CS:
-    case Op::Gather4PoS:
-    case Op::Gather4PoCS:
-    case Op::Ld:
-    case Op::LdMs:
-    case Op::LdS:
-    case Op::LdMsS:
-    case Op::LdUavTyped:
-    case Op::LdUavTypedS:
-    case Op::LdRaw:
-    case Op::LdRawS:
-    case Op::LdStructured:
-    case Op::LdStructuredS:
-    case Op::StoreRaw:
-    case Op::StoreStructured:
-    case Op::StoreUavTyped:
-    case Op::AtomicAnd:
-    case Op::AtomicOr:
-    case Op::AtomicXor:
-    case Op::AtomicCmpStore:
-    case Op::AtomicIAdd:
-    case Op::AtomicIMax:
-    case Op::AtomicIMin:
-    case Op::AtomicUMax:
-    case Op::AtomicUMin:
-    case Op::ImmAtomicAlloc:
-    case Op::ImmAtomicConsume:
-    case Op::ImmAtomicIAdd:
-    case Op::ImmAtomicAnd:
-    case Op::ImmAtomicOr:
-    case Op::ImmAtomicXor:
-    case Op::ImmAtomicExch:
-    case Op::ImmAtomicCmpExch:
-    case Op::ImmAtomicIMax:
-    case Op::ImmAtomicIMin:
-    case Op::ImmAtomicUMax:
-    case Op::ImmAtomicUMin:
-    case Op::ResInfo:
-    case Op::BufInfo:
-    case Op::Lod:
-    case Op::SamplePos:
-    case Op::SampleInfo:
-    case Op::EvalCentroid:
-    case Op::EvalSampleIndex:
-    case Op::EvalSnapped:
-    case Op::DtoF:
-    case Op::DMov:
-    case Op::DAdd:
-    case Op::DMul:
-    case Op::DMin:
-    case Op::DMax:
-    case Op::DDiv:
-    case Op::DRcp:
-    case Op::DFma:
-    case Op::DEq:
-    case Op::DGe:
-    case Op::DLt:
-    case Op::DNe:
-    case Op::DMovC:
-    case Op::DtoI:
-    case Op::DtoU:
-    case Op::FtoD:
-    case Op::ItoD:
-    case Op::UtoD:
+    case Op::DP2:
+    case Op::DP3:
+    case Op::DP4:
+    case Op::MSAD:
+    case Op::SAMPLE:
+    case Op::SAMPLE_B:
+    case Op::SAMPLE_C:
+    case Op::SAMPLE_C_LZ:
+    case Op::SAMPLE_D:
+    case Op::SAMPLE_L:
+    case Op::SAMPLE_LS:
+    case Op::SAMPLE_C_LZ_S:
+    case Op::SAMPLE_CL_S:
+    case Op::SAMPLE_B_CL_S:
+    case Op::SAMPLE_D_CL_S:
+    case Op::SAMPLE_C_CL_S:
+    case Op::GATHER4:
+    case Op::GATHER4_C:
+    case Op::GATHER4_PO:
+    case Op::GATHER4_PO_C:
+    case Op::GATHER4_S:
+    case Op::GATHER4_CS:
+    case Op::GATHER4_PO_S:
+    case Op::GATHER4_PO_CS:
+    case Op::LD:
+    case Op::LD_MS:
+    case Op::LD_S:
+    case Op::LD_MS_S:
+    case Op::LD_UAV_TYPED:
+    case Op::LD_UAV_TYPED_S:
+    case Op::LD_RAW:
+    case Op::LD_RAW_S:
+    case Op::LD_STRUCTURED:
+    case Op::LD_STRUCTURED_S:
+    case Op::STORE_RAW:
+    case Op::STORE_STRUCTURED:
+    case Op::STORE_UAV_TYPED:
+    case Op::ATOMIC_AND:
+    case Op::ATOMIC_OR:
+    case Op::ATOMIC_XOR:
+    case Op::ATOMIC_CMP_STORE:
+    case Op::ATOMIC_I_ADD:
+    case Op::ATOMIC_I_MAX:
+    case Op::ATOMIC_I_MIN:
+    case Op::ATOMIC_U_MAX:
+    case Op::ATOMIC_U_MIN:
+    case Op::IMM_ATOMIC_ALLOC:
+    case Op::IMM_ATOMIC_CONSUME:
+    case Op::IMM_ATOMIC_I_ADD:
+    case Op::IMM_ATOMIC_AND:
+    case Op::IMM_ATOMIC_OR:
+    case Op::IMM_ATOMIC_XOR:
+    case Op::IMM_ATOMIC_EXCH:
+    case Op::IMM_ATOMIC_CMP_EXCH:
+    case Op::IMM_ATOMIC_I_MAX:
+    case Op::IMM_ATOMIC_I_MIN:
+    case Op::IMM_ATOMIC_U_MAX:
+    case Op::IMM_ATOMIC_U_MIN:
+    case Op::RES_INFO:
+    case Op::BUF_INFO:
+    case Op::LOD:
+    case Op::SAMPLE_POS:
+    case Op::SAMPLE_INFO:
+    case Op::EVAL_CENTROID:
+    case Op::EVAL_SAMPLE_INDEX:
+    case Op::EVAL_SNAPPED:
+    case Op::DTO_F:
+    case Op::D_MOV:
+    case Op::D_ADD:
+    case Op::D_MUL:
+    case Op::D_MIN:
+    case Op::D_MAX:
+    case Op::D_DIV:
+    case Op::D_RCP:
+    case Op::D_FMA:
+    case Op::D_EQ:
+    case Op::D_GE:
+    case Op::D_LT:
+    case Op::D_NE:
+    case Op::D_MOV_C:
+    case Op::DTO_I:
+    case Op::DTO_U:
+    case Op::FTO_D:
+    case Op::ITO_D:
+    case Op::UTO_D:
       return true;
     default:
       return false;
@@ -157,64 +157,64 @@ bool IsMultiLaneReadOpcode(dxbc::Opcode op) {
 }
 
 uint32_t NumDestOperands(const dxbc::Instruction& inst) {
-  if (inst.numOperands == 0) return 0;
+  if (inst.num_operands == 0) return 0;
   using Op = dxbc::Opcode;
   switch (inst.opcode) {
-    case Op::If:
-    case Op::Break:
-    case Op::BreakC:
-    case Op::Continue:
-    case Op::ContinueC:
-    case Op::Else:
-    case Op::EndIf:
-    case Op::Loop:
-    case Op::EndLoop:
-    case Op::Switch:
-    case Op::Case:
-    case Op::Default:
-    case Op::EndSwitch:
-    case Op::Discard:
-    case Op::Ret:
-    case Op::RetC:
-    case Op::Call:
-    case Op::CallC:
-    case Op::Label:
-    case Op::InterfaceCall:
-    case Op::Nop:
-    case Op::Abort:
-    case Op::DebugBreak:
-    case Op::Sync:
-    case Op::Emit:
-    case Op::Cut:
-    case Op::EmitThenCut:
-    case Op::EmitStream:
-    case Op::CutStream:
-    case Op::EmitThenCutStream:
-    case Op::StoreRaw:
-    case Op::StoreStructured:
-    case Op::StoreUavTyped:
-    case Op::AtomicAnd:
-    case Op::AtomicOr:
-    case Op::AtomicXor:
-    case Op::AtomicCmpStore:
-    case Op::AtomicIAdd:
-    case Op::AtomicIMax:
-    case Op::AtomicIMin:
-    case Op::AtomicUMax:
-    case Op::AtomicUMin:
+    case Op::IF:
+    case Op::BREAK:
+    case Op::BREAK_C:
+    case Op::CONTINUE:
+    case Op::CONTINUE_C:
+    case Op::ELSE:
+    case Op::END_IF:
+    case Op::LOOP:
+    case Op::END_LOOP:
+    case Op::SWITCH:
+    case Op::CASE:
+    case Op::DEFAULT:
+    case Op::END_SWITCH:
+    case Op::DISCARD:
+    case Op::RET:
+    case Op::RET_C:
+    case Op::CALL:
+    case Op::CALL_C:
+    case Op::LABEL:
+    case Op::INTERFACE_CALL:
+    case Op::NOP:
+    case Op::ABORT:
+    case Op::DEBUG_BREAK:
+    case Op::SYNC:
+    case Op::EMIT:
+    case Op::CUT:
+    case Op::EMIT_THEN_CUT:
+    case Op::EMIT_STREAM:
+    case Op::CUT_STREAM:
+    case Op::EMIT_THEN_CUT_STREAM:
+    case Op::STORE_RAW:
+    case Op::STORE_STRUCTURED:
+    case Op::STORE_UAV_TYPED:
+    case Op::ATOMIC_AND:
+    case Op::ATOMIC_OR:
+    case Op::ATOMIC_XOR:
+    case Op::ATOMIC_CMP_STORE:
+    case Op::ATOMIC_I_ADD:
+    case Op::ATOMIC_I_MAX:
+    case Op::ATOMIC_I_MIN:
+    case Op::ATOMIC_U_MAX:
+    case Op::ATOMIC_U_MIN:
       return 0;
     default:
       break;
   }
-  if (IsTwoDestOpcode(inst.opcode) && inst.numOperands >= 2) return 2;
+  if (IsTwoDestOpcode(inst.opcode) && inst.num_operands >= 2) return 2;
   return 1;
 }
 
 uint8_t MaskForOperandWrite(const dxbc::Operand& op) {
-  if (op.type != dxbc::OperandType::Temp) return 0;
-  if (op.numComponents == 1) return 1;
-  if (op.selMode == dxbc::OperandSelectionMode::Mask) return op.writeMask & 0xFu;
-  if (op.selMode == dxbc::OperandSelectionMode::Select1) {
+  if (op.type != dxbc::OperandType::TEMP) return 0;
+  if (op.num_components == 1) return 1;
+  if (op.sel_mode == dxbc::OperandSelectionMode::MASK) return op.write_mask & 0xFu;
+  if (op.sel_mode == dxbc::OperandSelectionMode::SELECT1) {
     return static_cast<uint8_t>(1u << (op.swizzle[0] & 3u));
   }
   return 0xFu;
@@ -222,9 +222,9 @@ uint8_t MaskForOperandWrite(const dxbc::Operand& op) {
 
 uint8_t ReadLaneMaskForOperand(const dxbc::Operand& op, uint8_t dst_mask,
                                bool scalar_op) {
-  if (op.type != dxbc::OperandType::Temp) return 0;
-  if (op.numComponents == 1) return 1;
-  if (scalar_op || op.selMode == dxbc::OperandSelectionMode::Select1) {
+  if (op.type != dxbc::OperandType::TEMP) return 0;
+  if (op.num_components == 1) return 1;
+  if (scalar_op || op.sel_mode == dxbc::OperandSelectionMode::SELECT1) {
     return static_cast<uint8_t>(1u << (op.swizzle[0] & 3u));
   }
   uint8_t mask = 0;
@@ -240,252 +240,252 @@ OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
   using Op = dxbc::Opcode;
   OpTypeHints h;
   switch (op) {
-    case Op::Add:
-    case Op::Mul:
-    case Op::Mad:
-    case Op::Div:
-    case Op::Dp2:
-    case Op::Dp3:
-    case Op::Dp4:
-    case Op::Min:
-    case Op::Max:
-    case Op::Rcp:
-    case Op::Rsq:
-    case Op::Sqrt:
-    case Op::Exp:
-    case Op::Log:
-    case Op::Frc:
-    case Op::RoundNe:
-    case Op::RoundNi:
-    case Op::RoundPi:
-    case Op::RoundZ:
-    case Op::SinCos:
-    case Op::DerivRtx:
-    case Op::DerivRty:
-    case Op::DerivRtxCoarse:
-    case Op::DerivRtxFine:
-    case Op::DerivRtyCoarse:
-    case Op::DerivRtyFine:
-    case Op::F16toF32:
-      h.defFlags = kF;
-      h.useFlags = (op == Op::F16toF32) ? kU : kF;
+    case Op::ADD:
+    case Op::MUL:
+    case Op::MAD:
+    case Op::DIV:
+    case Op::DP2:
+    case Op::DP3:
+    case Op::DP4:
+    case Op::MIN:
+    case Op::MAX:
+    case Op::RCP:
+    case Op::RSQ:
+    case Op::SQRT:
+    case Op::EXP:
+    case Op::LOG:
+    case Op::FRC:
+    case Op::ROUND_NE:
+    case Op::ROUND_NI:
+    case Op::ROUND_PI:
+    case Op::ROUND_Z:
+    case Op::SIN_COS:
+    case Op::DERIV_RTX:
+    case Op::DERIV_RTY:
+    case Op::DERIV_RTX_COARSE:
+    case Op::DERIV_RTX_FINE:
+    case Op::DERIV_RTY_COARSE:
+    case Op::DERIV_RTY_FINE:
+    case Op::F16TO_F32:
+      h.def_flags = FLAG_F;
+      h.use_flags = (op == Op::F16TO_F32) ? FLAG_U : FLAG_F;
       break;
-    case Op::ItoF:
-      h.defFlags = kF;
-      h.useFlags = kS;
+    case Op::ITO_F:
+      h.def_flags = FLAG_F;
+      h.use_flags = FLAG_S;
       break;
-    case Op::UtoF:
-      h.defFlags = kF;
-      h.useFlags = kU;
+    case Op::UTO_F:
+      h.def_flags = FLAG_F;
+      h.use_flags = FLAG_U;
       break;
-    case Op::FtoI:
-      h.defFlags = kS;
-      h.useFlags = kF;
+    case Op::FTO_I:
+      h.def_flags = FLAG_S;
+      h.use_flags = FLAG_F;
       break;
-    case Op::FtoU:
-    case Op::F32toF16:
-      h.defFlags = kU;
-      h.useFlags = kF;
+    case Op::FTO_U:
+    case Op::F32TO_F16:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_F;
       break;
-    case Op::Eq:
-    case Op::Ne:
-    case Op::Ge:
-    case Op::Lt:
-      h.defFlags = kB;
-      h.useFlags = kF;
-      h.isCmp = true;
+    case Op::EQ:
+    case Op::NE:
+    case Op::GE:
+    case Op::LT:
+      h.def_flags = FLAG_B;
+      h.use_flags = FLAG_F;
+      h.is_cmp = true;
       break;
-    case Op::IEq:
-    case Op::INe:
-    case Op::IGe:
-    case Op::ILt:
-      h.defFlags = kB;
-      h.useFlags = kS;
-      h.isCmp = true;
+    case Op::I_EQ:
+    case Op::I_NE:
+    case Op::I_GE:
+    case Op::I_LT:
+      h.def_flags = FLAG_B;
+      h.use_flags = FLAG_S;
+      h.is_cmp = true;
       break;
-    case Op::UGe:
-    case Op::ULt:
-      h.defFlags = kB;
-      h.useFlags = kU;
-      h.isCmp = true;
+    case Op::U_GE:
+    case Op::U_LT:
+      h.def_flags = FLAG_B;
+      h.use_flags = FLAG_U;
+      h.is_cmp = true;
       break;
-    case Op::IAdd:
-    case Op::IMad:
-    case Op::IMax:
-    case Op::IMin:
-    case Op::IMul:
-    case Op::INeg:
-    case Op::IShr:
-    case Op::IBfe:
-    case Op::FirstBitSHi:
-      h.defFlags = kS;
-      h.useFlags = kS;
+    case Op::I_ADD:
+    case Op::I_MAD:
+    case Op::I_MAX:
+    case Op::I_MIN:
+    case Op::I_MUL:
+    case Op::I_NEG:
+    case Op::I_SHR:
+    case Op::I_BFE:
+    case Op::FIRST_BIT_S_HI:
+      h.def_flags = FLAG_S;
+      h.use_flags = FLAG_S;
       break;
-    case Op::IShl:
-    case Op::UAddC:
-    case Op::USubB:
-    case Op::UDiv:
-    case Op::UMul:
-    case Op::UMad:
-    case Op::UMax:
-    case Op::UMin:
-    case Op::UShr:
-    case Op::And:
-    case Op::Or:
-    case Op::Xor:
-    case Op::Not:
-    case Op::CountBits:
-    case Op::BfRev:
-    case Op::FirstBitHi:
-    case Op::FirstBitLo:
-    case Op::UBfe:
-    case Op::Bfi:
-    case Op::Msad:
-    case Op::BufInfo:
-    case Op::SampleInfo:
-      h.defFlags = kU;
-      h.useFlags = kU;
+    case Op::I_SHL:
+    case Op::U_ADD_C:
+    case Op::U_SUB_B:
+    case Op::U_DIV:
+    case Op::U_MUL:
+    case Op::U_MAD:
+    case Op::U_MAX:
+    case Op::U_MIN:
+    case Op::U_SHR:
+    case Op::AND:
+    case Op::OR:
+    case Op::XOR:
+    case Op::NOT:
+    case Op::COUNT_BITS:
+    case Op::BF_REV:
+    case Op::FIRST_BIT_HI:
+    case Op::FIRST_BIT_LO:
+    case Op::U_BFE:
+    case Op::BFI:
+    case Op::MSAD:
+    case Op::BUF_INFO:
+    case Op::SAMPLE_INFO:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_U;
       break;
-    case Op::CheckAccessFullyMapped:
-      h.defFlags = kB;
-      h.useFlags = kU;
-      h.isCmp = true;
+    case Op::CHECK_ACCESS_FULLY_MAPPED:
+      h.def_flags = FLAG_B;
+      h.use_flags = FLAG_U;
+      h.is_cmp = true;
       break;
-    case Op::DAdd:
-    case Op::DMul:
-    case Op::DMin:
-    case Op::DMax:
-    case Op::DDiv:
-    case Op::DRcp:
-    case Op::DFma:
-    case Op::DMov:
-    case Op::UtoD:
-      h.defFlags = kU;
-      h.useFlags = kU;
+    case Op::D_ADD:
+    case Op::D_MUL:
+    case Op::D_MIN:
+    case Op::D_MAX:
+    case Op::D_DIV:
+    case Op::D_RCP:
+    case Op::D_FMA:
+    case Op::D_MOV:
+    case Op::UTO_D:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_U;
       break;
-    case Op::FtoD:
-      h.defFlags = kU;
-      h.useFlags = kF;
+    case Op::FTO_D:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_F;
       break;
-    case Op::ItoD:
-      h.defFlags = kU;
-      h.useFlags = kS;
+    case Op::ITO_D:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_S;
       break;
-    case Op::DtoI:
-      h.defFlags = kS;
-      h.useFlags = kU;
+    case Op::DTO_I:
+      h.def_flags = FLAG_S;
+      h.use_flags = FLAG_U;
       break;
-    case Op::DtoU:
-      h.defFlags = kU;
-      h.useFlags = kU;
+    case Op::DTO_U:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_U;
       break;
-    case Op::DMovC:
-      h.defFlags = kU;
-      h.useFlags = kU;
-      h.isMovC = true;
+    case Op::D_MOV_C:
+      h.def_flags = FLAG_U;
+      h.use_flags = FLAG_U;
+      h.is_mov_c = true;
       break;
-    case Op::DEq:
-    case Op::DGe:
-    case Op::DLt:
-    case Op::DNe:
-      h.defFlags = kB;
-      h.useFlags = kU;
-      h.isCmp = true;
+    case Op::D_EQ:
+    case Op::D_GE:
+    case Op::D_LT:
+    case Op::D_NE:
+      h.def_flags = FLAG_B;
+      h.use_flags = FLAG_U;
+      h.is_cmp = true;
       break;
-    case Op::Mov:
-      h.isCopy = true;
+    case Op::MOV:
+      h.is_copy = true;
       break;
-    case Op::MovC:
-    case Op::SwapC:
-      h.isCopy = true;
-      h.isMovC = true;
+    case Op::MOV_C:
+    case Op::SWAP_C:
+      h.is_copy = true;
+      h.is_mov_c = true;
       break;
-    case Op::If:
-    case Op::BreakC:
-    case Op::ContinueC:
-    case Op::RetC:
-    case Op::Discard:
-    case Op::CallC:
-      h.isBoolCondOp = true;
-      h.useFlags = kB;
+    case Op::IF:
+    case Op::BREAK_C:
+    case Op::CONTINUE_C:
+    case Op::RET_C:
+    case Op::DISCARD:
+    case Op::CALL_C:
+      h.is_bool_cond_op = true;
+      h.use_flags = FLAG_B;
       break;
-    case Op::Switch:
-    case Op::LdRaw:
-    case Op::LdRawS:
-    case Op::StoreRaw:
-    case Op::AtomicAnd:
-    case Op::AtomicOr:
-    case Op::AtomicXor:
-    case Op::AtomicCmpStore:
-    case Op::AtomicIAdd:
-    case Op::AtomicIMax:
-    case Op::AtomicIMin:
-    case Op::AtomicUMax:
-    case Op::AtomicUMin:
-    case Op::ImmAtomicAlloc:
-    case Op::ImmAtomicConsume:
-    case Op::ImmAtomicIAdd:
-    case Op::ImmAtomicAnd:
-    case Op::ImmAtomicOr:
-    case Op::ImmAtomicXor:
-    case Op::ImmAtomicExch:
-    case Op::ImmAtomicCmpExch:
-    case Op::ImmAtomicIMax:
-    case Op::ImmAtomicIMin:
-    case Op::ImmAtomicUMax:
-    case Op::ImmAtomicUMin:
-      h.defFlags = (op == Op::Switch) ? 0 : kU;
-      h.useFlags = kU;
+    case Op::SWITCH:
+    case Op::LD_RAW:
+    case Op::LD_RAW_S:
+    case Op::STORE_RAW:
+    case Op::ATOMIC_AND:
+    case Op::ATOMIC_OR:
+    case Op::ATOMIC_XOR:
+    case Op::ATOMIC_CMP_STORE:
+    case Op::ATOMIC_I_ADD:
+    case Op::ATOMIC_I_MAX:
+    case Op::ATOMIC_I_MIN:
+    case Op::ATOMIC_U_MAX:
+    case Op::ATOMIC_U_MIN:
+    case Op::IMM_ATOMIC_ALLOC:
+    case Op::IMM_ATOMIC_CONSUME:
+    case Op::IMM_ATOMIC_I_ADD:
+    case Op::IMM_ATOMIC_AND:
+    case Op::IMM_ATOMIC_OR:
+    case Op::IMM_ATOMIC_XOR:
+    case Op::IMM_ATOMIC_EXCH:
+    case Op::IMM_ATOMIC_CMP_EXCH:
+    case Op::IMM_ATOMIC_I_MAX:
+    case Op::IMM_ATOMIC_I_MIN:
+    case Op::IMM_ATOMIC_U_MAX:
+    case Op::IMM_ATOMIC_U_MIN:
+      h.def_flags = (op == Op::SWITCH) ? 0 : FLAG_U;
+      h.use_flags = FLAG_U;
       break;
-    case Op::Sample:
-    case Op::SampleB:
-    case Op::SampleC:
-    case Op::SampleCLz:
-    case Op::SampleD:
-    case Op::SampleL:
-    case Op::SampleLS:
-    case Op::SampleCLzS:
-    case Op::SampleClS:
-    case Op::SampleBClS:
-    case Op::SampleDClS:
-    case Op::SampleCClS:
-    case Op::Gather4:
-    case Op::Gather4C:
-    case Op::Gather4Po:
-    case Op::Gather4PoC:
-    case Op::Gather4S:
-    case Op::Gather4CS:
-    case Op::Gather4PoS:
-    case Op::Gather4PoCS:
-    case Op::Lod:
-    case Op::SamplePos:
-    case Op::EvalCentroid:
-    case Op::EvalSampleIndex:
-    case Op::EvalSnapped:
-      h.defFlags = kF;
-      h.useFlags = kF;
+    case Op::SAMPLE:
+    case Op::SAMPLE_B:
+    case Op::SAMPLE_C:
+    case Op::SAMPLE_C_LZ:
+    case Op::SAMPLE_D:
+    case Op::SAMPLE_L:
+    case Op::SAMPLE_LS:
+    case Op::SAMPLE_C_LZ_S:
+    case Op::SAMPLE_CL_S:
+    case Op::SAMPLE_B_CL_S:
+    case Op::SAMPLE_D_CL_S:
+    case Op::SAMPLE_C_CL_S:
+    case Op::GATHER4:
+    case Op::GATHER4_C:
+    case Op::GATHER4_PO:
+    case Op::GATHER4_PO_C:
+    case Op::GATHER4_S:
+    case Op::GATHER4_CS:
+    case Op::GATHER4_PO_S:
+    case Op::GATHER4_PO_CS:
+    case Op::LOD:
+    case Op::SAMPLE_POS:
+    case Op::EVAL_CENTROID:
+    case Op::EVAL_SAMPLE_INDEX:
+    case Op::EVAL_SNAPPED:
+      h.def_flags = FLAG_F;
+      h.use_flags = FLAG_F;
       break;
-    case Op::Ld:
-    case Op::LdMs:
-    case Op::LdS:
-    case Op::LdMsS:
-    case Op::LdUavTyped:
-    case Op::LdUavTypedS:
-      h.defFlags = kF;
-      h.useFlags = kS;
+    case Op::LD:
+    case Op::LD_MS:
+    case Op::LD_S:
+    case Op::LD_MS_S:
+    case Op::LD_UAV_TYPED:
+    case Op::LD_UAV_TYPED_S:
+      h.def_flags = FLAG_F;
+      h.use_flags = FLAG_S;
       break;
-    case Op::StoreUavTyped:
-      h.useFlags = kF;
+    case Op::STORE_UAV_TYPED:
+      h.use_flags = FLAG_F;
       break;
-    case Op::DtoF:
-      h.defFlags = kF;
-      h.useFlags = kU;
+    case Op::DTO_F:
+      h.def_flags = FLAG_F;
+      h.use_flags = FLAG_U;
       break;
-    case Op::LdStructured:
-    case Op::LdStructuredS:
-    case Op::StoreStructured:
-    case Op::ResInfo:
-      h.useFlags = kU;
+    case Op::LD_STRUCTURED:
+    case Op::LD_STRUCTURED_S:
+    case Op::STORE_STRUCTURED:
+    case Op::RES_INFO:
+      h.use_flags = FLAG_U;
       break;
     default:
       break;
@@ -496,11 +496,11 @@ OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
 bool InstructionReadsFrom(const dxbc::Instruction& inst, uint32_t reg,
                           uint8_t lane) {
   const uint32_t num_dst = NumDestOperands(inst);
-  for (uint32_t i = num_dst; i < inst.numOperands; ++i) {
+  for (uint32_t i = num_dst; i < inst.num_operands; ++i) {
     const auto& op = inst.operands[i];
-    if (op.type != dxbc::OperandType::Temp || op.Reg() != reg) continue;
-    if (op.numComponents == 1 && lane == 0) return true;
-    if (op.selMode == dxbc::OperandSelectionMode::Select1 && op.swizzle[0] == lane) {
+    if (op.type != dxbc::OperandType::TEMP || op.Reg() != reg) continue;
+    if (op.num_components == 1 && lane == 0) return true;
+    if (op.sel_mode == dxbc::OperandSelectionMode::SELECT1 && op.swizzle[0] == lane) {
       return true;
     }
     for (int c = 0; c < 4; ++c) {
@@ -515,7 +515,7 @@ bool InstructionWritesTo(const dxbc::Instruction& inst, uint32_t reg,
   const uint32_t num_dst = NumDestOperands(inst);
   for (uint32_t d = 0; d < num_dst; ++d) {
     const auto& op = inst.operands[d];
-    if (op.type == dxbc::OperandType::Temp && op.Reg() == reg) {
+    if (op.type == dxbc::OperandType::TEMP && op.Reg() == reg) {
       if ((MaskForOperandWrite(op) & (1u << lane)) != 0) return true;
     }
   }
@@ -534,25 +534,25 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
   };
   for (uint32_t i = 0; i < n; ++i) {
     switch (insts[i].opcode) {
-      case dxbc::Opcode::If:
-      case dxbc::Opcode::Else:
-      case dxbc::Opcode::EndIf:
-      case dxbc::Opcode::Loop:
-      case dxbc::Opcode::EndLoop:
-      case dxbc::Opcode::Switch:
-      case dxbc::Opcode::Case:
-      case dxbc::Opcode::Default:
-      case dxbc::Opcode::EndSwitch:
-      case dxbc::Opcode::Label:
+      case dxbc::Opcode::IF:
+      case dxbc::Opcode::ELSE:
+      case dxbc::Opcode::END_IF:
+      case dxbc::Opcode::LOOP:
+      case dxbc::Opcode::END_LOOP:
+      case dxbc::Opcode::SWITCH:
+      case dxbc::Opcode::CASE:
+      case dxbc::Opcode::DEFAULT:
+      case dxbc::Opcode::END_SWITCH:
+      case dxbc::Opcode::LABEL:
         mark_leader(i);
         mark_leader(i + 1);
         break;
-      case dxbc::Opcode::Break:
-      case dxbc::Opcode::BreakC:
-      case dxbc::Opcode::Continue:
-      case dxbc::Opcode::ContinueC:
-      case dxbc::Opcode::Ret:
-      case dxbc::Opcode::RetC:
+      case dxbc::Opcode::BREAK:
+      case dxbc::Opcode::BREAK_C:
+      case dxbc::Opcode::CONTINUE:
+      case dxbc::Opcode::CONTINUE_C:
+      case dxbc::Opcode::RET:
+      case dxbc::Opcode::RET_C:
         mark_leader(i + 1);
         break;
       default:
@@ -560,14 +560,14 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
     }
   }
 
-  cfg.instToBlock.assign(n, 0);
+  cfg.inst_to_block.assign(n, 0);
   auto& blocks = cfg.blocks;
   for (uint32_t i = 0; i < n; ++i) {
     if (is_leader[i]) {
       if (!blocks.empty()) blocks.back().end = i;
       blocks.push_back({i, n, {}, {}});
     }
-    cfg.instToBlock[i] = static_cast<uint32_t>(blocks.size() - 1);
+    cfg.inst_to_block[i] = static_cast<uint32_t>(blocks.size() - 1);
   }
 
   auto add_edge = [&](uint32_t from, uint32_t to) {
@@ -586,14 +586,14 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
   std::vector<uint32_t> sws;
   for (uint32_t i = 0; i < n; ++i) {
     switch (insts[i].opcode) {
-      case dxbc::Opcode::If:
-      case dxbc::Opcode::Loop:
+      case dxbc::Opcode::IF:
+      case dxbc::Opcode::LOOP:
         stack.push_back(i);
         break;
-      case dxbc::Opcode::Else:
+      case dxbc::Opcode::ELSE:
         if (!stack.empty()) match_else[stack.back()] = i;
         break;
-      case dxbc::Opcode::EndIf:
+      case dxbc::Opcode::END_IF:
         if (!stack.empty()) {
           const uint32_t s = stack.back();
           stack.pop_back();
@@ -604,7 +604,7 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
           }
         }
         break;
-      case dxbc::Opcode::EndLoop:
+      case dxbc::Opcode::END_LOOP:
         if (!stack.empty()) {
           const uint32_t s = stack.back();
           stack.pop_back();
@@ -612,16 +612,16 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
           match_start[i] = s;
         }
         break;
-      case dxbc::Opcode::Switch:
+      case dxbc::Opcode::SWITCH:
         stack.push_back(i);
         sws.push_back(i);
         switch_targets[i] = {};
         break;
-      case dxbc::Opcode::Case:
-      case dxbc::Opcode::Default:
+      case dxbc::Opcode::CASE:
+      case dxbc::Opcode::DEFAULT:
         if (!sws.empty()) switch_targets[sws.back()].push_back(i);
         break;
-      case dxbc::Opcode::EndSwitch:
+      case dxbc::Opcode::END_SWITCH:
         if (!stack.empty()) {
           const uint32_t s = stack.back();
           stack.pop_back();
@@ -636,7 +636,7 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
   }
 
   auto resolve_non_else_target = [&](uint32_t inst_idx) -> uint32_t {
-    while (inst_idx < n && insts[inst_idx].opcode == dxbc::Opcode::Else) {
+    while (inst_idx < n && insts[inst_idx].opcode == dxbc::Opcode::ELSE) {
       inst_idx = match_end_of_else[inst_idx];
     }
     return inst_idx;
@@ -654,77 +654,77 @@ Cfg BuildCfg(const std::vector<dxbc::Instruction>& insts) {
     const auto op = insts[last].opcode;
     const bool has_next = (b + 1 < blocks.size());
 
-    if (op == dxbc::Opcode::If) {
+    if (op == dxbc::Opcode::IF) {
       const uint32_t true_target = resolve_non_else_target(blocks[b].end);
-      if (true_target < n) add_edge(b, cfg.instToBlock[true_target]);
+      if (true_target < n) add_edge(b, cfg.inst_to_block[true_target]);
       if (match_else[last] < n) {
-        add_edge(b, cfg.instToBlock[match_else[last]]);
+        add_edge(b, cfg.inst_to_block[match_else[last]]);
       } else if (match_end[last] < n) {
-        add_edge(b, cfg.instToBlock[match_end[last]]);
+        add_edge(b, cfg.inst_to_block[match_end[last]]);
       }
       ctrl.push_back({op, last, match_end[last]});
-    } else if (op == dxbc::Opcode::Else) {
+    } else if (op == dxbc::Opcode::ELSE) {
       // Redirected cleanly below to b + 1 (else body).
-    } else if (op == dxbc::Opcode::Loop) {
+    } else if (op == dxbc::Opcode::LOOP) {
       if (has_next) add_edge(b, b + 1);
       ctrl.push_back({op, last, match_end[last]});
-    } else if (op == dxbc::Opcode::Switch) {
+    } else if (op == dxbc::Opcode::SWITCH) {
       auto it = switch_targets.find(last);
       if (it != switch_targets.end()) {
-        for (uint32_t t : it->second) add_edge(b, cfg.instToBlock[t]);
+        for (uint32_t t : it->second) add_edge(b, cfg.inst_to_block[t]);
       }
-      if (match_end[last] < n) add_edge(b, cfg.instToBlock[match_end[last]]);
+      if (match_end[last] < n) add_edge(b, cfg.inst_to_block[match_end[last]]);
       ctrl.push_back({op, last, match_end[last]});
-    } else if (op == dxbc::Opcode::EndLoop) {
-      if (match_start[last] < n) add_edge(b, cfg.instToBlock[match_start[last]]);
-      if (!ctrl.empty() && ctrl.back().op == dxbc::Opcode::Loop) ctrl.pop_back();
-    } else if (op == dxbc::Opcode::EndIf) {
+    } else if (op == dxbc::Opcode::END_LOOP) {
+      if (match_start[last] < n) add_edge(b, cfg.inst_to_block[match_start[last]]);
+      if (!ctrl.empty() && ctrl.back().op == dxbc::Opcode::LOOP) ctrl.pop_back();
+    } else if (op == dxbc::Opcode::END_IF) {
       const uint32_t ft = resolve_non_else_target(blocks[b].end);
-      if (ft < n) add_edge(b, cfg.instToBlock[ft]);
-      if (!ctrl.empty() && ctrl.back().op == dxbc::Opcode::If) ctrl.pop_back();
-    } else if (op == dxbc::Opcode::EndSwitch) {
+      if (ft < n) add_edge(b, cfg.inst_to_block[ft]);
+      if (!ctrl.empty() && ctrl.back().op == dxbc::Opcode::IF) ctrl.pop_back();
+    } else if (op == dxbc::Opcode::END_SWITCH) {
       const uint32_t ft = resolve_non_else_target(blocks[b].end);
-      if (ft < n) add_edge(b, cfg.instToBlock[ft]);
-      if (!ctrl.empty() && ctrl.back().op == dxbc::Opcode::Switch) {
+      if (ft < n) add_edge(b, cfg.inst_to_block[ft]);
+      if (!ctrl.empty() && ctrl.back().op == dxbc::Opcode::SWITCH) {
         ctrl.pop_back();
       }
-    } else if (op == dxbc::Opcode::Break || op == dxbc::Opcode::BreakC) {
+    } else if (op == dxbc::Opcode::BREAK || op == dxbc::Opcode::BREAK_C) {
       for (auto it = ctrl.rbegin(); it != ctrl.rend(); ++it) {
-        if (it->op == dxbc::Opcode::Loop || it->op == dxbc::Opcode::Switch) {
+        if (it->op == dxbc::Opcode::LOOP || it->op == dxbc::Opcode::SWITCH) {
           const uint32_t target = resolve_non_else_target(it->end + 1);
-          if (target < n) add_edge(b, cfg.instToBlock[target]);
+          if (target < n) add_edge(b, cfg.inst_to_block[target]);
           break;
         }
       }
-      if (op == dxbc::Opcode::BreakC) {
+      if (op == dxbc::Opcode::BREAK_C) {
         const uint32_t ft = resolve_non_else_target(blocks[b].end);
-        if (ft < n) add_edge(b, cfg.instToBlock[ft]);
+        if (ft < n) add_edge(b, cfg.inst_to_block[ft]);
       }
-    } else if (op == dxbc::Opcode::Continue || op == dxbc::Opcode::ContinueC) {
+    } else if (op == dxbc::Opcode::CONTINUE || op == dxbc::Opcode::CONTINUE_C) {
       for (auto it = ctrl.rbegin(); it != ctrl.rend(); ++it) {
-        if (it->op == dxbc::Opcode::Loop) {
-          add_edge(b, cfg.instToBlock[it->start]);
+        if (it->op == dxbc::Opcode::LOOP) {
+          add_edge(b, cfg.inst_to_block[it->start]);
           break;
         }
       }
-      if (op == dxbc::Opcode::ContinueC) {
+      if (op == dxbc::Opcode::CONTINUE_C) {
         const uint32_t ft = resolve_non_else_target(blocks[b].end);
-        if (ft < n) add_edge(b, cfg.instToBlock[ft]);
+        if (ft < n) add_edge(b, cfg.inst_to_block[ft]);
       }
-    } else if (op == dxbc::Opcode::Ret) {
+    } else if (op == dxbc::Opcode::RET) {
       // Terminates path
-    } else if (op == dxbc::Opcode::RetC) {
+    } else if (op == dxbc::Opcode::RET_C) {
       const uint32_t ft = resolve_non_else_target(blocks[b].end);
-      if (ft < n) add_edge(b, cfg.instToBlock[ft]);
+      if (ft < n) add_edge(b, cfg.inst_to_block[ft]);
     } else {
       const uint32_t ft = resolve_non_else_target(blocks[b].end);
-      if (ft < n) add_edge(b, cfg.instToBlock[ft]);
+      if (ft < n) add_edge(b, cfg.inst_to_block[ft]);
     }
   }
 
   for (uint32_t b = 0; b < blocks.size(); ++b) {
     const uint32_t last = blocks[b].end - 1;
-    if (insts[last].opcode == dxbc::Opcode::Else && b + 1 < blocks.size()) {
+    if (insts[last].opcode == dxbc::Opcode::ELSE && b + 1 < blocks.size()) {
       for (uint32_t s : blocks[b].succ) {
         auto& p = blocks[s].pred;
         p.erase(std::remove(p.begin(), p.end(), b), p.end());

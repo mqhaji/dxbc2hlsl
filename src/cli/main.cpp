@@ -97,31 +97,31 @@ std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,
                               const fs::path& path) {
   std::string out;
   out += "File: " + path.string() + "\n";
-  out += "Profile: " + info.targetProfile + " (stage: " + info.stage + ")\n";
-  out += "RDEF: " + std::string(info.hasRdef ? "yes" : "no") + "  DebugInfo: " + std::string(info.hasDebugInfo ? "yes" : "no");
-  if (info.debugSourceFileCount > 0) {
-    out += " (" + std::to_string(info.debugSourceFileCount) + " embedded source file" + (info.debugSourceFileCount == 1 ? "" : "s") + ")";
+  out += "Profile: " + info.target_profile + " (stage: " + info.stage + ")\n";
+  out += "RDEF: " + std::string(info.has_rdef ? "yes" : "no") + "  DebugInfo: " + std::string(info.has_debug_info ? "yes" : "no");
+  if (info.debug_source_file_count > 0) {
+    out += " (" + std::to_string(info.debug_source_file_count) + " embedded source file" + (info.debug_source_file_count == 1 ? "" : "s") + ")";
   }
   out += "\n";
-  if (!info.sourceFile.empty()) out += "Source: " + info.sourceFile + "\n";
-  if (!info.entryPoint.empty()) out += "Entry: " + info.entryPoint + "\n";
-  if (!info.compilerInfo.empty()) out += "Compiler: " + info.compilerInfo + "\n";
-  out += "Instructions: " + std::to_string(info.instructionCount) + "  Temps: " + std::to_string(info.tempCount) + "\n";
-  out += "Counts: in=" + std::to_string(info.inputCount) + " out=" + std::to_string(info.outputCount) + " cb=" + std::to_string(info.cbufferCount) + " srv=" + std::to_string(info.srvCount) + " uav=" + std::to_string(info.uavCount) + " smp=" + std::to_string(info.samplerCount) + " tgsm=" + std::to_string(info.tgsmCount) + "\n";
-  if (!info.inputSemantics.empty()) {
+  if (!info.source_file.empty()) out += "Source: " + info.source_file + "\n";
+  if (!info.entry_point.empty()) out += "Entry: " + info.entry_point + "\n";
+  if (!info.compiler_info.empty()) out += "Compiler: " + info.compiler_info + "\n";
+  out += "Instructions: " + std::to_string(info.instruction_count) + "  Temps: " + std::to_string(info.temp_count) + "\n";
+  out += "Counts: in=" + std::to_string(info.input_count) + " out=" + std::to_string(info.output_count) + " cb=" + std::to_string(info.cbuffer_count) + " srv=" + std::to_string(info.srv_count) + " uav=" + std::to_string(info.uav_count) + " smp=" + std::to_string(info.sampler_count) + " tgsm=" + std::to_string(info.tgsm_count) + "\n";
+  if (!info.input_semantics.empty()) {
     out += "Inputs:";
-    for (const auto& s : info.inputSemantics) out += " " + s;
+    for (const auto& s : info.input_semantics) out += " " + s;
     out += "\n";
   }
-  if (!info.outputSemantics.empty()) {
+  if (!info.output_semantics.empty()) {
     out += "Outputs:";
-    for (const auto& s : info.outputSemantics) out += " " + s;
+    for (const auto& s : info.output_semantics) out += " " + s;
     out += "\n";
   }
   if (!info.resources.empty()) {
     out += "Resources:\n";
     for (const auto& r : info.resources) {
-      out += "  " + r.kind + " " + r.name + " (slot=" + std::to_string(r.bindSlot);
+      out += "  " + r.kind + " " + r.name + " (slot=" + std::to_string(r.bind_slot);
       if (r.space > 0) out += ", space=" + std::to_string(r.space);
       out += ")\n";
     }
@@ -132,7 +132,7 @@ std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,
 bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
                   std::string& error) {
   UINT flags = D3DCOMPILE_OPTIMIZATION_LEVEL3;
-  if (result.targetProfile.ends_with("_5_1")) {
+  if (result.target_profile.ends_with("_5_1")) {
     flags |= D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES;
   }
   Microsoft::WRL::ComPtr<ID3DBlob> code;
@@ -140,7 +140,7 @@ bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
   const std::string src_name = label.string();
   const HRESULT hr = D3DCompile(
       result.hlsl.data(), result.hlsl.size(), src_name.c_str(), nullptr, nullptr,
-      result.entryPoint.c_str(), result.targetProfile.c_str(), flags, 0,
+      result.entry_point.c_str(), result.target_profile.c_str(), flags, 0,
       code.GetAddressOf(), errors.GetAddressOf());
   if (FAILED(hr)) {
     if (errors && errors->GetBufferSize() > 0) {
@@ -184,17 +184,17 @@ std::string FormatInspectJson(const dxbc2hlsl::InspectInfo& info,
                               const fs::path& path) {
   std::string out = "{\n";
   out += "  \"file\": \"" + JsonEscape(path.string()) + "\",\n";
-  out += "  \"profile\": \"" + JsonEscape(info.targetProfile) + "\",\n";
+  out += "  \"profile\": \"" + JsonEscape(info.target_profile) + "\",\n";
   out += "  \"stage\": \"" + JsonEscape(info.stage) + "\",\n";
-  out += "  \"hasRdef\": " + std::string(info.hasRdef ? "true" : "false") + ",\n";
-  out += "  \"hasDebugInfo\": " + std::string(info.hasDebugInfo ? "true" : "false") + ",\n";
-  out += "  \"debugSourceFileCount\": " + std::to_string(info.debugSourceFileCount) + ",\n";
-  out += "  \"sourceFile\": \"" + JsonEscape(info.sourceFile) + "\",\n";
-  out += "  \"entryPoint\": \"" + JsonEscape(info.entryPoint) + "\",\n";
-  out += "  \"compilerInfo\": \"" + JsonEscape(info.compilerInfo) + "\",\n";
-  out += "  \"instructionCount\": " + std::to_string(info.instructionCount) + ",\n";
-  out += "  \"tempCount\": " + std::to_string(info.tempCount) + ",\n";
-  out += "  \"counts\": { \"in\": " + std::to_string(info.inputCount) + ", \"out\": " + std::to_string(info.outputCount) + ", \"cb\": " + std::to_string(info.cbufferCount) + ", \"srv\": " + std::to_string(info.srvCount) + ", \"uav\": " + std::to_string(info.uavCount) + ", \"smp\": " + std::to_string(info.samplerCount) + ", \"tgsm\": " + std::to_string(info.tgsmCount) + " },\n";
+  out += "  \"hasRdef\": " + std::string(info.has_rdef ? "true" : "false") + ",\n";
+  out += "  \"hasDebugInfo\": " + std::string(info.has_debug_info ? "true" : "false") + ",\n";
+  out += "  \"debugSourceFileCount\": " + std::to_string(info.debug_source_file_count) + ",\n";
+  out += "  \"sourceFile\": \"" + JsonEscape(info.source_file) + "\",\n";
+  out += "  \"entryPoint\": \"" + JsonEscape(info.entry_point) + "\",\n";
+  out += "  \"compilerInfo\": \"" + JsonEscape(info.compiler_info) + "\",\n";
+  out += "  \"instructionCount\": " + std::to_string(info.instruction_count) + ",\n";
+  out += "  \"tempCount\": " + std::to_string(info.temp_count) + ",\n";
+  out += "  \"counts\": { \"in\": " + std::to_string(info.input_count) + ", \"out\": " + std::to_string(info.output_count) + ", \"cb\": " + std::to_string(info.cbuffer_count) + ", \"srv\": " + std::to_string(info.srv_count) + ", \"uav\": " + std::to_string(info.uav_count) + ", \"smp\": " + std::to_string(info.sampler_count) + ", \"tgsm\": " + std::to_string(info.tgsm_count) + " },\n";
   auto write_str_arr = [&](const char* key, const std::vector<std::string>& arr) {
     out += std::string("  \"") + key + "\": [";
     for (size_t i = 0; i < arr.size(); ++i) {
@@ -203,13 +203,13 @@ std::string FormatInspectJson(const dxbc2hlsl::InspectInfo& info,
     }
     out += "],\n";
   };
-  write_str_arr("inputSemantics", info.inputSemantics);
-  write_str_arr("outputSemantics", info.outputSemantics);
+  write_str_arr("inputSemantics", info.input_semantics);
+  write_str_arr("outputSemantics", info.output_semantics);
   out += "  \"resources\": [";
   for (size_t i = 0; i < info.resources.size(); ++i) {
     const auto& r = info.resources[i];
     if (i > 0) out += ",";
-    out += "\n    { \"kind\": \"" + JsonEscape(r.kind) + "\", \"name\": \"" + JsonEscape(r.name) + "\", \"slot\": " + std::to_string(r.bindSlot) + ", \"space\": " + std::to_string(r.space) + ", \"rangeId\": " + std::to_string(r.rangeId) + " }";
+    out += "\n    { \"kind\": \"" + JsonEscape(r.kind) + "\", \"name\": \"" + JsonEscape(r.name) + "\", \"slot\": " + std::to_string(r.bind_slot) + ", \"space\": " + std::to_string(r.space) + ", \"rangeId\": " + std::to_string(r.range_id) + " }";
   }
   if (!info.resources.empty()) out += "\n  ";
   out += "]\n}\n";
@@ -273,9 +273,9 @@ int main(int argc, char** argv) {
     } else if (arg == "--mode" && i + 1 < argc) {
       const std::string_view mode = argv[++i];
       if (mode == "exact") {
-        options.mode = dxbc2hlsl::Mode::Exact;
+        options.mode = dxbc2hlsl::Mode::EXACT;
       } else if (mode == "readable") {
-        options.mode = dxbc2hlsl::Mode::Readable;
+        options.mode = dxbc2hlsl::Mode::READABLE;
       } else {
         std::fprintf(stderr, "Unknown mode: %s\n", argv[i]);
         PauseIfExplorerDrop(explorer_drop);

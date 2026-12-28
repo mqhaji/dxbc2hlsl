@@ -29,13 +29,13 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
       error = "IFCE class type table out of bounds";
       return false;
     }
-    out.classTypes.resize(class_type_count);
+    out.class_types.resize(class_type_count);
     for (uint32_t i = 0; i < class_type_count; ++i) {
       const size_t p = static_cast<size_t>(class_type_offset) + i * 12u;
-      auto& ct = out.classTypes[i];
+      auto& ct = out.class_types[i];
       ct.name = ReadCString(chunk, ReadU32(chunk, p));
       ct.id = static_cast<uint16_t>(i);
-      ct.cbStride = ReadU16(chunk, p + 6);
+      ct.cb_stride = ReadU16(chunk, p + 6);
       ct.texture = ReadU16(chunk, p + 8);
       ct.sampler = ReadU16(chunk, p + 10);
     }
@@ -47,14 +47,14 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
       error = "IFCE class instance table out of bounds";
       return false;
     }
-    out.classInstances.resize(class_inst_count);
+    out.class_instances.resize(class_inst_count);
     for (uint32_t i = 0; i < class_inst_count; ++i) {
       const size_t p = static_cast<size_t>(class_inst_offset) + i * 16u;
-      auto& ci = out.classInstances[i];
+      auto& ci = out.class_instances[i];
       ci.name = ReadCString(chunk, ReadU32(chunk, p));
       ci.id = ReadU16(chunk, p + 4);
-      ci.constBuf = ReadU16(chunk, p + 8);
-      ci.constBufOffset = ReadU16(chunk, p + 10);
+      ci.const_buf = ReadU16(chunk, p + 8);
+      ci.const_buf_offset = ReadU16(chunk, p + 10);
       ci.texture = ReadU16(chunk, p + 12);
       ci.sampler = ReadU16(chunk, p + 14);
     }
@@ -77,7 +77,7 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
       for (uint32_t k = 0; k < count; ++k) {
         const uint16_t type_id = ReadU16(chunk, type_ids_off + k * 2u);
         const uint32_t table_id = ReadU32(chunk, table_ids_off + k * 4u);
-        out.tableIdToTypeId[table_id] = type_id;
+        out.table_id_to_type_id[table_id] = type_id;
       }
     }
   }

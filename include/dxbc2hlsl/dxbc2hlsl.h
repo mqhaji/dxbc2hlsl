@@ -15,21 +15,21 @@ namespace dxbc2hlsl {
 
 // Both modes produce 1:1 (0-ULP) equivalent HLSL.
 enum class Mode {
-  Exact,     // Raw register/cbuffer layout with minimal transforms.
-  Readable,  // Named cbuffer/I/O, bit-exact intrinsic collapses, and structured control flow.
+  EXACT,     // Raw register/cbuffer layout with minimal transforms.
+  READABLE,  // Named cbuffer/I/O, bit-exact intrinsic collapses, and structured control flow.
 };
 
 struct Options {
-  Mode mode = Mode::Readable;
-  bool emitDebugNames = true;
-  bool emitComments = false;
+  Mode mode = Mode::READABLE;
+  bool emit_debug_names = true;
+  bool emit_comments = false;
 };
 
 struct Result {
   bool ok = false;
   std::string hlsl;
-  std::string entryPoint = "main";
-  std::string targetProfile;
+  std::string entry_point = "main";
+  std::string target_profile;
   std::vector<std::string> warnings;
   std::string error;
 };
@@ -40,34 +40,34 @@ struct DebugSourceFile {
 };
 
 struct ResourceSummary {
-  uint32_t bindSlot = 0;
+  uint32_t bind_slot = 0;
   uint32_t space = 0;
-  uint32_t rangeId = 0;
+  uint32_t range_id = 0;
   std::string name;
   std::string kind;
 };
 
 struct InspectInfo {
   bool ok = false;
-  std::string targetProfile;
+  std::string target_profile;
   std::string stage;  // "vs", "ps", "cs", "gs", "hs", "ds"
-  bool hasRdef = false;
-  bool hasDebugInfo = false;
-  std::string sourceFile;
-  std::string entryPoint;
-  std::string compilerInfo;
-  uint32_t debugSourceFileCount = 0;
-  uint32_t instructionCount = 0;
-  uint32_t tempCount = 0;
-  uint32_t inputCount = 0;
-  uint32_t outputCount = 0;
-  uint32_t cbufferCount = 0;
-  uint32_t srvCount = 0;
-  uint32_t uavCount = 0;
-  uint32_t samplerCount = 0;
-  uint32_t tgsmCount = 0;
-  std::vector<std::string> inputSemantics;
-  std::vector<std::string> outputSemantics;
+  bool has_rdef = false;
+  bool has_debug_info = false;
+  std::string source_file;
+  std::string entry_point;
+  std::string compiler_info;
+  uint32_t debug_source_file_count = 0;
+  uint32_t instruction_count = 0;
+  uint32_t temp_count = 0;
+  uint32_t input_count = 0;
+  uint32_t output_count = 0;
+  uint32_t cbuffer_count = 0;
+  uint32_t srv_count = 0;
+  uint32_t uav_count = 0;
+  uint32_t sampler_count = 0;
+  uint32_t tgsm_count = 0;
+  std::vector<std::string> input_semantics;
+  std::vector<std::string> output_semantics;
   std::vector<ResourceSummary> resources;
   std::string error;
 };

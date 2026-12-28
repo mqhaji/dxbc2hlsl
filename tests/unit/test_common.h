@@ -24,12 +24,12 @@
 #include <string>
 #include <vector>
 
-extern int gFailures;
+extern int g_failures;
 
 inline void Check(bool cond, const char* expr, const char* file, int line) {
   if (!cond) {
     std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", file, line, expr);
-    ++gFailures;
+    ++g_failures;
   }
 }
 
@@ -48,7 +48,7 @@ inline std::vector<uint8_t> ReadFile(const char* path) {
 
 // test_decoder.cpp
 void TestInvalidInputs();
-void TestDecodeAsmEdgeOps(const char* path, bool expectRdef);
+void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef);
 void TestSdbgParser();
 void TestWave3SdbgExtractInspectAndCAbi();
 void TestSharedLibraryDllExports();
