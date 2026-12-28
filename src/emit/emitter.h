@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Top-level HLSL emission entry point.
 
 #include "analysis/resources.h"
 #include "analysis/signatures.h"

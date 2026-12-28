@@ -13,6 +13,9 @@ on:
       - 'AGENTS.md'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -86,7 +89,7 @@ jobs:
         run: |
           $pkg = "build\pkg\dxbc2hlsl-win64"
           New-Item -ItemType Directory -Force "$pkg\lib", "$pkg\include\dxbc2hlsl", "$pkg\scripts" | Out-Null
-          Copy-Item bin\Release\dxbc2hlsl.exe, bin\Release\dxbc2hlsl.pdb, bin\Release\dxbc2hlsl.dll, bin\Release\dxbc2hlsl_dll.pdb, README.md "$pkg\"
+          Copy-Item bin\Release\dxbc2hlsl.exe, bin\Release\dxbc2hlsl.pdb, bin\Release\dxbc2hlsl.dll, bin\Release\dxbc2hlsl_dll.pdb, LICENSE, README.md "$pkg\"
           Copy-Item lib\Release\dxbc2hlsl_lib.lib, lib\Release\dxbc2hlsl.lib "$pkg\lib\"
           Copy-Item include\dxbc2hlsl\dxbc2hlsl.h, include\dxbc2hlsl\dxbc2hlsl_c.h "$pkg\include\dxbc2hlsl\"
           Copy-Item scripts\install_sendto.ps1 "$pkg\scripts\"
@@ -104,3 +107,21 @@ jobs:
           path: |
             build/dxbc2hlsl-win64.zip
             build/SHA256SUMS.txt
+
+      - name: Update latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          $notes = "Rolling build from ``main`` ($sha). Verified 172/172 EXACT (0 ULP) on WARP in both readable and exact modes."
+          git tag -f latest ${{ github.sha }}
+          git push origin refs/tags/latest --force
+          gh release view latest 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit latest --title "Latest" --notes $notes --prerelease=false --latest
+            gh release upload latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --clobber
+          } else {
+            gh release create latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --title "Latest" --notes $notes --latest
+          }

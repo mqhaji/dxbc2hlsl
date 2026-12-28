@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #include "emit/writer.h"
 
 namespace dxbc2hlsl::emit {
@@ -333,14 +336,32 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
           if (first) { firstBank = b; first = false; }
           else if (b != firstBank) same = false;
         }
-        if (same) readType = BankToValueType(firstBank);
-        else mixedTempBanks = true;
-      } else if (dst.type == dxbc::OperandType::Output) {
-        for (uint8_t c = 0; c < 4; ++c) {
-          if ((mask & (1u << c)) != 0) {
-            if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) readType = f->type;
-            break;
+        if (same) {
+          readType = BankToValueType(firstBank);
+        } else {
+          mixedTempBanks = true;
+          if (!inst.saturate &&
+              inst.operands[1].modifier == dxbc::OperandModifier::None) {
+            readType = ValueType::Uint32;
           }
+        }
+      } else if (dst.type == dxbc::OperandType::Output) {
+        bool firstOut = true;
+        bool mixedOutTypes = false;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) {
+            if (firstOut) {
+              readType = f->type;
+              firstOut = false;
+            } else if (f->type != readType) {
+              mixedOutTypes = true;
+            }
+          }
+        }
+        if (mixedOutTypes && !inst.saturate &&
+            inst.operands[1].modifier == dxbc::OperandModifier::None) {
+          readType = ValueType::Uint32;
         }
       } else if (dst.type == dxbc::OperandType::OutputDepth ||
                  dst.type == dxbc::OperandType::OutputDepthGreaterEqual ||
@@ -383,32 +404,41 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::MovC: {
       const auto& pt = ctx.PhaseTypes();
       ValueType dataType = MinPrecToValueType(dst.minPrecision, ValueType::Float32);
-      if (dst.minPrecision == dxbc::MinPrecision::Default &&
-          dst.type == dxbc::OperandType::Temp && count > 0) {
-        for (uint8_t c = 0; c < 4; ++c) {
-          if ((mask & (1u << c)) != 0) {
-            dataType = BankToValueType(pt.GetDefBank(instIdx, 0, c));
-            break;
-          }
-        }
-      } else if (dst.type == dxbc::OperandType::Output) {
-        for (uint8_t c = 0; c < 4; ++c) {
-          if ((mask & (1u << c)) != 0) {
-            if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) dataType = f->type;
-            break;
-          }
-        }
-      }
-      const auto cond = ReadOperand(inst.operands[1], mask, ValueType::Bool,
-                                    instIdx, 1, ctx,
-                                    inst.operands[1].selMode ==
-                                        dxbc::OperandSelectionMode::Select1);
       const bool aIsFloatMod =
           inst.operands[2].modifier == dxbc::OperandModifier::Abs ||
           inst.operands[2].modifier == dxbc::OperandModifier::AbsNeg;
       const bool bIsFloatMod =
           inst.operands[3].modifier == dxbc::OperandModifier::Abs ||
           inst.operands[3].modifier == dxbc::OperandModifier::AbsNeg;
+      if (dst.minPrecision == dxbc::MinPrecision::Default && count > 0) {
+        bool first = true;
+        bool mixedDstTypes = false;
+        if (dst.type == dxbc::OperandType::Temp) {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            const ValueType lt = BankToValueType(pt.GetDefBank(instIdx, 0, c));
+            if (first) { dataType = lt; first = false; }
+            else if (lt != dataType) mixedDstTypes = true;
+          }
+        } else if (dst.type == dxbc::OperandType::Output) {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) {
+              if (first) { dataType = f->type; first = false; }
+              else if (f->type != dataType) mixedDstTypes = true;
+            }
+          }
+        }
+        if (mixedDstTypes && !inst.saturate && !aIsFloatMod && !bIsFloatMod &&
+            inst.operands[2].modifier == dxbc::OperandModifier::None &&
+            inst.operands[3].modifier == dxbc::OperandModifier::None) {
+          dataType = ValueType::Uint32;
+        }
+      }
+      const auto cond = ReadOperand(inst.operands[1], mask, ValueType::Bool,
+                                    instIdx, 1, ctx,
+                                    inst.operands[1].selMode ==
+                                        dxbc::OperandSelectionMode::Select1);
       const ValueType aReadT = aIsFloatMod ? ValueType::Float32 : dataType;
       const ValueType bReadT = bIsFloatMod ? ValueType::Float32 : dataType;
       const bool coerceToF = (aIsFloatMod || bIsFloatMod);

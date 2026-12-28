@@ -118,6 +118,7 @@ install(TARGETS dxbc2hlsl_lib dxbc2hlsl_shared dxbc2hlsl
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 install(DIRECTORY include/dxbc2hlsl DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(EXPORT dxbc2hlslTargets
     FILE dxbc2hlslTargets.cmake
     NAMESPACE dxbc2hlsl::

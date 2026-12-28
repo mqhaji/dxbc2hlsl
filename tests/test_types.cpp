@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #include "test_common.h"
 
 void TestLiveRangeSplittingAndNoOpCoerce() {
@@ -539,6 +542,144 @@ void TestLdStructuredSwizzle() {
   const size_t p1 = hlsl.find("+ 1u]");
   const size_t p0 = hlsl.find(">> 2]");
   CHECK(p1 != std::string::npos && p0 != std::string::npos && p1 < p0);
+}
+
+void TestMixedBankMovUsesUintCarrier() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Compute;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 2;
+
+  dxbc::Phase phase;
+  phase.tempCount = 2;
+
+  auto makeTempLane = [](uint32_t reg, uint8_t lane) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Select1;
+    op.swizzle[0] = lane;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto makeTempMask = [](uint32_t reg, uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Mask;
+    op.writeMask = mask;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto makeImmU = [](uint32_t v) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 1;
+    op.selMode = dxbc::OperandSelectionMode::Select1;
+    op.imm32[0] = v;
+    return op;
+  };
+
+  // 0: mov r0.y, l(0)
+  {
+    dxbc::Instruction mov0;
+    mov0.opcode = dxbc::Opcode::Mov;
+    mov0.numOperands = 2;
+    mov0.operands[0] = makeTempMask(0, 0x2u);  // .y
+    mov0.operands[1] = makeImmU(0u);
+    phase.insts.push_back(mov0);
+  }
+  // 1: iadd r0.y, r0.y, l(1) -> Uint32/Sint32 integer lane
+  {
+    dxbc::Instruction iadd;
+    iadd.opcode = dxbc::Opcode::IAdd;
+    iadd.numOperands = 3;
+    iadd.operands[0] = makeTempMask(0, 0x2u);  // .y
+    iadd.operands[1] = makeTempLane(0, 1);     // r0.y
+    iadd.operands[2] = makeImmU(1u);
+    phase.insts.push_back(iadd);
+  }
+  // 2: add r0.w, r1.w, l(2.0f) -> pure Float32 def on r0.w
+  {
+    dxbc::Instruction addW;
+    addW.opcode = dxbc::Opcode::Add;
+    addW.numOperands = 3;
+    addW.operands[0] = makeTempMask(0, 0x8u);  // .w
+    addW.operands[1] = makeTempLane(1, 3);     // r1.w
+    addW.operands[2] = makeImmU(0x40000000u);  // 2.0f
+    phase.insts.push_back(addW);
+  }
+  // 3: mov r0.yz, r0.yywy -> mixed Uint32 (.y) + Float32 (.z) write
+  {
+    dxbc::Instruction mov;
+    mov.opcode = dxbc::Opcode::Mov;
+    mov.numOperands = 2;
+    mov.operands[0] = makeTempMask(0, 0x6u);  // .yz
+    mov.operands[1].type = dxbc::OperandType::Temp;
+    mov.operands[1].numComponents = 4;
+    mov.operands[1].selMode = dxbc::OperandSelectionMode::Swizzle;
+    mov.operands[1].swizzle[0] = 1;
+    mov.operands[1].swizzle[1] = 1;
+    mov.operands[1].swizzle[2] = 3;
+    mov.operands[1].swizzle[3] = 1;
+    mov.operands[1].indexDims = 1;
+    mov.operands[1].indices[0].imm = 0;
+    phase.insts.push_back(mov);
+  }
+  // 4: uge r1.x, r0.y, l(6) -> keeps r0.y in Uint32
+  {
+    dxbc::Instruction uge;
+    uge.opcode = dxbc::Opcode::UGe;
+    uge.numOperands = 3;
+    uge.operands[0] = makeTempMask(1, 0x1u);  // .x
+    uge.operands[1] = makeTempLane(0, 1);     // r0.y
+    uge.operands[2] = makeImmU(6u);
+    phase.insts.push_back(uge);
+  }
+  // 5: add r1.y, r0.z, l(1.0f) -> keeps r0.z in Float32
+  {
+    dxbc::Instruction addZ;
+    addZ.opcode = dxbc::Opcode::Add;
+    addZ.numOperands = 3;
+    addZ.operands[0] = makeTempMask(1, 0x2u);  // .y
+    addZ.operands[1] = makeTempLane(0, 2);     // r0.z
+    addZ.operands[2] = makeImmU(0x3f800000u);  // 1.0f
+    phase.insts.push_back(addZ);
+  }
+
+  shader.phases.push_back(phase);
+  dxbc::ReflectionInfo rdef;
+  const auto layout = analysis::BuildShaderLayout(shader, rdef);
+  analysis::SignatureLayout sigs;
+  dxbc::IfceInfo ifce;
+  dxbc::DebugInfo dbg;
+
+  for (Mode mode : {Mode::Readable, Mode::Exact}) {
+    auto types = analysis::AnalyzeTypes(shader, layout, sigs, mode);
+    auto& pt = types.phases[0];
+    // Explicitly force mixed destination banks on `mov r0.yz, r0.yywy`:
+    // lane 1 (.y) = Uint32, lane 2 (.z) = Float32.
+    const size_t defY = (size_t(3) << 3) | 1u;
+    const size_t defZ = (size_t(3) << 3) | 2u;
+    pt.defBank[defY] = analysis::StorageBank::Uint32;
+    pt.defBank[defZ] = analysis::StorageBank::Float32;
+    pt.useBank[(size_t(5) << 5) | (size_t(1) << 2) | 2u] =
+        analysis::StorageBank::Float32;
+    pt.tempBankUsed[0] |=
+        static_cast<uint8_t>((1u << static_cast<uint8_t>(analysis::StorageBank::Float32)) |
+                             (1u << static_cast<uint8_t>(analysis::StorageBank::Uint32)));
+    Options opts;
+    opts.mode = mode;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    CHECK(hlsl.find("float2 _w") == std::string::npos);
+    CHECK(hlsl.find("uint2 _w") != std::string::npos);
+    CHECK(hlsl.find("asfloatbits(_w.y)") != std::string::npos);
+  }
 }
 
 

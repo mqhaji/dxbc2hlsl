@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Binary SHDR/SHEX token-stream decoder.
 
 #include "dxbc/tokens.h"
 

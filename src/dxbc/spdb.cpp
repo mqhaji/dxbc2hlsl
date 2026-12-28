@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #include "dxbc/spdb.h"
 
 #include "dxbc/container.h"

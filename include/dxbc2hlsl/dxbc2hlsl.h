@@ -1,4 +1,10 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Binary DXBC (SM 4.0-5.1) to HLSL decompiler.
+// Pure C++20 STL with no third-party runtime dependencies; all functions are thread-safe.
 
 #include <cstdint>
 #include <span>
@@ -7,9 +13,10 @@
 
 namespace dxbc2hlsl {
 
+// Both modes produce 1:1 (0-ULP) equivalent HLSL.
 enum class Mode {
-  Exact,
-  Readable,
+  Exact,     // Raw register/cbuffer layout with minimal transforms.
+  Readable,  // Named cbuffer/I/O, bit-exact intrinsic collapses, and structured control flow.
 };
 
 struct Options {
@@ -65,8 +72,13 @@ struct InspectInfo {
   std::string error;
 };
 
+// Decompiles a binary DXBC container to HLSL; does not throw on malformed input.
 Result Decompile(std::span<const uint8_t> dxbc, const Options& options = {});
+
+// Extracts original HLSL source files embedded in an SDBG chunk, if present.
 std::vector<DebugSourceFile> ExtractDebugSources(std::span<const uint8_t> dxbc);
+
+// Returns container, reflection, debug, and instruction metadata without emitting HLSL.
 InspectInfo Inspect(std::span<const uint8_t> dxbc);
 
 }  // namespace dxbc2hlsl

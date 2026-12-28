@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Multi-instruction HLSL intrinsic collapse descriptors for Mode::Readable.
 
 #include <cstdint>
 

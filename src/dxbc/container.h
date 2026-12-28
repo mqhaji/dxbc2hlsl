@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// DXBC container and signature chunk reader.
 
 #include "dxbc/tokens.h"
 

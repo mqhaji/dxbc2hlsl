@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Stage signature packing solver (VS/PS/GS/HS/DS/PCSG).
 
 #include "analysis/resources.h"
 #include "dxbc/container.h"

@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Basic-block CFG and per-opcode storage-type hints.
 
 #include "dxbc/decoder.h"
 

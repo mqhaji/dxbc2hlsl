@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// HLSL output buffer and typed operand lowering (ReadOperand/WriteOperand/Coerce).
 
 #include "analysis/resources.h"
 #include "analysis/signatures.h"

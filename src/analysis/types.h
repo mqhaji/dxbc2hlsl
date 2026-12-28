@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Per-lane storage-bank inference, expression fusion, and collapse entry point.
 
 #include "analysis/collapse.h"
 #include "analysis/resources.h"

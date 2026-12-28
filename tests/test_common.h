@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
 
 #include "dxbc2hlsl/dxbc2hlsl.h"
@@ -60,6 +63,7 @@ void TestCaseInsensitiveSemantics();
 void TestBitsetReachingDefsLoop();
 void TestCfgLoopBreakBeforeElse();
 void TestLdStructuredSwizzle();
+void TestMixedBankMovUsesUintCarrier();
 
 // test_readable.cpp
 void TestReadableModeNamedCBufferAndFolding();

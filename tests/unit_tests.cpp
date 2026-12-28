@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #include "test_common.h"
 
 int gFailures = 0;
@@ -17,6 +20,7 @@ int main() {
   TestBitsetReachingDefsLoop();
   TestCfgLoopBreakBeforeElse();
   TestLdStructuredSwizzle();
+  TestMixedBankMovUsesUintCarrier();
   TestWave1StructMatrixCBufferAndPolish();
   TestWave2MadPreciseAndWhileLoop();
   TestWave3SdbgExtractInspectAndCAbi();

@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Unified resource, cbuffer, and SM 5.1 descriptor-array layout.
 
 #include "dxbc/decoder.h"
 #include "dxbc/rdef.h"

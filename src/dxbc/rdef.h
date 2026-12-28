@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// RDEF constant-buffer and resource-binding parser.
 
 #include "dxbc/tokens.h"
 

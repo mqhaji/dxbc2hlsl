@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// IFCE dynamic shader linkage chunk parser.
 
 #include <cstdint>
 #include <span>

@@ -1,4 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #pragma once
+
+// Shared IR indexing keys and operand-clobber helpers.
 
 #include "analysis/cfg.h"
 #include "dxbc/decoder.h"

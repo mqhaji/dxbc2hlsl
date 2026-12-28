@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Musa Haji
+
 #include "dxbc2hlsl/dxbc2hlsl.h"
 
 #include "analysis/resources.h"

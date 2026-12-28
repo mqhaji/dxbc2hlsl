@@ -1,11 +1,31 @@
 param(
     [string]$Decompiler = "$PSScriptRoot\..\bin\Release\dxbc2hlsl.exe",
-    [string]$Fxc = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.28000.0\x64\fxc.exe",
+    [string]$Fxc = "",
     [string]$WarpVerify = "$PSScriptRoot\..\bin\Release\warp_verify.exe",
+    [string]$DsdcDir = $env:DXBC2HLSL_DSDC_DIR,
+    [string]$AfopDir = $env:DXBC2HLSL_AFOP_DIR,
+    [string]$MgsvDir = $env:DXBC2HLSL_MGSV_DIR,
     [int]$PerGame = 50,
     [int]$VerifyPerGame = 30,
     [switch]$Hardware
 )
+
+if (-not $Fxc) {
+    $kitRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+    if (Test-Path -LiteralPath $kitRoot) {
+        $Fxc = Get-ChildItem -LiteralPath $kitRoot -Filter "fxc.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq "x64" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not $Fxc) {
+        $cmd = Get-Command "fxc.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { $Fxc = $cmd.Source }
+    }
+    if (-not $Fxc) {
+        throw "fxc.exe not found. Pass -Fxc <path> or install the Windows 10/11 SDK."
+    }
+}
 
 $ErrorActionPreference = "Continue"
 $base = "$PSScriptRoot\..\build\corpus_tmp"
@@ -13,11 +33,15 @@ if (Test-Path $base) { Remove-Item -Recurse -Force $base }
 New-Item -ItemType Directory -Force -Path "$base\dsdc", "$base\afop", "$base\mgsv" | Out-Null
 
 # Read-only shader dump sources (NEVER write into game folders)
-$dsdcSrc = "C:\Games\DeathStrandingDC\renodx-dev\dump"
-$afopSrc = "C:\Games\AFOP\renodx-dev\dump"
-$mgsvSrc = "C:\Program Files (x86)\Steam\steamapps\common\MGS_TPP\renodx-dev\dump"
+$dsdcSrc = $DsdcDir
+$afopSrc = $AfopDir
+$mgsvSrc = $MgsvDir
 
 function Copy-Sample([string]$Src, [string]$Dst, [string]$Game, [int]$Limit) {
+    if (-not $Src) {
+        Write-Host "SKIP ${Game}: set -$(($Game.Substring(0,1).ToUpper() + $Game.Substring(1)))Dir or env DXBC2HLSL_$($Game.ToUpper())_DIR"
+        return 0
+    }
     if (-not (Test-Path $Src)) {
         Write-Host "SKIP ${Game}: source folder not found ($Src)"
         return 0

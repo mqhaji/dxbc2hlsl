@@ -1,6 +1,6 @@
 param(
     [string]$Decompiler = "$PSScriptRoot\..\bin\Release\dxbc2hlsl.exe",
-    [string]$Fxc = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.28000.0\x64\fxc.exe",
+    [string]$Fxc = "",
     [string]$WarpVerify = "$PSScriptRoot\..\bin\Release\warp_verify.exe",
     [int]$Milestone = 0,
     [string]$Filter = "",
@@ -11,6 +11,23 @@ param(
     [int]$WarpJobs = 1,
     [switch]$SkipOrigCompile
 )
+
+if (-not $Fxc) {
+    $kitRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+    if (Test-Path -LiteralPath $kitRoot) {
+        $Fxc = Get-ChildItem -LiteralPath $kitRoot -Filter "fxc.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq "x64" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not $Fxc) {
+        $cmd = Get-Command "fxc.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { $Fxc = $cmd.Source }
+    }
+    if (-not $Fxc) {
+        throw "fxc.exe not found. Pass -Fxc <path> or install the Windows 10/11 SDK."
+    }
+}
 
 $ErrorActionPreference = "Continue"
 $scriptRoot = $PSScriptRoot
