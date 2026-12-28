@@ -386,8 +386,8 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           const std::string vt = VectorTypeName(ValueType::Uint32, count);
           ctx.Line("{");
           ctx.indent++;
-          ctx.Line(vt + " _rv = " + val.code + "; uint _ra = " +
-                   FormatDwordIndex(addr, 0, ctx.mode) + ";");
+          ctx.Line(vt + " _rv = " + val.code + ";");
+          ctx.Line("uint _ra = " + FormatDwordIndex(addr, 0, ctx.mode) + ";");
           for (uint8_t i = 0; i < count; ++i) {
             const std::string rhs = std::string("_rv.") + LaneChar(i);
             ctx.Line(name + "[_ra + " + std::to_string(i) + "u] = " +
@@ -430,7 +430,8 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         }
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line("uint _ts = 0u; " + elemType + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
+        ctx.Line("uint _ts = 0u;");
+        ctx.Line(elemType + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
         if (dst.type != dxbc::OperandType::Null && count > 0) {
           std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
           bool first = true;
@@ -511,7 +512,8 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line(vt + " _sv = " + val.code + "; uint _si = " + idx.code + ";");
+        ctx.Line(vt + " _sv = " + val.code + ";");
+        ctx.Line("uint _si = " + idx.code + ";");
         for (uint8_t i = 0; i < count; ++i) {
           const uint32_t sl = baseSlot + i;
           const std::string rhs =
@@ -531,8 +533,9 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line(vt + " _sv = " + val.code + "; uint _si = " + idx.code +
-                 "; uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
+        ctx.Line(vt + " _sv = " + val.code + ";");
+        ctx.Line("uint _si = " + idx.code + ";");
+        ctx.Line("uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
         for (uint8_t i = 0; i < count; ++i) {
           ctx.Line(name + "[_si].d[_so + " + std::to_string(i) +
                    "u] = _sv." + LaneChar(i) + ";");

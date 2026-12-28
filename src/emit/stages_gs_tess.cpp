@@ -349,10 +349,10 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& outHlsl,
   outHlsl += "void main(" + std::string(inPrimStr) + " GSIn inp[" +
              std::to_string(inVertCount) + "]";
   if (PhaseUsesOperandType(phase, dxbc::OperandType::InputPrimitiveId)) {
-    outHlsl += ",\n          uint vPrim : SV_PrimitiveID";
+    outHlsl += ",\n          uint vPrim: SV_PrimitiveID";
   }
   if (PhaseUsesOperandType(phase, dxbc::OperandType::InputGsInstanceId)) {
-    outHlsl += ",\n          uint vGSInstanceID : SV_GSInstanceID";
+    outHlsl += ",\n          uint vGSInstanceID: SV_GSInstanceID";
   }
   for (const auto& [sIdx, topo] : streamTopos) {
     outHlsl += ",\n          inout " + std::string(GsOutputStreamType(topo)) +
@@ -365,7 +365,7 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& outHlsl,
     const std::string it = VectorTypeName(inArrType, 4);
     outHlsl += "  " + it + " vicp[" + std::to_string(inVertCount) + "][" +
                std::to_string(inSlots) + "];\n";
-    outHlsl += "  [unroll] for (uint _v = 0u; _v < " +
+    outHlsl += "  [unroll]\n  for (uint _v = 0u; _v < " +
                std::to_string(inVertCount) + "u; ++_v) {\n";
     EmitUnpackArray("vicp", "_v", inSlots, ctx.inputRegTypes, gsInFields,
                     "inp[_v]", outHlsl);
@@ -430,10 +430,10 @@ bool EmitDomainShader(EmitContext& ctx, std::string& outHlsl,
 
   outHlsl += "[domain(\"" + std::string(domStr) + "\")]\n";
   outHlsl += "DSOut main(DSPatch patch,\n";
-  outHlsl += "           float" + std::to_string(domDim) + " vDomain : SV_DomainLocation,\n";
+  outHlsl += "           float" + std::to_string(domDim) + " vDomain: SV_DomainLocation,\n";
   outHlsl += "           const OutputPatch<DSCP, " + std::to_string(inCP) + "> op";
   if (PhaseUsesOperandType(phase, dxbc::OperandType::InputPrimitiveId)) {
-    outHlsl += ",\n           uint vPrim : SV_PrimitiveID";
+    outHlsl += ",\n           uint vPrim: SV_PrimitiveID";
   }
   outHlsl += ") {\n";
   outHlsl += "  DSOut o = (DSOut)0;\n";
@@ -443,7 +443,7 @@ bool EmitDomainShader(EmitContext& ctx, std::string& outHlsl,
     if (usesVicp || !usesVocp) {
       outHlsl += "  " + ct + " vicp[" + std::to_string(inCP) + "][" +
                  std::to_string(inSlots) + "];\n";
-      outHlsl += "  [unroll] for (uint _c = 0u; _c < " + std::to_string(inCP) +
+      outHlsl += "  [unroll]\n  for (uint _c = 0u; _c < " + std::to_string(inCP) +
                  "u; ++_c) {\n";
       EmitUnpackArray("vicp", "_c", inSlots, ctx.inputRegTypes, ctx.sigs.inputs,
                       "op[_c]", outHlsl);
@@ -452,7 +452,7 @@ bool EmitDomainShader(EmitContext& ctx, std::string& outHlsl,
     if (usesVocp) {
       outHlsl += "  " + ct + " vocp[" + std::to_string(inCP) + "][" +
                  std::to_string(inSlots) + "];\n";
-      outHlsl += "  [unroll] for (uint _c = 0u; _c < " + std::to_string(inCP) +
+      outHlsl += "  [unroll]\n  for (uint _c = 0u; _c < " + std::to_string(inCP) +
                  "u; ++_c) {\n";
       EmitUnpackArray("vocp", "_c", inSlots, ctx.outputRegTypes, ctx.sigs.inputs,
                       "op[_c]", outHlsl);
@@ -573,7 +573,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& outHlsl,
     std::string block;
     if (isLoop) {
       const char* idName = isJoin ? "vJoinInstanceID" : "vForkInstanceID";
-      block += "  [unroll] for (uint " + std::string(idName) + " = 0u; " +
+      block += "  [unroll]\n  for (uint " + std::string(idName) + " = 0u; " +
                idName + " < " + std::to_string(ph.instanceCount) + "u; ++" +
                idName + ") {\n";
       EmitTempDecls(ctx, block, "", "    ");
@@ -651,20 +651,21 @@ bool EmitHullShader(EmitContext& ctx, std::string& outHlsl,
   outHlsl += EmitStructDecl("HSOut", ctx.sigs.outputs);
   outHlsl += EmitPatchStruct("HSPatch", edges, inside, user);
 
-  outHlsl += "HSPatch PatchConstantFunc(\n  InputPatch<HSIn, " +
-             std::to_string(inCP) + "> ip";
+  const std::string pcSig = "HSPatch PatchConstantFunc(";
+  const std::string pcCont = ",\n" + std::string(pcSig.size(), ' ');
+  outHlsl += pcSig + "InputPatch<HSIn, " + std::to_string(inCP) + "> ip";
   if (pcUsesOutputCP) {
-    outHlsl += ",\n  OutputPatch<HSOut, " + std::to_string(outCP) + "> op";
+    outHlsl += pcCont + "OutputPatch<HSOut, " + std::to_string(outCP) + "> op";
   }
   if (pcUsesPrimId) {
-    outHlsl += ",\n  uint vPrim : SV_PrimitiveID";
+    outHlsl += pcCont + "uint vPrim: SV_PrimitiveID";
   }
   outHlsl += ") {\n";
   if (inSlots > 0) {
     const std::string it = VectorTypeName(inArrType, 4);
     outHlsl += "  " + it + " vicp[" + std::to_string(inCP) + "][" +
                std::to_string(inSlots) + "];\n";
-    outHlsl += "  [unroll] for (uint _i = 0u; _i < " + std::to_string(inCP) +
+    outHlsl += "  [unroll]\n  for (uint _i = 0u; _i < " + std::to_string(inCP) +
                "u; ++_i) {\n";
     EmitUnpackArray("vicp", "_i", inSlots, ctx.inputRegTypes, ctx.sigs.inputs,
                     "ip[_i]", outHlsl);
@@ -674,7 +675,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& outHlsl,
     const std::string ot = VectorTypeName(outArrType, 4);
     outHlsl += "  " + ot + " vocp[" + std::to_string(outCP) + "][" +
                std::to_string(outSlots) + "];\n";
-    outHlsl += "  [unroll] for (uint _j = 0u; _j < " + std::to_string(outCP) +
+    outHlsl += "  [unroll]\n  for (uint _j = 0u; _j < " + std::to_string(outCP) +
                "u; ++_j) {\n";
     EmitUnpackArray("vocp", "_j", outSlots, ctx.outputRegTypes, ctx.sigs.outputs,
                     "op[_j]", outHlsl);
@@ -721,11 +722,11 @@ bool EmitHullShader(EmitContext& ctx, std::string& outHlsl,
                }(), ctx) + ")]\n";
   }
   outHlsl += "HSOut main(InputPatch<HSIn, " + std::to_string(inCP) + "> ip,\n";
-  outHlsl += "           uint vOutputControlPointID : SV_OutputControlPointID";
+  outHlsl += "           uint vOutputControlPointID: SV_OutputControlPointID";
   if (ctrlPhaseIdx != SIZE_MAX &&
       PhaseUsesOperandType(ctx.shader.phases[ctrlPhaseIdx],
                            dxbc::OperandType::InputPrimitiveId)) {
-    outHlsl += ",\n           uint vPrim : SV_PrimitiveID";
+    outHlsl += ",\n           uint vPrim: SV_PrimitiveID";
   }
   outHlsl += ") {\n";
   if (ctrlPhaseIdx != SIZE_MAX) {
@@ -733,7 +734,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& outHlsl,
       const std::string it = VectorTypeName(inArrType, 4);
       outHlsl += "  " + it + " vicp[" + std::to_string(inCP) + "][" +
                  std::to_string(inSlots) + "];\n";
-      outHlsl += "  [unroll] for (uint _i = 0u; _i < " + std::to_string(inCP) +
+      outHlsl += "  [unroll]\n  for (uint _i = 0u; _i < " + std::to_string(inCP) +
                  "u; ++_i) {\n";
       EmitUnpackArray("vicp", "_i", inSlots, ctx.inputRegTypes, ctx.sigs.inputs,
                       "ip[_i]", outHlsl);

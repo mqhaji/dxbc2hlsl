@@ -68,36 +68,36 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
         p += analysis::InterpolationQualifier(f.interp);
       }
       const std::string pname = "_in_" + f.fieldName;
-      p += type + " " + pname + (f.isArray1 ? "[1]" : "") + " : " + f.semantic;
+      p += type + " " + pname + (f.isArray1 ? "[1]" : "") + ": " + f.semantic;
       addParam(p, f.isArray1 ? (f.fieldName + "[0]") : f.fieldName,
                f.isArray1 ? (pname + "[0]") : pname);
     }
     if (HasSysVal(ctx.shader, dxbc::OperandType::InputPrimitiveId)) {
-      addParam("uint _in_vPrim : SV_PrimitiveID", "vPrim", "_in_vPrim");
+      addParam("uint _in_vPrim: SV_PrimitiveID", "vPrim", "_in_vPrim");
     }
     if (HasSysVal(ctx.shader, dxbc::OperandType::InputCoverageMask)) {
-      addParam("uint _in_vCoverage : SV_Coverage", "vCoverage", "_in_vCoverage");
+      addParam("uint _in_vCoverage: SV_Coverage", "vCoverage", "_in_vCoverage");
     }
     if (HasSysVal(ctx.shader, dxbc::OperandType::InnerCoverage)) {
-      addParam("uint _in_vInnerCoverage : SV_InnerCoverage", "vInnerCoverage",
+      addParam("uint _in_vInnerCoverage: SV_InnerCoverage", "vInnerCoverage",
                "_in_vInnerCoverage");
     }
   } else {
     if (HasSysVal(ctx.shader, dxbc::OperandType::InputThreadId)) {
-      addParam("uint3 _in_vThreadID : SV_DispatchThreadID", "vThreadID",
+      addParam("uint3 _in_vThreadID: SV_DispatchThreadID", "vThreadID",
                "_in_vThreadID");
     }
     if (HasSysVal(ctx.shader, dxbc::OperandType::InputThreadGroupId)) {
-      addParam("uint3 _in_vThreadGroupID : SV_GroupID", "vThreadGroupID",
+      addParam("uint3 _in_vThreadGroupID: SV_GroupID", "vThreadGroupID",
                "_in_vThreadGroupID");
     }
     if (HasSysVal(ctx.shader, dxbc::OperandType::InputThreadIdInGroup)) {
-      addParam("uint3 _in_vThreadIDInGroup : SV_GroupThreadID",
+      addParam("uint3 _in_vThreadIDInGroup: SV_GroupThreadID",
                "vThreadIDInGroup", "_in_vThreadIDInGroup");
     }
     if (HasSysVal(ctx.shader,
                   dxbc::OperandType::InputThreadIdInGroupFlattened)) {
-      addParam("uint _in_vThreadIDInGroupFlattened : SV_GroupIndex",
+      addParam("uint _in_vThreadIDInGroupFlattened: SV_GroupIndex",
                "vThreadIDInGroupFlattened", "_in_vThreadIDInGroupFlattened");
     }
   }
@@ -394,7 +394,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       std::string whileLine = ctx.body.substr(savedLen);
       ctx.body.resize(savedLen);
       ctx.indent = savedIndent;
-      const std::string pfx = "[loop] while (";
+      const std::string pfx = "[loop]\nwhile (";
       const size_t pos = whileLine.find(pfx);
       if (pos != std::string::npos) {
         const size_t cStart = pos + pfx.size();
@@ -402,8 +402,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
         if (cEnd != std::string::npos && cEnd > cStart) {
           const std::string condExpr = whileLine.substr(cStart, cEnd - cStart);
           ctx.loopForHeader[static_cast<uint32_t>(lp)] =
-              "[loop] for (" + initExpr + "; " + condExpr + "; " + stepExpr +
-              ") {";
+              "for (" + initExpr + "; " + condExpr + "; " + stepExpr + ") {";
           ctx.skipInst[stepIdx] = 1;
         }
       }

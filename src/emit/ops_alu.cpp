@@ -16,6 +16,11 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
                            : 1u;
   const auto a = ReadOperand(inst.operands[1], mask, type, instIdx, 1, ctx);
   const auto b = ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
+  const bool isMulDiv = (opStr[0] == '*' || opStr[0] == '/') && opStr[1] == '\0';
+  const bool isAdd = opStr[0] == '+' && opStr[1] == '\0';
+  const ExprPrec opMin = isMulDiv ? ExprPrec::Unary
+                         : isAdd  ? ExprPrec::MulDiv
+                                  : ExprPrec::Atomic;
   std::string bCode;
   if (maskShift) {
     bool allSameImm = b.isImmediate;
@@ -29,10 +34,15 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
     } else {
       bCode = "(" + WrapParens(b) + " & 31u)";
     }
+  } else if (isMulDiv || isAdd) {
+    const bool bIsNeg = (b.code.size() > 1 && b.code[0] == '-') ||
+                        (b.code.size() > 2 && b.code[0] == '(' && b.code[1] == '-');
+    bCode = (isAdd && bIsNeg) ? WrapParens(b)
+                              : WrapForPrec(b, opMin, ctx.mode);
   } else {
     bCode = WrapParens(b);
   }
-  if (opStr[0] == '+' && opStr[1] == '\0') {
+  if (isAdd) {
     auto unwrapNegParen = [](const std::string& s, std::string& out) -> bool {
       if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') {
         return false;
@@ -53,22 +63,22 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
     };
     if (isNegOrAbsNeg(inst.operands[2].modifier) &&
         unwrapNegParen(b.code, inner)) {
-      return WrapParens(a) + " - " + inner;
+      return WrapForPrec(a, ExprPrec::MulDiv, ctx.mode) + " - " + inner;
     }
     if (ctx.mode == Mode::Readable &&
         isNegOrAbsNeg(inst.operands[1].modifier) &&
         inst.operands[2].modifier == dxbc::OperandModifier::None &&
         unwrapNegParen(a.code, inner)) {
-      return WrapParens(b) + " - " + inner;
+      return WrapForPrec(b, ExprPrec::MulDiv, ctx.mode) + " - " + inner;
     }
     if (ctx.mode == Mode::Readable && b.isImmediate &&
         b.code.size() > 1 && b.code[0] == '-' && b.code[1] != '(' &&
         b.code != "-0.0" && b.code != "-2147483648" &&
         b.code.find(',') == std::string::npos) {
-      return WrapParens(a) + " - " + b.code.substr(1);
+      return WrapForPrec(a, ExprPrec::MulDiv, ctx.mode) + " - " + b.code.substr(1);
     }
   }
-  return WrapParens(a) + " " + opStr + " " + bCode;
+  return WrapForPrec(a, opMin, ctx.mode) + " " + opStr + " " + bCode;
 }
 
 bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t instIdx,
@@ -447,7 +457,17 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                             armType, ctx);
       const auto b = Coerce(ReadOperand(inst.operands[3], mask, bReadT, instIdx, 3, ctx),
                             armType, ctx);
-      TypedExpr res{WrapParens(cond) + " ? " + WrapParens(a) + " : " + WrapParens(b),
+      auto wrapArm = [&](const TypedExpr& e) -> std::string {
+        if (ctx.mode == Mode::Readable) {
+          std::string s = WrapForPrec(e, ExprPrec::Unary, ctx.mode);
+          if (s.find('?') == std::string::npos) {
+            s = StripTopLevelNegParens(s, ctx.mode);
+          }
+          return s;
+        }
+        return WrapParens(e);
+      };
+      TypedExpr res{WrapParens(cond) + " ? " + wrapArm(a) + " : " + wrapArm(b),
                     armType, count, false, false, {}, false};
       WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
       return true;
@@ -463,8 +483,8 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const std::string vt = VectorTypeName(ValueType::Uint32, count);
       ctx.Line("{");
       ctx.indent++;
-      ctx.Line(vt + " _sa = " + StripTopLevelNegParens(a.code, ctx.mode) +
-               "; " + vt + " _sb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
+      ctx.Line(vt + " _sa = " + StripTopLevelNegParens(a.code, ctx.mode) + ";");
+      ctx.Line(vt + " _sb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
       ctx.Line(VectorTypeName(ValueType::Bool, count) + " _sc = " + cond.code + ";");
       if (d0.type != dxbc::OperandType::Null) {
         WriteOperand(d0, {"_sc ? _sb : _sa", ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
@@ -556,7 +576,8 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const std::string vt = VectorTypeName(ValueType::Float32, cnt);
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line(vt + " _sc_s, _sc_c; sincos(" + xCode + ", _sc_s, _sc_c);");
+        ctx.Line(vt + " _sc_s, _sc_c;");
+        ctx.Line("sincos(" + xCode + ", _sc_s, _sc_c);");
         WriteOperand(d0, {"_sc_s", ValueType::Float32, cnt, true, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
         WriteOperand(d1, {"_sc_c", ValueType::Float32, cnt, true, false, {}, false}, instIdx, 1, inst.saturate, inst.preciseMask, ctx);
         ctx.indent--;
@@ -625,7 +646,8 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       cmpType = MinPrecToValueType(cmpMp, cmpType);
       const auto a = ReadOperand(inst.operands[1], mask, cmpType, instIdx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, cmpType, instIdx, 2, ctx);
-      TypedExpr res{WrapParens(a) + " " + opStr + " " + WrapParens(b),
+      TypedExpr res{WrapForPrec(a, ExprPrec::AddSub, ctx.mode) + " " + opStr +
+                        " " + WrapForPrec(b, ExprPrec::AddSub, ctx.mode),
                     ValueType::Bool, count, false, false, {}, false};
       WriteOperand(dst, res, instIdx, 0, false, inst.preciseMask, ctx);
       return true;

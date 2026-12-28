@@ -57,6 +57,14 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
   auto emitBin = [&](const char* opStr, ValueType t, bool maskShift = false) {
     const auto lhs = ReadOperandLane(inst.operands[1], dstLane, t, defInstIdx, 1, ctx);
     const auto rhs = ReadOperandLane(inst.operands[2], dstLane, t, defInstIdx, 2, ctx);
+    const bool isMulDiv = (opStr[0] == '*' || opStr[0] == '/') && opStr[1] == '\0';
+    const bool isAdd = opStr[0] == '+' && opStr[1] == '\0';
+    const ExprPrec lhsMin = isMulDiv ? ExprPrec::Unary
+                            : isAdd  ? ExprPrec::MulDiv
+                                     : ExprPrec::Atomic;
+    ExprPrec resPrec = ExprPrec::Lowest;
+    if (isAdd) resPrec = ExprPrec::AddSub;
+    else if (opStr[0] == '/' && opStr[1] == '\0') resPrec = ExprPrec::MulDiv;
     std::string rCode;
     if (maskShift) {
       if (rhs.isImmediate) {
@@ -66,10 +74,15 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
       } else {
         rCode = "(" + WrapParens(rhs) + " & 31u)";
       }
+    } else if (isMulDiv || isAdd) {
+      const bool rhsIsNeg = (rhs.code.size() > 1 && rhs.code[0] == '-') ||
+                            (rhs.code.size() > 2 && rhs.code[0] == '(' && rhs.code[1] == '-');
+      rCode = (isAdd && rhsIsNeg) ? WrapParens(rhs)
+                                  : WrapForPrec(rhs, lhsMin, ctx.mode);
     } else {
       rCode = WrapParens(rhs);
     }
-    if (opStr[0] == '+' && opStr[1] == '\0') {
+    if (isAdd) {
       auto unwrapNeg = [](const std::string& s, std::string& out) -> bool {
         if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') return false;
         int d = 0;
@@ -84,20 +97,25 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
       std::string inner;
       if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
           unwrapNeg(rhs.code, inner)) {
-        return finish({WrapParens(lhs) + " - " + inner, t, 1, false, false, {}, false});
+        return finish({WrapForPrec(lhs, ExprPrec::MulDiv, ctx.mode) + " - " + inner,
+                       t, 1, false, false, {}, false, ExprPrec::AddSub});
       }
       if (inst.operands[1].modifier == dxbc::OperandModifier::Neg &&
           inst.operands[2].modifier == dxbc::OperandModifier::None &&
           unwrapNeg(lhs.code, inner)) {
-        return finish({WrapParens(rhs) + " - " + inner, t, 1, false, false, {}, false});
+        return finish({WrapForPrec(rhs, ExprPrec::MulDiv, ctx.mode) + " - " + inner,
+                       t, 1, false, false, {}, false, ExprPrec::AddSub});
       }
       if (rhs.isImmediate && rhs.code.size() > 1 &&
           rhs.code[0] == '-' && rhs.code[1] != '(' && rhs.code != "-0.0" &&
           rhs.code != "-2147483648" && rhs.code.find(',') == std::string::npos) {
-        return finish({WrapParens(lhs) + " - " + rhs.code.substr(1), t, 1, false, false, {}, false});
+        return finish({WrapForPrec(lhs, ExprPrec::MulDiv, ctx.mode) + " - " +
+                           rhs.code.substr(1),
+                       t, 1, false, false, {}, false, ExprPrec::AddSub});
       }
     }
-    return finish({WrapParens(lhs) + " " + opStr + " " + rCode, t, 1, false, false, {}, false});
+    return finish({WrapForPrec(lhs, lhsMin, ctx.mode) + " " + opStr + " " + rCode,
+                   t, 1, false, false, {}, false, resPrec});
   };
   auto emitFn1 = [&](const char* fn, ValueType st, ValueType dt) {
     const auto a = ReadOperandLane(inst.operands[1], dstLane, st, defInstIdx, 1, ctx);
@@ -179,19 +197,19 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
     case Op::IShr: return emitBin(">>", ValueType::Sint32, true);
     case Op::ItoF: {
       const auto a = ReadOperandLane(inst.operands[1], dstLane, ValueType::Sint32, defInstIdx, 1, ctx);
-      return finish({"(float)" + WrapParens(a), ValueType::Float32, 1, false, false, {}, false});
+      return finish({"(float)" + WrapParens(a), ValueType::Float32, 1, false, false, {}, false, ExprPrec::Unary});
     }
     case Op::UtoF: {
       const auto a = ReadOperandLane(inst.operands[1], dstLane, ValueType::Uint32, defInstIdx, 1, ctx);
-      return finish({"(float)" + WrapParens(a), ValueType::Float32, 1, false, false, {}, false});
+      return finish({"(float)" + WrapParens(a), ValueType::Float32, 1, false, false, {}, false, ExprPrec::Unary});
     }
     case Op::FtoI: {
       const auto a = ReadOperandLane(inst.operands[1], dstLane, ValueType::Float32, defInstIdx, 1, ctx);
-      return finish({"(int)" + WrapParens(a), ValueType::Sint32, 1, false, false, {}, false});
+      return finish({"(int)" + WrapParens(a), ValueType::Sint32, 1, false, false, {}, false, ExprPrec::Unary});
     }
     case Op::FtoU: {
       const auto a = ReadOperandLane(inst.operands[1], dstLane, ValueType::Float32, defInstIdx, 1, ctx);
-      return finish({"(uint)" + WrapParens(a), ValueType::Uint32, 1, false, false, {}, false});
+      return finish({"(uint)" + WrapParens(a), ValueType::Uint32, 1, false, false, {}, false, ExprPrec::Unary});
     }
     case Op::F16toF32: return emitFn1("f16tof32", ValueType::Uint32, ValueType::Float32);
     case Op::F32toF16: return emitFn1("f32tof16", ValueType::Float32, ValueType::Uint32);
@@ -234,8 +252,9 @@ TypedExpr FormatFusedComparison(uint32_t defInstIdx, EmitContext& ctx) {
       ReadOperandLane(inst.operands[1], dstLane, cmpType, defInstIdx, 1, ctx);
   const auto rhs =
       ReadOperandLane(inst.operands[2], dstLane, cmpType, defInstIdx, 2, ctx);
-  return {WrapParens(lhs) + " " + opStr + " " + WrapParens(rhs),
-          ValueType::Bool, 1, false, false, {}, false};
+  return {WrapForPrec(lhs, ExprPrec::AddSub, ctx.mode) + " " + opStr + " " +
+              WrapForPrec(rhs, ExprPrec::AddSub, ctx.mode),
+          ValueType::Bool, 1, false, false, {}, false, ExprPrec::Compare};
 }
 
 void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,

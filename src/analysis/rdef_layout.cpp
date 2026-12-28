@@ -254,7 +254,7 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
 
   for (auto& cb : layout.cbuffers) {
     if (!cb.rdef || cb.rdef->vars.empty()) continue;
-    if (cb.hasDynamicIndex || cb.upperBound != cb.lowerBound) continue;
+    if (cb.upperBound != cb.lowerBound) continue;
 
     struct CandEntry {
       NamedCBufferVar var;
@@ -287,7 +287,7 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     };
 
     auto tryHoistStruct = [&](const dxbc::ReflectionVar& v) -> bool {
-      if (v.type.members.empty() || v.type.elements != 0) return false;
+      if (v.type.members.empty() || v.type.elements > 512u) return false;
       if ((v.startOffset % 16u) != 0) return false;
       if (!IsValidHlslIdentifier(v.name) || IsReservedGeneratedName(v.name) ||
           usedMemberNames.count(v.name) > 0 || localNames.count(v.name) > 0) {
@@ -362,6 +362,21 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
         fields.push_back(std::move(fld));
       }
       if (fields.empty()) return false;
+      uint32_t naturalStride = 0;
+      if (v.type.elements > 0) {
+        naturalStride = (curByte + 15u) & ~15u;
+        dxbc::ReflectionVarType single = v.type;
+        single.elements = 0;
+        const uint32_t rdefStride =
+            (dxbc::ComputeVarTypeByteSize(single) + 15u) & ~15u;
+        if (naturalStride == 0 || rdefStride != naturalStride) return false;
+        const uint32_t minSize =
+            (static_cast<uint32_t>(v.type.elements) - 1u) * naturalStride +
+            curByte;
+        const uint32_t maxSize =
+            static_cast<uint32_t>(v.type.elements) * naturalStride;
+        if (v.size < minSize || v.size > maxSize) return false;
+      }
 
       const std::string sig = makeStructSig(fields);
       std::string stName;
@@ -393,17 +408,34 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
       item.structTypeName = stName;
       item.varName = v.name;
       item.startOffset = v.startOffset;
+      item.arrayLen = v.type.elements;
       declItems.push_back(std::move(item));
       itemPendingStructIdx.push_back(pendIdx);
       localNames.insert(v.name);
-      for (const auto& f : fields) {
-        NamedCBufferVar nv;
-        nv.name = v.name + "." + f.name;
-        nv.startOffset = v.startOffset + f.startOffset;
-        nv.type = f.type;
-        nv.cols = f.cols;
-        nv.arrayLen = f.arrayLen;
-        candidates.push_back({std::move(nv), itemIdx});
+      if (v.type.elements == 0) {
+        for (const auto& f : fields) {
+          NamedCBufferVar nv;
+          nv.name = v.name + "." + f.name;
+          nv.startOffset = v.startOffset + f.startOffset;
+          nv.type = f.type;
+          nv.cols = f.cols;
+          nv.arrayLen = f.arrayLen;
+          candidates.push_back({std::move(nv), itemIdx});
+        }
+      } else {
+        for (uint32_t e = 0; e < v.type.elements; ++e) {
+          const std::string ep = v.name + "[" + std::to_string(e) + "].";
+          const uint32_t eOff = v.startOffset + e * naturalStride;
+          for (const auto& f : fields) {
+            NamedCBufferVar nv;
+            nv.name = ep + f.name;
+            nv.startOffset = eOff + f.startOffset;
+            nv.type = f.type;
+            nv.cols = f.cols;
+            nv.arrayLen = f.arrayLen;
+            candidates.push_back({std::move(nv), itemIdx});
+          }
+        }
       }
       return true;
     };
@@ -555,7 +587,37 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
       if (hit) candUsed[static_cast<size_t>(it - candidates.begin())] = 1;
       return hit;
     };
+    auto findDynamicArrayInCandidates = [&](uint32_t baseRow, uint8_t readMask,
+                                            const dxbc::Operand& op,
+                                            uint32_t& outEndRow) -> bool {
+      const uint32_t byteOff = baseRow * 16u;
+      auto it = std::upper_bound(
+          candidates.begin(), candidates.end(), byteOff,
+          [](uint32_t off, const CandEntry& ce) {
+            return off < ce.var.startOffset;
+          });
+      if (it == candidates.begin()) return false;
+      --it;
+      const auto& nv = it->var;
+      if (nv.arrayLen == 0 || nv.startOffset != byteOff) return false;
+      const uint32_t endRow = baseRow + static_cast<uint32_t>(nv.arrayLen);
+      if (endRow > cb.vec4Size) return false;
+      if (op.selMode == dxbc::OperandSelectionMode::Select1 ||
+          op.numComponents == 1) {
+        const uint8_t l = op.numComponents == 1 ? 0 : op.swizzle[0];
+        if (l >= nv.cols) return false;
+      } else {
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((readMask & (1u << c)) == 0) continue;
+          if (op.SourceLane(c) >= nv.cols) return false;
+        }
+      }
+      candUsed[static_cast<size_t>(it - candidates.begin())] = 1;
+      outEndRow = endRow;
+      return true;
+    };
     const uint32_t rowDim = isSm51 ? 2u : 1u;
+    uint32_t maxLiveEndRow = 0;
     for (const auto& ph : shader.phases) {
       for (const auto& inst : ph.insts) {
         for (uint32_t oi = 0; oi < inst.numOperands && ok; ++oi) {
@@ -568,7 +630,44 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
             ok = false;
             break;
           }
-          const uint32_t row = static_cast<uint32_t>(op.indices[rowDim].imm);
+          if (isSm51 && op.indexDims >= 2) {
+            const auto dRep = op.indices[1].rep;
+            if (dRep != dxbc::IndexRep::Imm32 &&
+                dRep != dxbc::IndexRep::Imm64) {
+              ok = false;
+              break;
+            }
+          }
+          uint8_t readMask = 0xFu;
+          if (inst.numOperands > 0 &&
+              inst.operands[0].type == dxbc::OperandType::Temp &&
+              oi > 0 &&
+              inst.opcode != dxbc::Opcode::Dp2 &&
+              inst.opcode != dxbc::Opcode::Dp3 &&
+              inst.opcode != dxbc::Opcode::Dp4) {
+            readMask = inst.operands[0].writeMask & 0xFu;
+          }
+          if (readMask == 0) readMask = 0xFu;
+          const auto& rowIdx = op.indices[rowDim];
+          const bool isStaticRow =
+              (rowIdx.rep == dxbc::IndexRep::Imm32 ||
+               rowIdx.rep == dxbc::IndexRep::Imm64);
+          if (!isStaticRow) {
+            const uint32_t baseRow =
+                (rowIdx.rep == dxbc::IndexRep::Relative)
+                    ? 0u
+                    : static_cast<uint32_t>(rowIdx.imm);
+            uint32_t dynEndRow = 0;
+            if (!findDynamicArrayInCandidates(baseRow, readMask, op,
+                                              dynEndRow)) {
+              ok = false;
+            } else {
+              maxLiveEndRow = std::max(maxLiveEndRow, dynEndRow);
+            }
+            continue;
+          }
+          const uint32_t row = static_cast<uint32_t>(rowIdx.imm);
+          maxLiveEndRow = std::max(maxLiveEndRow, row + 1u);
           if (op.selMode == dxbc::OperandSelectionMode::Select1 ||
               op.numComponents == 1) {
             const uint8_t l = op.numComponents == 1 ? 0 : op.swizzle[0];
@@ -576,16 +675,6 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
               ok = false;
             }
           } else {
-            uint8_t readMask = 0xFu;
-            if (inst.numOperands > 0 &&
-                inst.operands[0].type == dxbc::OperandType::Temp &&
-                oi > 0 &&
-                inst.opcode != dxbc::Opcode::Dp2 &&
-                inst.opcode != dxbc::Opcode::Dp3 &&
-                inst.opcode != dxbc::Opcode::Dp4) {
-              readMask = inst.operands[0].writeMask & 0xFu;
-            }
-            if (readMask == 0) readMask = 0xFu;
             for (uint8_t c = 0; c < 4 && ok; ++c) {
               if ((readMask & (1u << c)) == 0) continue;
               const uint8_t sl = op.SourceLane(c);
@@ -597,19 +686,12 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
         }
       }
     }
+    if (cb.hasDynamicIndex && maxLiveEndRow < cb.vec4Size) ok = false;
     if (!ok) continue;
 
     std::vector<uint8_t> keepItem(declItems.size(), 1);
     for (size_t i = 0; i < declItems.size(); ++i) {
       if (droppedItems[i]) keepItem[i] = 0;
-    }
-    if (candidates.size() > 128) {
-      std::fill(keepItem.begin(), keepItem.end(), uint8_t{0});
-      for (size_t i = 0; i < candidates.size(); ++i) {
-        if (candUsed[i] && !droppedItems[candidates[i].itemIdx]) {
-          keepItem[candidates[i].itemIdx] = 1;
-        }
-      }
     }
 
     std::vector<NamedCBufferVar> finalVars;

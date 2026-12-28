@@ -74,6 +74,7 @@ void TestWave5BroadcastCoordParenAndRdef();
 void TestWave7MovAbsOnUintTemp();
 void TestPhase2ReadabilityPolish();
 void TestDp4ClobberBlocksFusion();
+void TestDynamicNamedCBufferAndRenoDxFormatting();
 
 // test_collapse.cpp
 void TestWave6InstructionCollapses();

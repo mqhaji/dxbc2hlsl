@@ -30,6 +30,7 @@ int main() {
   TestWave7MovAbsOnUintTemp();
   TestPhase2ReadabilityPolish();
   TestDp4ClobberBlocksFusion();
+  TestDynamicNamedCBufferAndRenoDxFormatting();
   TestWave8ExtraCollapsesIfAndRdefComments();
   TestSharedLibraryDllExports();
   TestFuzzDecoderAndCAbi();

@@ -52,8 +52,8 @@ void EmitDoublePairsWrite(const dxbc::Operand& dst, bool doLo, bool doHi,
     if ((slot == 0 && !doLo) || (slot == 1 && !doHi)) continue;
     const std::string si = std::to_string(p);
     ctx.Line(pfx + "double _dr" + si + " = " + exprs[p] + ";");
-    ctx.Line(pfx + "uint _dl" + si + ", _dh" + si + "; asuint(_dr" + si +
-             ", _dl" + si + ", _dh" + si + ");");
+    ctx.Line(pfx + "uint _dl" + si + ", _dh" + si + ";");
+    ctx.Line("asuint(_dr" + si + ", _dl" + si + ", _dh" + si + ");");
     ++p;
   }
   if (pairs == 2) {

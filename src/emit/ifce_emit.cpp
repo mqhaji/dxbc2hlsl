@@ -226,7 +226,7 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
       outHlsl += analysis::InterpolationQualifier(f.interp);
     }
     const std::string pn = "_in_" + f.fieldName;
-    outHlsl += SigTypeStr(f) + " " + pn + (f.isArray1 ? "[1]" : "") + " : " +
+    outHlsl += SigTypeStr(f) + " " + pn + (f.isArray1 ? "[1]" : "") + ": " +
                f.semantic;
     copies += "  " + f.fieldName + (f.isArray1 ? "[0]" : "") + " = " + pn +
               (f.isArray1 ? "[0]" : "") + ";\n";

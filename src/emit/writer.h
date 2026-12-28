@@ -22,6 +22,15 @@ namespace dxbc2hlsl::emit {
 using analysis::StorageBank;
 using analysis::ValueType;
 
+enum class ExprPrec : uint8_t {
+  Lowest = 0,
+  Compare,
+  AddSub,
+  MulDiv,
+  Unary,
+  Atomic,
+};
+
 struct TypedExpr {
   std::string code;
   ValueType type = ValueType::Float32;
@@ -30,6 +39,7 @@ struct TypedExpr {
   bool isImmediate = false;
   uint32_t immBits[4] = {};
   bool isBroadcastImm = false;
+  ExprPrec prec = ExprPrec::Lowest;
 };
 
 struct EmitContext {
@@ -105,6 +115,7 @@ std::string VectorTypeName(ValueType t, uint8_t lanes);
 ValueType BankToValueType(StorageBank b);
 std::string TempName(uint32_t reg, StorageBank bank);
 std::string WrapParens(const TypedExpr& e);
+std::string WrapForPrec(const TypedExpr& e, ExprPrec minPrec, Mode mode);
 std::string StripOuterBalancedParens(std::string s, Mode mode);
 std::string StripTopLevelNegParens(const std::string& s, Mode mode);
 std::string ForceVectorCode(const TypedExpr& e, uint8_t lanes);

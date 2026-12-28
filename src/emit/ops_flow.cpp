@@ -40,7 +40,8 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
         const auto rhs =
             ReadOperandLane(defInst.operands[2], dstLane, cmpType,
                             static_cast<uint32_t>(fused), 2, ctx);
-        return WrapParens(lhs) + " " + invOp + " " + WrapParens(rhs);
+        return WrapForPrec(lhs, ExprPrec::AddSub, ctx.mode) + " " + invOp +
+               " " + WrapForPrec(rhs, ExprPrec::AddSub, ctx.mode);
       }
     }
   }
@@ -136,6 +137,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
       ctx.Line("}");
       return true;
     case Op::Loop:
+      ctx.Line("[loop]");
       if (auto fit = ctx.loopForHeader.find(instIdx);
           fit != ctx.loopForHeader.end()) {
         ctx.Line(fit->second);
@@ -143,9 +145,9 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  ctx.loopHeaderBreak[instIdx] >= 0) {
         const uint32_t bcIdx = static_cast<uint32_t>(ctx.loopHeaderBreak[instIdx]);
         const auto& bcInst = ctx.shader.phases[ctx.phaseIdx].insts[bcIdx];
-        ctx.Line("[loop] while (" + FormatBoolCond(bcInst, bcIdx, ctx, true) + ") {");
+        ctx.Line("while (" + FormatBoolCond(bcInst, bcIdx, ctx, true) + ") {");
       } else {
-        ctx.Line("[loop] while (true) {");
+        ctx.Line("while (true) {");
       }
       ctx.indent++;
       return true;
@@ -169,7 +171,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto sel =
           ReadOperandLane(inst.operands[0], 0, ValueType::Uint32, instIdx, 0, ctx);
       ctx.Line("switch (" + sel.code + ") {");
-      ctx.indent++;
+      ctx.indent += 2;
       return true;
     }
     case Op::Case: {
@@ -185,7 +187,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
       ctx.indent++;
       return true;
     case Op::EndSwitch:
-      if (ctx.indent > 1) ctx.indent--;
+      ctx.indent = (ctx.indent >= 2 ? ctx.indent - 2 : 0);
       ctx.Line("}");
       return true;
     case Op::Discard:

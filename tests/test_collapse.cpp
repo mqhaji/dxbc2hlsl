@@ -114,7 +114,7 @@ void TestWave6InstructionCollapses() {
     dxbc::Instruction mn; mn.opcode = dxbc::Opcode::Min; mn.numOperands = 3;
     mn.operands[0] = makeOut(0, 15); mn.operands[1] = makeTemp(0, 0, true); mn.operands[2] = makeCb(2);
     const auto h = emitFrom({mx, mn}, Mode::Readable);
-    CHECK(h.find("clamp(cb0[0].xyzw, cb0[1].xyzw, cb0[2].xyzw)") != std::string::npos);
+    CHECK(h.find("clamp(cb0[0], cb0[1], cb0[2])") != std::string::npos);
   }
   // 4. Pow
   {
@@ -139,7 +139,7 @@ void TestWave6InstructionCollapses() {
     md.operands[2] = makeTemp(0, 0, true);
     md.operands[3] = makeCb(0);
     const auto h = emitFrom({ad, md}, Mode::Readable);
-    CHECK(h.find("lerp(cb0[0].xyzw, cb0[1].xyzw, cb0[2].xxxx)") != std::string::npos);
+    CHECK(h.find("lerp(cb0[0], cb0[1], cb0[2].xxxx)") != std::string::npos);
   }
   // 6. Negative test: lerp where c comes from Mul (MadNeedsPrecise) must NOT collapse
   {
@@ -191,7 +191,7 @@ void TestWave6InstructionCollapses() {
     dxbc::Instruction an; an.opcode = dxbc::Opcode::And; an.numOperands = 3;
     an.operands[0] = makeOut(0, 15); an.operands[1] = makeTemp(0, 0, true); an.operands[2] = makeImm(0x3F800000u);
     const auto h = emitFrom({ge, an}, Mode::Readable);
-    CHECK(h.find("step(cb0[0].xyzw, cb0[1].xyzw)") != std::string::npos);
+    CHECK(h.find("step(cb0[0], cb0[1])") != std::string::npos);
   }
   // 10. Smoothstep (7-op FXC pattern)
   {
@@ -210,7 +210,7 @@ void TestWave6InstructionCollapses() {
     dxbc::Instruction i6; i6.opcode = dxbc::Opcode::Mul; i6.numOperands = 3;
     i6.operands[0] = makeOut(0, 15); i6.operands[1] = makeTemp(0, 0, true); i6.operands[2] = makeTemp(1, 0, true);
     const auto h = emitFrom({i0, i1, i2, i3, i4, i5, i6}, Mode::Readable);
-    CHECK(h.find("smoothstep(cb0[0].xyzw, cb0[1].xyzw, cb0[2].xyzw)") != std::string::npos);
+    CHECK(h.find("smoothstep(cb0[0], cb0[1], cb0[2])") != std::string::npos);
   }
   // 11. Negative test: intermediate with extra live use must NOT collapse
   {
@@ -345,7 +345,7 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
     ia.operands[2] = makeTemp(1, 0, true);
     dxbc::Instruction it; it.opcode = dxbc::Opcode::ItoF; it.numOperands = 2;
     it.operands[0] = makeOut(0, 15); it.operands[1] = makeTemp(0, 0, true);
-    CHECK(emitFrom({l0, l1, ia, it}).find("sign(cb0[0].xyzw)") != std::string::npos);
+    CHECK(emitFrom({l0, l1, ia, it}).find("sign(cb0[0])") != std::string::npos);
   }
   // 5. Exp & Log
   {
@@ -353,13 +353,13 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
     ml.operands[0] = makeTemp(0, 15); ml.operands[1] = makeCb(0); ml.operands[2] = makeImm(0x3FB8AA3Bu);
     dxbc::Instruction ex; ex.opcode = dxbc::Opcode::Exp; ex.numOperands = 2;
     ex.operands[0] = makeOut(0, 15); ex.operands[1] = makeTemp(0, 0, true);
-    CHECK(emitFrom({ml, ex}).find("exp(cb0[0].xyzw)") != std::string::npos);
+    CHECK(emitFrom({ml, ex}).find("exp(cb0[0])") != std::string::npos);
 
     dxbc::Instruction lg; lg.opcode = dxbc::Opcode::Log; lg.numOperands = 2;
     lg.operands[0] = makeTemp(0, 15); lg.operands[1] = makeCb(0);
     dxbc::Instruction m2; m2.opcode = dxbc::Opcode::Mul; m2.numOperands = 3;
     m2.operands[0] = makeOut(0, 15); m2.operands[1] = makeTemp(0, 0, true); m2.operands[2] = makeImm(0x3F317218u);
-    CHECK(emitFrom({lg, m2}).find("log(cb0[0].xyzw)") != std::string::npos);
+    CHECK(emitFrom({lg, m2}).find("log(cb0[0])") != std::string::npos);
   }
   // 6. Faceforward
   {
@@ -402,7 +402,8 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
     // Force raw fallback via unreadable offset (no matching var at c3)
     dxbc::Instruction mv; mv.opcode = dxbc::Opcode::Mov; mv.numOperands = 2;
     mv.operands[0] = makeOut(0, 15); mv.operands[1] = makeCb(3);
-    CHECK(emitFrom({mv}, &rdef).find("// RDEF layout (DynCB):") != std::string::npos);
+    const std::string rdefHlsl = emitFrom({mv}, &rdef);
+    CHECK(rdefHlsl.find("cbuffer DynCB_cb : register(b0) {\n  // RDEF layout:\n  //   c0: mTable[2]\n  float4 DynCB[") != std::string::npos);
   }
   // 9. Mixed-bank immediate mov must NOT emit subnormal asfloatbits(0x1u)
   {

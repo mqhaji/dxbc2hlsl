@@ -557,8 +557,8 @@ void TestWave2MadPreciseAndWhileLoop() {
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
   CHECK(hlsl.find("v_pos.xy - 0.5") != std::string::npos);
   CHECK(hlsl.find("precise float _m = mad(") != std::string::npos);
-  CHECK(hlsl.find("[loop] for (r3_i.x = 0; r3_i.x < 10; r3_i.x++) {") != std::string::npos);
-  CHECK(hlsl.find("[loop] while (!(r1.x < 1.0))") != std::string::npos);
+  CHECK(hlsl.find("[loop]\n  for (r3_i.x = 0; r3_i.x < 10; r3_i.x++) {") != std::string::npos);
+  CHECK(hlsl.find("[loop]\n  while (!(r1.x < 1.0))") != std::string::npos);
   CHECK(hlsl.find("while (true)") == std::string::npos);
 }
 
@@ -942,8 +942,8 @@ void TestPhase2ReadabilityPolish() {
     CHECK(emit::EmitHlsl(cs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
     CHECK(hlsl.find(".d[4u]") != std::string::npos);
     CHECK(hlsl.find(".d[5u]") != std::string::npos);
-    CHECK(hlsl.find("[loop] while (") != std::string::npos);
-    CHECK(hlsl.find("[loop] for (") == std::string::npos);
+    CHECK(hlsl.find("[loop]\n  while (") != std::string::npos);
+    CHECK(hlsl.find("for (") == std::string::npos);
   }
 }
 
@@ -1029,6 +1029,385 @@ void TestDp4ClobberBlocksFusion() {
   const size_t dotPos = hlsl.find("r2.x = dot(r1, r0);");
   const size_t clobPos = hlsl.find("r0.w = 2.0;");
   CHECK(dotPos != std::string::npos && clobPos != std::string::npos && dotPos < clobPos);
+}
+
+void TestDynamicNamedCBufferAndRenoDxFormatting() {
+  using namespace dxbc2hlsl;
+
+  auto makeTempDst = [](uint32_t reg, uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Mask;
+    op.writeMask = mask;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto makeTempSrc = [](uint32_t reg, uint8_t lane) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Select1;
+    op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+
+  // 1. Dynamically-indexed named cbuffer array (g_vColorGraph[32] at c0,
+  //    CB2[32], unused g_vRandomGraph[32] + c64 scalars preserved).
+  {
+    dxbc::DecodedShader ps;
+    ps.stage = dxbc::ShaderStage::Pixel;
+    ps.major = 5; ps.minor = 0; ps.tempCount = 2;
+    dxbc::Phase ph; ph.tempCount = 2;
+
+    dxbc::Declaration dcb;
+    dcb.opcode = dxbc::Opcode::DclConstantBuffer;
+    dcb.cbVec4Size = 32;
+    dcb.numOperands = 1;
+    dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+    dcb.operands[0].indexDims = 2;
+    dcb.operands[0].indices[0].imm = 2;
+    dcb.operands[0].indices[1].imm = 32;
+    ph.decls.push_back(dcb);
+
+    // relative operand r0.x
+    dxbc::Operand rel = makeTempSrc(0, 0);
+    ps.relativeOperands.push_back(rel);
+
+    // mov r0.x, v0.x
+    dxbc::Instruction m0; m0.opcode = dxbc::Opcode::Mov; m0.numOperands = 2;
+    m0.operands[0] = makeTempDst(0, 1);
+    m0.operands[1].type = dxbc::OperandType::Input;
+    m0.operands[1].numComponents = 4;
+    m0.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+    m0.operands[1].swizzle[0] = 0;
+    m0.operands[1].indexDims = 1; m0.operands[1].indices[0].imm = 0;
+    ph.insts.push_back(m0);
+
+    // mov o0.w, cb2[r0.x + 0].w
+    dxbc::Instruction m1; m1.opcode = dxbc::Opcode::Mov; m1.numOperands = 2;
+    m1.operands[0].type = dxbc::OperandType::Output;
+    m1.operands[0].numComponents = 4;
+    m1.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+    m1.operands[0].writeMask = 8;
+    m1.operands[0].indexDims = 1; m1.operands[0].indices[0].imm = 0;
+    m1.operands[1].type = dxbc::OperandType::ConstantBuffer;
+    m1.operands[1].numComponents = 4;
+    m1.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+    m1.operands[1].swizzle[0] = 3;
+    m1.operands[1].indexDims = 2;
+    m1.operands[1].indices[0].rep = dxbc::IndexRep::Imm32;
+    m1.operands[1].indices[0].imm = 2;
+    m1.operands[1].indices[1].rep = dxbc::IndexRep::Imm32PlusRelative;
+    m1.operands[1].indices[1].imm = 0;
+    m1.operands[1].indices[1].relOperandIdx = 0;
+    ph.insts.push_back(m1);
+    ps.phases.push_back(ph);
+
+    dxbc::ReflectionInfo rdef; rdef.valid = true;
+    dxbc::ReflectionCBuffer cb; cb.name = "particle"; cb.sizeInBytes = 1040;
+    dxbc::ReflectionVar v0; v0.name = "g_vColorGraph"; v0.startOffset = 0; v0.size = 512;
+    v0.type.varClass = dxbc::ShaderVarClass::Vector; v0.type.varType = dxbc::ShaderVarType::Float;
+    v0.type.rows = 1; v0.type.cols = 4; v0.type.elements = 32;
+    dxbc::ReflectionVar v1; v1.name = "g_vRandomGraph"; v1.startOffset = 512; v1.size = 512;
+    v1.type = v0.type;
+    dxbc::ReflectionVar v2; v2.name = "g_fDisplaceFactor"; v2.startOffset = 1024; v2.size = 4;
+    v2.type.varClass = dxbc::ShaderVarClass::Scalar; v2.type.varType = dxbc::ShaderVarType::Float;
+    v2.type.rows = 1; v2.type.cols = 1;
+    cb.vars = {v0, v1, v2};
+    rdef.cbuffers.push_back(cb);
+    dxbc::ReflectionResource rr; rr.name = "particle";
+    rr.type = dxbc::ShaderInputType::CBuffer; rr.bindPoint = 2; rr.cbufferIndex = 0;
+    rdef.resources.push_back(rr);
+
+    dxbc::SignatureElement ie;
+    ie.semanticName = "TEXCOORD"; ie.semanticIndex = 0;
+    ie.componentType = dxbc::RegisterComponentType::Uint32; ie.reg = 0; ie.mask = 0x1;
+    dxbc::SignatureElement oe;
+    oe.semanticName = "SV_Target"; oe.semanticIndex = 0; oe.systemValue = dxbc::SystemValue::Target;
+    oe.componentType = dxbc::RegisterComponentType::Float32; oe.reg = 0; oe.mask = 0xF;
+
+    const auto layout = analysis::BuildShaderLayout(ps, rdef);
+    const auto* c2 = layout.FindCBuffer(2);
+    CHECK(c2 != nullptr && c2->canUseNamedMembers);
+    const auto sigs = analysis::BuildSignatureLayout(ps, {ie}, {oe}, {}, Mode::Readable, &layout);
+    const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::Readable);
+    dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    CHECK(hlsl.find("cbuffer particle : register(b2) {") != std::string::npos);
+    CHECK(hlsl.find("float4 g_vColorGraph[32] : packoffset(c0);") != std::string::npos);
+    CHECK(hlsl.find("float4 g_vRandomGraph[32] : packoffset(c32);") != std::string::npos);
+    CHECK(hlsl.find("float g_fDisplaceFactor : packoffset(c64);") != std::string::npos);
+    CHECK(hlsl.find("g_vColorGraph[r0_u.x].w") != std::string::npos);
+    CHECK(hlsl.find("uint v_texcoord: TEXCOORD0") != std::string::npos);
+    CHECK(hlsl.find(") : SV_Target0 {") != std::string::npos);
+
+    // 2. Fallback invariant: if dcl_constantbuffer is larger than matched live
+    //    range (e.g. CB2[65] with dynamic access only to g_vColorGraph[32]),
+    //    keep raw float4 array with in-cbuffer // RDEF layout comment.
+    ps.phases[0].decls[0].cbVec4Size = 65;
+    ps.phases[0].decls[0].operands[0].indices[1].imm = 65;
+    const auto fbLayout = analysis::BuildShaderLayout(ps, rdef);
+    const auto* fbc = fbLayout.FindCBuffer(2);
+    CHECK(fbc != nullptr && !fbc->canUseNamedMembers);
+    const auto fbSigs = analysis::BuildSignatureLayout(ps, {ie}, {oe}, {}, Mode::Readable, &fbLayout);
+    const auto fbTypes = analysis::AnalyzeTypes(ps, fbLayout, fbSigs, Mode::Readable);
+    std::string fbHlsl;
+    CHECK(emit::EmitHlsl(ps, fbLayout, fbSigs, fbTypes, ifce, dbg, opts, fbHlsl, err));
+    CHECK(fbHlsl.find("cbuffer particle_cb : register(b2) {\n  // RDEF layout:\n") != std::string::npos);
+    CHECK(fbHlsl.find("  //   c64: g_fDisplaceFactor\n  float4 particle[65];\n};") != std::string::npos);
+  }
+
+  // 3. Hoisted struct emitted right above its first using cbuffer + Google switch indent
+  {
+    dxbc::DecodedShader ps;
+    ps.stage = dxbc::ShaderStage::Pixel;
+    ps.major = 5; ps.minor = 0; ps.tempCount = 2;
+    dxbc::Phase ph; ph.tempCount = 2;
+
+    for (uint32_t b : {0u, 1u}) {
+      dxbc::Declaration dcb;
+      dcb.opcode = dxbc::Opcode::DclConstantBuffer;
+      dcb.cbVec4Size = 1;
+      dcb.numOperands = 1;
+      dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+      dcb.operands[0].indexDims = 2;
+      dcb.operands[0].indices[0].imm = b;
+      dcb.operands[0].indices[1].imm = 1;
+      ph.decls.push_back(dcb);
+    }
+
+    auto makeCb0 = [](uint32_t b) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::ConstantBuffer;
+      op.numComponents = 4;
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = 0;
+      op.indexDims = 2;
+      op.indices[0].imm = b;
+      op.indices[1].imm = 0;
+      return op;
+    };
+
+    dxbc::Instruction sw; sw.opcode = dxbc::Opcode::Switch; sw.numOperands = 1;
+    sw.operands[0] = makeCb0(1);
+    ph.insts.push_back(sw);
+    dxbc::Instruction cs0; cs0.opcode = dxbc::Opcode::Case; cs0.numOperands = 1;
+    cs0.operands[0].type = dxbc::OperandType::Immediate32;
+    cs0.operands[0].imm32[0] = 0;
+    ph.insts.push_back(cs0);
+    dxbc::Instruction mv; mv.opcode = dxbc::Opcode::Mov; mv.numOperands = 2;
+    mv.operands[0] = makeTempDst(0, 1);
+    mv.operands[1] = makeCb0(0);
+    ph.insts.push_back(mv);
+    dxbc::Instruction brk; brk.opcode = dxbc::Opcode::Break;
+    ph.insts.push_back(brk);
+    dxbc::Instruction esw; esw.opcode = dxbc::Opcode::EndSwitch;
+    ph.insts.push_back(esw);
+    ps.phases.push_back(ph);
+
+    dxbc::ReflectionInfo rdef; rdef.valid = true;
+    dxbc::ReflectionCBuffer cb0; cb0.name = "PlainCB"; cb0.sizeInBytes = 16;
+    dxbc::ReflectionVar pv; pv.name = "g_plain"; pv.startOffset = 0; pv.size = 4;
+    pv.type.varClass = dxbc::ShaderVarClass::Scalar; pv.type.varType = dxbc::ShaderVarType::Float;
+    pv.type.rows = 1; pv.type.cols = 1;
+    cb0.vars = {pv};
+    dxbc::ReflectionCBuffer cb1; cb1.name = "StructCB"; cb1.sizeInBytes = 16;
+    dxbc::ReflectionVar sv; sv.name = "g_s"; sv.startOffset = 0; sv.size = 16;
+    sv.type.varClass = dxbc::ShaderVarClass::Struct; sv.type.typeName = "MyBlk";
+    dxbc::ReflectionVarType mf; mf.name = "mode"; mf.offset = 0;
+    mf.varClass = dxbc::ShaderVarClass::Scalar; mf.varType = dxbc::ShaderVarType::Uint;
+    mf.rows = 1; mf.cols = 1;
+    sv.type.members = {mf};
+    cb1.vars = {sv};
+    rdef.cbuffers = {cb0, cb1};
+    dxbc::ReflectionResource rr0; rr0.name = "PlainCB"; rr0.type = dxbc::ShaderInputType::CBuffer; rr0.bindPoint = 0; rr0.cbufferIndex = 0;
+    dxbc::ReflectionResource rr1; rr1.name = "StructCB"; rr1.type = dxbc::ShaderInputType::CBuffer; rr1.bindPoint = 1; rr1.cbufferIndex = 1;
+    rdef.resources = {rr0, rr1};
+
+    const auto layout = analysis::BuildShaderLayout(ps, rdef);
+    const auto sigs = analysis::BuildSignatureLayout(ps, {}, {}, {}, Mode::Readable, &layout);
+    const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::Readable);
+    dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    const size_t plainPos = hlsl.find("cbuffer PlainCB : register(b0)");
+    const size_t stPos = hlsl.find("struct MyBlk {");
+    const size_t scbPos = hlsl.find("cbuffer StructCB : register(b1)");
+    CHECK(plainPos != std::string::npos && stPos != std::string::npos && scbPos != std::string::npos);
+    CHECK(plainPos < stPos && stPos < scbPos);
+    CHECK(hlsl.find("};\n\nstruct MyBlk {\n  uint mode;\n};\ncbuffer StructCB : register(b1)") != std::string::npos);
+    CHECK(hlsl.find("  switch (g_s.mode) {\n    case 0u:\n      r0.x = g_plain;\n      break;\n  }") != std::string::npos);
+  }
+
+  // 4. Hoisted array of structs, blank line after locals, omitted icb.xyzw,
+  //    and precedence-aware parens (no float reassociation).
+  {
+    dxbc::DecodedShader ps;
+    ps.stage = dxbc::ShaderStage::Pixel;
+    ps.major = 5; ps.minor = 0; ps.tempCount = 4;
+    ps.icb.push_back({0x3F800000u, 0u, 0u, 0u});
+    dxbc::Phase ph; ph.tempCount = 4;
+
+    dxbc::Declaration dcb;
+    dcb.opcode = dxbc::Opcode::DclConstantBuffer;
+    dcb.cbVec4Size = 8;
+    dcb.numOperands = 1;
+    dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+    dcb.operands[0].indexDims = 2;
+    dcb.operands[0].indices[0].imm = 0;
+    dcb.operands[0].indices[1].imm = 8;
+    ph.decls.push_back(dcb);
+
+    auto makeCb = [](uint32_t row, uint8_t lane) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::ConstantBuffer;
+      op.numComponents = 4;
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+      op.indexDims = 2;
+      op.indices[0].imm = 0;
+      op.indices[1].imm = row;
+      return op;
+    };
+    auto makeImm = [](uint32_t bits) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::Immediate32;
+      op.numComponents = 4;
+      op.selMode = dxbc::OperandSelectionMode::Swizzle;
+      op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = bits;
+      return op;
+    };
+
+    // r0_u.x = v0.x; r0.y = (float)r0_u.x; r0.z = 1.0 / r0.y -> 1.0 / (float)r0_u.x
+    dxbc::Operand in0;
+    in0.type = dxbc::OperandType::Input;
+    in0.numComponents = 4;
+    in0.selMode = dxbc::OperandSelectionMode::Select1;
+    in0.swizzle[0] = 0;
+    in0.indexDims = 1; in0.indices[0].imm = 0;
+    dxbc::Instruction mIn; mIn.opcode = dxbc::Opcode::UtoF; mIn.numOperands = 2;
+    mIn.operands[0] = makeTempDst(0, 2);
+    mIn.operands[1] = in0;
+    ph.insts.push_back(mIn);
+    dxbc::Instruction div1; div1.opcode = dxbc::Opcode::Div; div1.numOperands = 3;
+    div1.operands[0] = makeTempDst(0, 4);
+    div1.operands[1] = makeImm(0x3F800000u);
+    div1.operands[2] = makeTempSrc(0, 1);
+    ph.insts.push_back(div1);
+
+    // r1.x = mLights[1].pos.x + mLights[1].color.x; r1.y = r1.x + 1.0  (keeps parens around +)
+    dxbc::Instruction a1; a1.opcode = dxbc::Opcode::Add; a1.numOperands = 3;
+    a1.operands[0] = makeTempDst(1, 1);
+    a1.operands[1] = makeCb(2, 0);
+    a1.operands[2] = makeCb(3, 0);
+    ph.insts.push_back(a1);
+    dxbc::Instruction a2; a2.opcode = dxbc::Opcode::Add; a2.numOperands = 3;
+    a2.operands[0] = makeTempDst(1, 2);
+    a2.operands[1] = makeTempSrc(1, 0);
+    a2.operands[2] = makeImm(0x3F800000u);
+    ph.insts.push_back(a2);
+
+    // r1.z = mLights[0].pos.x - mLights[0].color.x; r1.w = r1.z >= 0.0
+    dxbc::Instruction s1; s1.opcode = dxbc::Opcode::Add; s1.numOperands = 3;
+    s1.operands[0] = makeTempDst(1, 4);
+    s1.operands[1] = makeCb(0, 0);
+    s1.operands[2] = makeCb(1, 0);
+    s1.operands[2].modifier = dxbc::OperandModifier::Neg;
+    ph.insts.push_back(s1);
+    dxbc::Instruction ge1; ge1.opcode = dxbc::Opcode::Ge; ge1.numOperands = 3;
+    ge1.operands[0] = makeTempDst(1, 8);
+    ge1.operands[1] = makeTempSrc(1, 2);
+    ge1.operands[2] = makeImm(0u);
+    ph.insts.push_back(ge1);
+
+    // r2.x = dot(r3, icb[0].xyzw)
+    dxbc::Operand icbOp;
+    icbOp.type = dxbc::OperandType::ImmediateConstantBuffer;
+    icbOp.numComponents = 4;
+    icbOp.selMode = dxbc::OperandSelectionMode::Swizzle;
+    icbOp.swizzle[0] = 0; icbOp.swizzle[1] = 1; icbOp.swizzle[2] = 2; icbOp.swizzle[3] = 3;
+    icbOp.indexDims = 1; icbOp.indices[0].imm = 0;
+    dxbc::Operand r3v;
+    r3v.type = dxbc::OperandType::Temp; r3v.numComponents = 4;
+    r3v.selMode = dxbc::OperandSelectionMode::Swizzle;
+    r3v.swizzle[0] = 0; r3v.swizzle[1] = 1; r3v.swizzle[2] = 2; r3v.swizzle[3] = 3;
+    r3v.indexDims = 1; r3v.indices[0].imm = 3;
+    dxbc::Instruction dp; dp.opcode = dxbc::Opcode::Dp4; dp.numOperands = 3;
+    dp.operands[0] = makeTempDst(2, 1);
+    dp.operands[1] = r3v;
+    dp.operands[2] = icbOp;
+    ph.insts.push_back(dp);
+
+    // o0.x = r1.w ? 1.0 : (-1.0)
+    dxbc::Instruction mc; mc.opcode = dxbc::Opcode::MovC; mc.numOperands = 4;
+    mc.operands[0].type = dxbc::OperandType::Output;
+    mc.operands[0].numComponents = 4;
+    mc.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+    mc.operands[0].writeMask = 1;
+    mc.operands[0].indexDims = 1; mc.operands[0].indices[0].imm = 0;
+    mc.operands[1] = makeTempSrc(1, 3);
+    mc.operands[2] = makeImm(0x3F800000u);
+    mc.operands[3] = makeImm(0xBF800000u);
+    ph.insts.push_back(mc);
+
+    // o0.y = r1.y; o0.z = r0.z; o0.w = r2.x
+    auto emitOut = [&](uint8_t mask, uint32_t reg, uint8_t lane) {
+      dxbc::Instruction mv; mv.opcode = dxbc::Opcode::Mov; mv.numOperands = 2;
+      mv.operands[0] = mc.operands[0];
+      mv.operands[0].writeMask = mask;
+      mv.operands[1] = makeTempSrc(reg, lane);
+      ph.insts.push_back(mv);
+    };
+    emitOut(2, 1, 1);
+    emitOut(4, 0, 2);
+    emitOut(8, 2, 0);
+    ps.phases.push_back(ph);
+
+    dxbc::ReflectionInfo rdef; rdef.valid = true;
+    dxbc::ReflectionCBuffer cb; cb.name = "LightsCB"; cb.sizeInBytes = 128;
+    dxbc::ReflectionVar lv; lv.name = "mLights"; lv.startOffset = 0; lv.size = 128;
+    lv.type.varClass = dxbc::ShaderVarClass::Struct;
+    lv.type.typeName = "Light";
+    lv.type.elements = 4;
+    dxbc::ReflectionVarType lp; lp.name = "pos"; lp.offset = 0;
+    lp.varClass = dxbc::ShaderVarClass::Vector; lp.varType = dxbc::ShaderVarType::Float;
+    lp.rows = 1; lp.cols = 4;
+    dxbc::ReflectionVarType lc; lc.name = "color"; lc.offset = 16;
+    lc.varClass = dxbc::ShaderVarClass::Vector; lc.varType = dxbc::ShaderVarType::Float;
+    lc.rows = 1; lc.cols = 4;
+    lv.type.members = {lp, lc};
+    cb.vars = {lv};
+    rdef.cbuffers.push_back(cb);
+    dxbc::ReflectionResource rr; rr.name = "LightsCB";
+    rr.type = dxbc::ShaderInputType::CBuffer; rr.bindPoint = 0; rr.cbufferIndex = 0;
+    rdef.resources.push_back(rr);
+
+    dxbc::SignatureElement ie;
+    ie.semanticName = "TEXCOORD"; ie.semanticIndex = 0;
+    ie.componentType = dxbc::RegisterComponentType::Uint32; ie.reg = 0; ie.mask = 0x1;
+    dxbc::SignatureElement oe;
+    oe.semanticName = "SV_Target"; oe.semanticIndex = 0; oe.systemValue = dxbc::SystemValue::Target;
+    oe.componentType = dxbc::RegisterComponentType::Float32; oe.reg = 0; oe.mask = 0xF;
+
+    const auto layout = analysis::BuildShaderLayout(ps, rdef);
+    const auto sigs = analysis::BuildSignatureLayout(ps, {ie}, {oe}, {}, Mode::Readable, &layout);
+    const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::Readable);
+    dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+    std::string hlsl, err;
+    CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+    CHECK(hlsl.find("struct Light {\n  float4 pos;\n  float4 color;\n};\ncbuffer LightsCB : register(b0) {\n  Light mLights[4] : packoffset(c0);\n};") != std::string::npos);
+    CHECK(hlsl.find("mLights[1].pos.x + mLights[1].color.x") != std::string::npos);
+    CHECK(hlsl.find("1.0 / (float)v_texcoord") != std::string::npos);
+    CHECK(hlsl.find("dot(r3, icb[0])") != std::string::npos);
+    CHECK(hlsl.find("mLights[0].pos.x - mLights[0].color.x >= 0.0") != std::string::npos);
+    CHECK(hlsl.find("? 1.0 : -1.0;") != std::string::npos);
+    CHECK(hlsl.find("bool4 r1_b = false;\n\n  ") != std::string::npos);
+  }
 }
 
 

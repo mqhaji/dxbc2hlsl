@@ -253,6 +253,12 @@ std::string WrapParens(const TypedExpr& e) {
   return "(" + e.code + ")";
 }
 
+std::string WrapForPrec(const TypedExpr& e, ExprPrec minPrec, Mode mode) {
+  if (e.isAtomic) return e.code;
+  if (mode == Mode::Readable && e.prec >= minPrec) return e.code;
+  return WrapParens(e);
+}
+
 std::string StripOuterBalancedParens(std::string s, Mode mode) {
   if (mode != Mode::Readable) return s;
   while (s.size() >= 2 && s.front() == '(' && s.back() == ')') {
