@@ -3,45 +3,82 @@ name: CI
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'DESIGN.md'
+      - 'AGENTS.md'
+      - 'scripts/**'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'DESIGN.md'
+      - 'AGENTS.md'
+      - 'scripts/**'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-verify:
     runs-on: windows-latest
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 500M
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure CMake
-        run: cmake -S . -B build -A x64
+      - name: Setup MSVC x64 + Ninja
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Restore sccache cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.sccache
+          key: sccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**', 'tests/*.cpp', 'tests/*.h') }}
+          restore-keys: |
+            sccache-${{ runner.os }}-
+
+      - name: Configure CMake (Ninja Multi-Config + sccache)
+        run: >
+          cmake -S . -B build -G "Ninja Multi-Config"
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
       - name: Build Release
-        run: cmake --build build --config Release -- /m:4
+        run: |
+          cmake --build build --config Release
+          sccache --show-stats
 
-      - name: Check Release PDB
+      - name: Check Release PDBs
         shell: pwsh
         run: |
-          if (-not (Test-Path .\bin\Release\dxbc2hlsl.pdb)) {
-            Write-Error "Missing bin\Release\dxbc2hlsl.pdb"
-            exit 1
+          foreach ($pdb in '.\bin\Release\dxbc2hlsl.pdb', '.\bin\Release\dxbc2hlsl_dll.pdb') {
+            if (-not (Test-Path $pdb)) {
+              Write-Error "Missing $pdb"
+              exit 1
+            }
           }
 
-      - name: Run unit_tests
-        run: .\bin\Release\unit_tests.exe
+      - name: Run unit_tests via CTest
+        run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Locate fxc.exe and verify 172/172 EXACT on WARP
+      - name: Verify 172/172 EXACT on WARP (both modes)
         shell: pwsh
         run: |
-          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter fxc.exe |
-            Where-Object { $_.FullName -match '\\x64\\fxc\.exe$' } |
+          $fxc = Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\fxc.exe" |
             Sort-Object FullName -Descending |
             Select-Object -First 1 -ExpandProperty FullName
           if (-not $fxc) { Write-Error "fxc.exe not found"; exit 1 }
           Write-Host "Using FXC: $fxc"
           New-Item -ItemType Directory -Force build\verify | Out-Null
           Set-Content -Path build\verify\dxbc2hlsl_exact.cmd -Value '@"%~dp0..\..\bin\Release\dxbc2hlsl.exe" --mode exact %*' -Encoding ASCII
-          powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Fxc $fxc
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd -Jobs 4 -SkipOrigCompile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

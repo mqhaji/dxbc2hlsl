@@ -6,10 +6,13 @@ param(
     [string]$Filter = "",
     [ValidateSet("both", "full", "stripped")][string]$Mode = "both",
     [switch]$Hardware,
-    [switch]$StopOnFail
+    [switch]$StopOnFail,
+    [int]$Jobs = 1,
+    [switch]$SkipOrigCompile
 )
 
 $ErrorActionPreference = "Continue"
+$scriptRoot = $PSScriptRoot
 $dir = "$PSScriptRoot\..\build\verify"
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 
@@ -124,7 +127,24 @@ $cases = @(
 
 $modes = if ($Mode -eq "both") { @("full", "stripped") } else { @($Mode) }
 
-$selectedCount = 0
+$workItems = New-Object System.Collections.Generic.List[object]
+foreach ($case in $cases) {
+    $ms, $profile, $entry, $kind = $case
+    if ($Milestone -gt 0 -and $ms -gt $Milestone) { continue }
+    foreach ($m in $modes) {
+        $id = "$entry-$profile-$m"
+        if ($Filter -and ($id -notmatch $Filter)) { continue }
+        $workItems.Add([pscustomobject]@{
+            Profile = $profile
+            Entry   = $entry
+            Kind    = $kind
+            Mode    = $m
+            Id      = $id
+        })
+    }
+}
+
+$selectedCount = $workItems.Count
 $origCompileFail = 0
 $decompileFail = 0
 $fxcRecompileFail = 0
@@ -133,13 +153,32 @@ $structuralFail = 0
 $failures = New-Object System.Collections.Generic.List[string]
 $warpPairs = New-Object System.Collections.Generic.List[string]
 
-foreach ($case in $cases) {
-    $ms, $profile, $entry, $kind = $case
-    if ($Milestone -gt 0 -and $ms -gt $Milestone) { continue }
-    foreach ($m in $modes) {
-        $id = "$entry-$profile-$m"
-        if ($Filter -and ($id -notmatch $Filter)) { continue }
-        $selectedCount++
+$useParallel = ($Jobs -gt 1 -and $PSVersionTable.PSVersion.Major -ge 7 -and -not $StopOnFail)
+if ($useParallel) {
+    $results = $workItems | ForEach-Object -ThrottleLimit $Jobs -Parallel {
+        $ErrorActionPreference = "Continue"
+        function Get-Sig([string]$Listing) {
+            if (-not (Test-Path -LiteralPath $Listing)) { return "" }
+            $stage = ""
+            $rows = foreach ($line in Get-Content -LiteralPath $Listing) {
+                if ($line -match '^// (Input|Output|Patch Constant) signature:') { $stage = $Matches[1] }
+                if ($stage -and $line -match '^// \w+\s+\d+\s+[xyzw]+\s+\d+\s+\w+\s+\w+') {
+                    "$stage " + (($line -split '\s+')[1..6] -join ' ')
+                }
+            }
+            ($rows | Sort-Object) -join "|"
+        }
+
+        $profile = $_.Profile
+        $entry = $_.Entry
+        $kind = $_.Kind
+        $m = $_.Mode
+        $id = $_.Id
+        $dir = $using:dir
+        $Fxc = $using:Fxc
+        $Decompiler = $using:Decompiler
+        $sRoot = $using:scriptRoot
+        $skipOrig = $using:SkipOrigCompile
 
         $file = "$dir\$id.cso"
         $origAsm = "$file.asm"
@@ -148,39 +187,159 @@ foreach ($case in $cases) {
         $newAsm = "$file.new.asm"
         Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm -ErrorAction SilentlyContinue
 
-        if ($kind -eq "fixture") {
-            $fixture = "$PSScriptRoot\fixtures\$id.cso"
-            if (-not (Test-Path -LiteralPath $fixture)) {
-                $origCompileFail++
-                $failures.Add("FIXTURE_MISSING`t$id")
-                if ($StopOnFail) { break }
-                continue
-            }
-            Copy-Item -LiteralPath $fixture -Destination $file -Force
-            & $Fxc /nologo /dumpbin /Fc $origAsm $file 2>&1 | Out-Null
-        } else {
-            $source = if ($entry.StartsWith("eq_")) { "equivalence.hlsl" } elseif ($entry.Length -eq 2) { "roundtrip.hlsl" } else { "edgecases.hlsl" }
-            $flags = @()
-            if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
-            if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
-            if ($entry -eq "cs") { $flags += "/DCOMPUTE=1" }
-            if ($entry.StartsWith("eq_")) {
-                $flags += "/D$($entry.ToUpper())=1"
-                if ($entry -eq "eq_sm51_unbounded") { $flags += "/enable_unbounded_descriptor_tables" }
+        $res = [pscustomobject]@{
+            OrigFail   = 0
+            DecompFail = 0
+            FxcFail    = 0
+            SigFail    = 0
+            StructFail = 0
+            Failures   = New-Object System.Collections.Generic.List[string]
+            WarpPair   = ""
+        }
+
+        if (-not ($skipOrig -and (Test-Path -LiteralPath $file) -and (Test-Path -LiteralPath $origAsm))) {
+            if ($kind -eq "fixture") {
+                $fixture = "$sRoot\fixtures\$id.cso"
+                if (-not (Test-Path -LiteralPath $fixture)) {
+                    $res.OrigFail = 1
+                    $res.Failures.Add("FIXTURE_MISSING`t$id")
+                    return $res
+                }
+                Copy-Item -LiteralPath $fixture -Destination $file -Force
+                & $Fxc /nologo /dumpbin /Fc $origAsm $file 2>&1 | Out-Null
             } else {
-                if ($profile.EndsWith("_5_1")) { $flags += "/DMODEL51=1" }
-                if ($entry -eq "doubleTest") { $flags += "/DDOUBLE_TEST=1" }
-                if ($entry -eq "tiledStatusTest") { $flags += "/DTILED_STATUS_TEST=1" }
-                if ($entry -eq "multiStreamGS") { $flags += "/DMULTISTREAM_GS=1" }
-                if ($entry -eq "rovTest") { $flags += "/DROV_TEST=1" }
-                if ($entry -eq "unboundedTable") { $flags += "/DUNBOUNDED_TABLE=1", "/enable_unbounded_descriptor_tables" }
+                $source = if ($entry.StartsWith("eq_")) { "equivalence.hlsl" } elseif ($entry.Length -eq 2) { "roundtrip.hlsl" } else { "edgecases.hlsl" }
+                $flags = @()
+                if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
+                if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
+                if ($entry -eq "cs") { $flags += "/DCOMPUTE=1" }
+                if ($entry.StartsWith("eq_")) {
+                    $flags += "/D$($entry.ToUpper())=1"
+                    if ($entry -eq "eq_sm51_unbounded") { $flags += "/enable_unbounded_descriptor_tables" }
+                } else {
+                    if ($profile.EndsWith("_5_1")) { $flags += "/DMODEL51=1" }
+                    if ($entry -eq "doubleTest") { $flags += "/DDOUBLE_TEST=1" }
+                    if ($entry -eq "tiledStatusTest") { $flags += "/DTILED_STATUS_TEST=1" }
+                    if ($entry -eq "multiStreamGS") { $flags += "/DMULTISTREAM_GS=1" }
+                    if ($entry -eq "rovTest") { $flags += "/DROV_TEST=1" }
+                    if ($entry -eq "unboundedTable") { $flags += "/DUNBOUNDED_TABLE=1", "/enable_unbounded_descriptor_tables" }
+                }
+                & $Fxc /nologo /T $profile /E $entry @flags /Fc $origAsm /Fo $file "$sRoot\$source" 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) {
+                    $res.OrigFail = 1
+                    $res.Failures.Add("ORIG_COMPILE_FAIL`t$id")
+                    return $res
+                }
             }
-            & $Fxc /nologo /T $profile /E $entry @flags /Fc $origAsm /Fo $file "$PSScriptRoot\$source" 2>&1 | Out-Null
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) {
-                $origCompileFail++
-                $failures.Add("ORIG_COMPILE_FAIL`t$id")
-                if ($StopOnFail) { break }
-                continue
+        }
+
+        $decOut = & $Decompiler $file -o $hlslPath 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hlslPath)) {
+            $res.DecompFail = 1
+            $msg = ($decOut -join " ") -replace "\s+", " "
+            $res.Failures.Add("DECOMPILE_FAIL`t$id`t$msg")
+            return $res
+        }
+
+        $optFlags = @()
+        if ($entry -eq "unboundedTable" -or $entry -eq "eq_sm51_unbounded") { $optFlags += "/enable_unbounded_descriptor_tables" }
+        $fxcOut = & $Fxc /nologo /T $profile /E main /O3 @optFlags /Fc $newAsm /Fo $newCso $hlslPath 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $newCso)) {
+            $res.FxcFail = 1
+            $msg = ($fxcOut | Where-Object { $_ -match "error " } | Select-Object -First 2) -join " | "
+            $res.Failures.Add("FXC_RECOMPILE_FAIL`t$id`t$msg")
+            return $res
+        }
+
+        $sigOrig = Get-Sig $origAsm
+        $sigNew = Get-Sig $newAsm
+        if ((-not $sigOrig -and -not $profile.StartsWith("cs_")) -or ($sigOrig -ne $sigNew)) {
+            $res.SigFail = 1
+            $res.Failures.Add("SIG_MISMATCH`t$id")
+        }
+
+        $newAsmText = Get-Content -LiteralPath $newAsm -Raw
+        $hlslText = Get-Content -LiteralPath $hlslPath -Raw
+        $structErr = ""
+        if ($entry -eq "eq_ps_deriv_sat_and_gather_po" -and ($newAsmText -notmatch 'dmul \[precise' -or $newAsmText -notmatch 'dadd \[precise')) {
+            $structErr = "Lost [precise] modifier on double ops"
+        } elseif (($entry -eq "eq_ps_interface" -or $entry -eq "eq_ps_interface_array") -and ($newAsmText -notmatch 'dcl_interface\b' -or $newAsmText -notmatch '\bfcall\b')) {
+            $structErr = "Lost D3D11 IFCE dynamic shader linkage instructions"
+        } elseif ($entry -eq "eq_ps_interface" -and $newAsmText -notmatch 'dcl_interface_dynamicindexed\b') {
+            $structErr = "Lost dcl_interface_dynamicindexed"
+        } elseif ($entry -eq "eq_cs_matrices_x0_neg_switch" -and ($hlslText -notmatch 'uint4 x0\[4\]' -or $newAsmText -notmatch 'mov x0\[0\]\.x, l\(1\)')) {
+            $structErr = "Integer indexable temp x0 denorm-flushed or not uint4"
+        } elseif ($entry -eq "eq_hs_join_phase" -and ($newAsmText -notmatch 'hs_join_phase' -or $newAsmText -match 'vicp\[0\]\[1\]\.y')) {
+            $structErr = "Lost hs_join_phase or folded dynamic vicp index"
+        }
+        if ($structErr) {
+            $res.StructFail = 1
+            $res.Failures.Add("STRUCTURAL_FAIL`t$id`t$structErr")
+        }
+
+        $res.WarpPair = "$file`t$newCso"
+        return $res
+    }
+
+    foreach ($r in $results) {
+        $origCompileFail += $r.OrigFail
+        $decompileFail += $r.DecompFail
+        $fxcRecompileFail += $r.FxcFail
+        $sigMismatch += $r.SigFail
+        $structuralFail += $r.StructFail
+        foreach ($f in $r.Failures) { $failures.Add($f) }
+        if ($r.WarpPair) { $warpPairs.Add($r.WarpPair) }
+    }
+} else {
+    foreach ($item in $workItems) {
+        $profile = $item.Profile
+        $entry = $item.Entry
+        $kind = $item.Kind
+        $m = $item.Mode
+        $id = $item.Id
+
+        $file = "$dir\$id.cso"
+        $origAsm = "$file.asm"
+        $hlslPath = "$dir\$id.hlsl"
+        $newCso = "$file.new.cso"
+        $newAsm = "$file.new.asm"
+        Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm -ErrorAction SilentlyContinue
+
+        if (-not ($SkipOrigCompile -and (Test-Path -LiteralPath $file) -and (Test-Path -LiteralPath $origAsm))) {
+            if ($kind -eq "fixture") {
+                $fixture = "$PSScriptRoot\fixtures\$id.cso"
+                if (-not (Test-Path -LiteralPath $fixture)) {
+                    $origCompileFail++
+                    $failures.Add("FIXTURE_MISSING`t$id")
+                    if ($StopOnFail) { break }
+                    continue
+                }
+                Copy-Item -LiteralPath $fixture -Destination $file -Force
+                & $Fxc /nologo /dumpbin /Fc $origAsm $file 2>&1 | Out-Null
+            } else {
+                $source = if ($entry.StartsWith("eq_")) { "equivalence.hlsl" } elseif ($entry.Length -eq 2) { "roundtrip.hlsl" } else { "edgecases.hlsl" }
+                $flags = @()
+                if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
+                if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
+                if ($entry -eq "cs") { $flags += "/DCOMPUTE=1" }
+                if ($entry.StartsWith("eq_")) {
+                    $flags += "/D$($entry.ToUpper())=1"
+                    if ($entry -eq "eq_sm51_unbounded") { $flags += "/enable_unbounded_descriptor_tables" }
+                } else {
+                    if ($profile.EndsWith("_5_1")) { $flags += "/DMODEL51=1" }
+                    if ($entry -eq "doubleTest") { $flags += "/DDOUBLE_TEST=1" }
+                    if ($entry -eq "tiledStatusTest") { $flags += "/DTILED_STATUS_TEST=1" }
+                    if ($entry -eq "multiStreamGS") { $flags += "/DMULTISTREAM_GS=1" }
+                    if ($entry -eq "rovTest") { $flags += "/DROV_TEST=1" }
+                    if ($entry -eq "unboundedTable") { $flags += "/DUNBOUNDED_TABLE=1", "/enable_unbounded_descriptor_tables" }
+                }
+                & $Fxc /nologo /T $profile /E $entry @flags /Fc $origAsm /Fo $file "$PSScriptRoot\$source" 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) {
+                    $origCompileFail++
+                    $failures.Add("ORIG_COMPILE_FAIL`t$id")
+                    if ($StopOnFail) { break }
+                    continue
+                }
             }
         }
 
@@ -231,8 +390,8 @@ foreach ($case in $cases) {
         }
 
         $warpPairs.Add("$file`t$newCso")
+        if ($StopOnFail -and $failures.Count -gt 0) { break }
     }
-    if ($StopOnFail -and $failures.Count -gt 0) { break }
 }
 
 $pairsFile = "$dir\verify_pairs.tsv"
@@ -244,7 +403,9 @@ $warpExact = 0
 $warpFail = 0
 $warpSkip = 0
 if ($warpPairs.Count -gt 0) {
-    $wvArgs = @("--batch", $pairsFile, "--jobs", "1", "--low-priority", "--max-ulp", "0", "--refactor-ulp", "0")
+    $wvJobs = if ($Jobs -gt 1) { $Jobs } else { 1 }
+    $wvArgs = @("--batch", $pairsFile, "--jobs", "$wvJobs", "--max-ulp", "0", "--refactor-ulp", "0")
+    if ($Jobs -le 1) { $wvArgs += "--low-priority" }
     if ($Hardware) { $wvArgs += "--hardware" }
     $wvOut = & $WarpVerify @wvArgs 2>&1
     $warpExit = $LASTEXITCODE
