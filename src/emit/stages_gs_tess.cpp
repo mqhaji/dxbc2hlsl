@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <set>
 
@@ -225,21 +226,6 @@ std::string PackStructFieldExpr(const char* src_arr, uint32_t reg,
       expr = "asfloat(" + expr + ")";
   }
   return expr;
-}
-
-void EmitDeclRawRegArrays(const char* name, uint32_t slots,
-                          const std::vector<ValueType>& reg_types,
-                          const char* indent, std::string& out) {
-  for (uint32_t r = 0; r < slots; ++r) {
-    const std::string vt = VectorTypeName(reg_types[r], 4);
-    (void)vt;
-  }
-  // Homogeneous array per stage: uint4 if ANY register is uint/int, or per-slot?
-  // Because ReadOperand/WriteOperand use `arr[dynIdx]`, all slots in one array must share one type!
-  // We handle that cleanly below by promoting any array with mixed types to uint4 via BuildArrayType.
-  (void)name;
-  (void)indent;
-  (void)out;
 }
 
 ValueType UnifyRegTypes(std::vector<ValueType>& reg_types) {
