@@ -207,24 +207,46 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     }
   }
 
-  for (const auto& ph : shader.phases) {
-    for (const auto& inst : ph.insts) {
+  struct CbUseRef {
+    size_t phase_idx = 0;
+    uint32_t inst_idx = 0;
+    uint32_t op_idx = 0;
+  };
+  std::vector<std::vector<CbUseRef>> cb_uses(layout.cbuffers.size());
+
+  for (size_t pi = 0; pi < shader.phases.size(); ++pi) {
+    const auto& ph = shader.phases[pi];
+    for (uint32_t ii = 0; ii < ph.insts.size(); ++ii) {
+      const auto& inst = ph.insts[ii];
       for (uint32_t oi = 0; oi < inst.num_operands; ++oi) {
         const auto& op = inst.operands[oi];
         if (op.type != dxbc::OperandType::CONSTANT_BUFFER) continue;
-        auto* cb = const_cast<CBufferLayout*>(layout.FindCBuffer(op.Reg()));
-        if (!cb) continue;
+        const uint32_t reg = op.Reg();
+        size_t cb_i = layout.cbuffers.size();
+        if (reg < layout.cbuffer_idx.size() && layout.cbuffer_idx[reg] >= 0) {
+          cb_i = static_cast<size_t>(layout.cbuffer_idx[reg]);
+        } else {
+          for (size_t k = 0; k < layout.cbuffers.size(); ++k) {
+            if (layout.cbuffers[k].range_id == reg) {
+              cb_i = k;
+              break;
+            }
+          }
+        }
+        if (cb_i >= layout.cbuffers.size()) continue;
+        auto& cb = layout.cbuffers[cb_i];
+        cb_uses[cb_i].push_back({pi, ii, oi});
         const uint32_t row_dim = is_sm51 ? 2u : 1u;
         if (op.index_dims > row_dim) {
           const auto rep = op.indices[row_dim].rep;
           if (rep != dxbc::IndexRep::IMM32 && rep != dxbc::IndexRep::IMM64) {
-            cb->has_dynamic_index = true;
+            cb.has_dynamic_index = true;
           }
         }
         if (is_sm51 && op.index_dims >= 2) {
           const auto rep = op.indices[1].rep;
           if (rep != dxbc::IndexRep::IMM32 && rep != dxbc::IndexRep::IMM64) {
-            cb->has_dynamic_index = true;
+            cb.has_dynamic_index = true;
           }
         }
       }
@@ -263,7 +285,8 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
   std::unordered_map<std::string, std::string> hoisted_sig_to_name;
   std::vector<HoistedCBufferStruct> pending_structs;
 
-  for (auto& cb : layout.cbuffers) {
+  for (size_t cb_i = 0; cb_i < layout.cbuffers.size(); ++cb_i) {
+    auto& cb = layout.cbuffers[cb_i];
     if (!cb.rdef || cb.rdef->vars.empty()) continue;
     if (cb.upper_bound != cb.lower_bound) continue;
 
@@ -614,61 +637,57 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     };
     const uint32_t row_dim = is_sm51 ? 2u : 1u;
     uint32_t max_live_end_row = 0;
-    for (const auto& ph : shader.phases) {
-      for (const auto& inst : ph.insts) {
-        for (uint32_t oi = 0; oi < inst.num_operands && ok; ++oi) {
-          const auto& op = inst.operands[oi];
-          if (op.type != dxbc::OperandType::CONSTANT_BUFFER || op.Reg() != cb.range_id) {
-            continue;
-          }
-          if (op.index_dims <= row_dim) {
+    for (const auto& ref : cb_uses[cb_i]) {
+      if (!ok) break;
+      const auto& inst = shader.phases[ref.phase_idx].insts[ref.inst_idx];
+      const uint32_t oi = ref.op_idx;
+      const auto& op = inst.operands[oi];
+      if (op.index_dims <= row_dim) {
+        ok = false;
+        break;
+      }
+      if (is_sm51 && op.index_dims >= 2) {
+        const auto d_rep = op.indices[1].rep;
+        if (d_rep != dxbc::IndexRep::IMM32 && d_rep != dxbc::IndexRep::IMM64) {
+          ok = false;
+          break;
+        }
+      }
+      uint8_t read_mask = 0xFu;
+      if (inst.num_operands > 0 && inst.operands[0].type == dxbc::OperandType::TEMP && oi > 0 && inst.opcode != dxbc::Opcode::DP2 && inst.opcode != dxbc::Opcode::DP3 && inst.opcode != dxbc::Opcode::DP4) {
+        read_mask = inst.operands[0].write_mask & 0xFu;
+      }
+      if (read_mask == 0) read_mask = 0xFu;
+      const auto& row_idx = op.indices[row_dim];
+      const bool is_static_row =
+          (row_idx.rep == dxbc::IndexRep::IMM32 || row_idx.rep == dxbc::IndexRep::IMM64);
+      if (!is_static_row) {
+        const uint32_t base_row =
+            (row_idx.rep == dxbc::IndexRep::RELATIVE)
+                ? 0u
+                : static_cast<uint32_t>(row_idx.imm);
+        uint32_t dyn_end_row = 0;
+        if (!find_dynamic_array_in_candidates(base_row, read_mask, op,
+                                              dyn_end_row)) {
+          ok = false;
+        } else {
+          max_live_end_row = std::max(max_live_end_row, dyn_end_row);
+        }
+        continue;
+      }
+      const uint32_t row = static_cast<uint32_t>(row_idx.imm);
+      max_live_end_row = std::max(max_live_end_row, row + 1u);
+      if (op.sel_mode == dxbc::OperandSelectionMode::SELECT1 || op.num_components == 1) {
+        const uint8_t l = op.num_components == 1 ? 0 : op.swizzle[0];
+        if (!find_in_candidates(row * 16u + static_cast<uint32_t>(l) * 4u)) {
+          ok = false;
+        }
+      } else {
+        for (uint8_t c = 0; c < 4 && ok; ++c) {
+          if ((read_mask & (1u << c)) == 0) continue;
+          const uint8_t sl = op.SourceLane(c);
+          if (!find_in_candidates(row * 16u + static_cast<uint32_t>(sl) * 4u)) {
             ok = false;
-            break;
-          }
-          if (is_sm51 && op.index_dims >= 2) {
-            const auto d_rep = op.indices[1].rep;
-            if (d_rep != dxbc::IndexRep::IMM32 && d_rep != dxbc::IndexRep::IMM64) {
-              ok = false;
-              break;
-            }
-          }
-          uint8_t read_mask = 0xFu;
-          if (inst.num_operands > 0 && inst.operands[0].type == dxbc::OperandType::TEMP && oi > 0 && inst.opcode != dxbc::Opcode::DP2 && inst.opcode != dxbc::Opcode::DP3 && inst.opcode != dxbc::Opcode::DP4) {
-            read_mask = inst.operands[0].write_mask & 0xFu;
-          }
-          if (read_mask == 0) read_mask = 0xFu;
-          const auto& row_idx = op.indices[row_dim];
-          const bool is_static_row =
-              (row_idx.rep == dxbc::IndexRep::IMM32 || row_idx.rep == dxbc::IndexRep::IMM64);
-          if (!is_static_row) {
-            const uint32_t base_row =
-                (row_idx.rep == dxbc::IndexRep::RELATIVE)
-                    ? 0u
-                    : static_cast<uint32_t>(row_idx.imm);
-            uint32_t dyn_end_row = 0;
-            if (!find_dynamic_array_in_candidates(base_row, read_mask, op,
-                                                  dyn_end_row)) {
-              ok = false;
-            } else {
-              max_live_end_row = std::max(max_live_end_row, dyn_end_row);
-            }
-            continue;
-          }
-          const uint32_t row = static_cast<uint32_t>(row_idx.imm);
-          max_live_end_row = std::max(max_live_end_row, row + 1u);
-          if (op.sel_mode == dxbc::OperandSelectionMode::SELECT1 || op.num_components == 1) {
-            const uint8_t l = op.num_components == 1 ? 0 : op.swizzle[0];
-            if (!find_in_candidates(row * 16u + static_cast<uint32_t>(l) * 4u)) {
-              ok = false;
-            }
-          } else {
-            for (uint8_t c = 0; c < 4 && ok; ++c) {
-              if ((read_mask & (1u << c)) == 0) continue;
-              const uint8_t sl = op.SourceLane(c);
-              if (!find_in_candidates(row * 16u + static_cast<uint32_t>(sl) * 4u)) {
-                ok = false;
-              }
-            }
           }
         }
       }

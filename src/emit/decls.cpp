@@ -183,6 +183,11 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
 
 void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
   const bool is_sm51 = ctx.shader.IsSm51();
+  size_t decl_reserve = 2048;
+  for (const auto& cb : ctx.layout.cbuffers) {
+    decl_reserve += cb.decl_items.size() * 48u;
+  }
+  out.reserve(out.size() + decl_reserve);
 
   // 0. Optional debug metadata header from SDBG/SPDB when requested
   if (ctx.emit_debug_names && (ctx.mode == Mode::READABLE || ctx.emit_comments) && ctx.debug_info && ctx.debug_info->valid) {

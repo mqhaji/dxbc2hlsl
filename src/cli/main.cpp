@@ -82,8 +82,9 @@ std::vector<uint8_t> ReadFileBytes(const fs::path& path) {
   return bytes;
 }
 
-bool WriteFileBytes(const fs::path& path, std::string_view text) {
-  if (path.has_parent_path()) {
+bool WriteFileBytes(const fs::path& path, std::string_view text,
+                    bool ensure_dir = true) {
+  if (ensure_dir && path.has_parent_path()) {
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
   }
@@ -219,7 +220,7 @@ std::string FormatInspectJson(const dxbc2hlsl::InspectInfo& info,
 void PrintUsage() {
   std::fprintf(stderr,
                "Usage: dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] "
-               "[-j <1..4>] [-r|--recursive] [--stage <vs,ps,...>] "
+               "[-j <1..N>] [-r|--recursive] [--stage <vs,ps,...>] "
                "[--validate] [--mode readable|exact] [--info [--json]] "
                "[--extract-source]\n");
 }
@@ -241,6 +242,8 @@ int main(int argc, char** argv) {
 
   std::vector<fs::path> inputs;
   fs::path output;
+  const int max_jobs =
+      std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
   int jobs = 1;
   bool jobs_specified = false;
   bool recursive = false;
@@ -256,7 +259,7 @@ int main(int argc, char** argv) {
     if (arg == "-o" && i + 1 < argc) {
       output = argv[++i];
     } else if (arg == "-j" && i + 1 < argc) {
-      jobs = std::clamp(std::atoi(argv[++i]), 1, 4);
+      jobs = std::clamp(std::atoi(argv[++i]), 1, max_jobs);
       jobs_specified = true;
     } else if (arg == "-r" || arg == "--recursive") {
       recursive = true;
@@ -481,8 +484,24 @@ int main(int argc, char** argv) {
     return fail_count == 0 ? 0 : 1;
   }
 
-  if (explorer_drop && !jobs_specified) {
-    jobs = 4;
+  if (!jobs_specified) {
+    jobs = std::min(4, max_jobs);
+  }
+
+  // Pre-create output directories once before spawning workers.
+  if (!output.empty()) {
+    std::error_code dir_ec;
+    fs::create_directories(output, dir_ec);
+    if (recursive) {
+      std::unordered_set<std::string> created;
+      for (const auto& item : files) {
+        if (item.rel_dir.empty()) continue;
+        const std::string key = item.rel_dir.string();
+        if (created.insert(key).second) {
+          fs::create_directories(output / item.rel_dir, dir_ec);
+        }
+      }
+    }
   }
 
   std::atomic<size_t> next_idx{0};
@@ -516,7 +535,7 @@ int main(int argc, char** argv) {
       if (extract_source) {
         const auto sources = dxbc2hlsl::ExtractDebugSources(bytes);
         if (sources.empty()) continue;
-        if (!WriteFileBytes(dst, sources[0].content)) {
+        if (!WriteFileBytes(dst, sources[0].content, false)) {
           std::lock_guard<std::mutex> lock(err_mutex);
           std::fprintf(stderr, "WRITE_FAIL %s\n", dst.string().c_str());
           fail_count.fetch_add(1);
@@ -544,7 +563,7 @@ int main(int argc, char** argv) {
           continue;
         }
       }
-      if (!WriteFileBytes(dst, result.hlsl)) {
+      if (!WriteFileBytes(dst, result.hlsl, false)) {
         std::lock_guard<std::mutex> lock(err_mutex);
         std::fprintf(stderr, "WRITE_FAIL %s\n", dst.string().c_str());
         fail_count.fetch_add(1);

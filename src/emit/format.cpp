@@ -82,6 +82,17 @@ void EmitContext::RawLine(std::string_view text) {
 }
 
 std::string FormatFloat32(uint32_t bits, EmitContext& ctx) {
+  switch (bits) {
+    case 0x00000000u: return "0.0";
+    case 0x80000000u: return "-0.0";
+    case 0x3F800000u: return "1.0";
+    case 0xBF800000u: return "-1.0";
+    case 0x3F000000u: return "0.5";
+    case 0xBF000000u: return "-0.5";
+    case 0x40000000u: return "2.0";
+    case 0xC0000000u: return "-2.0";
+    default:          break;
+  }
   const uint32_t exp = bits & 0x7F800000u;
   const uint32_t mant = bits & 0x007FFFFFu;
   if (exp == 0x7F800000u) {
@@ -91,8 +102,6 @@ std::string FormatFloat32(uint32_t bits, EmitContext& ctx) {
     ctx.need_as_float_bits = true;
     return "asfloatbits(" + HexU32(bits) + ")";
   }
-  if (bits == 0x00000000u) return "0.0";
-  if (bits == 0x80000000u) return "-0.0";
   float f = 0.0f;
   std::memcpy(&f, &bits, sizeof(float));
   char buf[32];

@@ -48,6 +48,37 @@ struct TypeDefRec {
   bool is_cmp = false;
 };
 
+// Inline small vector for reaching-def IDs (avoids heap alloc for 1-2 defs).
+struct SmallDefList {
+  uint32_t inline_buf[2] = {};
+  uint32_t count = 0;
+  std::vector<uint32_t> extra;
+
+  bool empty() const { return count == 0 && extra.empty(); }
+  size_t size() const { return extra.empty() ? count : extra.size(); }
+  void push_back(uint32_t v) {
+    if (extra.empty()) {
+      if (count < 2) {
+        inline_buf[count++] = v;
+        return;
+      }
+      extra.reserve(4);
+      extra.push_back(inline_buf[0]);
+      extra.push_back(inline_buf[1]);
+    }
+    extra.push_back(v);
+  }
+  uint32_t operator[](size_t i) const {
+    return extra.empty() ? inline_buf[i] : extra[i];
+  }
+  const uint32_t* begin() const {
+    return extra.empty() ? inline_buf : extra.data();
+  }
+  const uint32_t* end() const {
+    return extra.empty() ? (inline_buf + count) : (extra.data() + extra.size());
+  }
+};
+
 struct TypeUseRec {
   uint32_t inst_idx = 0;
   uint32_t block_idx = 0;
@@ -59,7 +90,7 @@ struct TypeUseRec {
   bool wants_raw_bits = false;
   bool bool_only_use = false;
   bool is_rel_index = false;
-  std::vector<uint32_t> reaching_defs;
+  SmallDefList reaching_defs;
 };
 
 void SolveReachingDefsAndMadPrecise(
