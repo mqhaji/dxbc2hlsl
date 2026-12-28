@@ -1,4 +1,5 @@
 #include "analysis/resources.h"
+#include "analysis/types.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -6,15 +7,6 @@
 namespace dxbc2hlsl::analysis {
 
 namespace {
-
-bool IsSubnormalOrRawIntBits(uint32_t bits) {
-  const uint32_t exp = bits & 0x7F800000u;
-  const uint32_t mant = bits & 0x007FFFFFu;
-  if (exp == 0 && mant != 0) return true;  // subnormal!
-  if (bits == 0xFFFFFFFFu) return true;
-  if (exp == 0x7F800000u && mant != 0) return true;  // NaN payload
-  return false;
-}
 
 bool IsIntegerOpcodeUse(dxbc::Opcode op, uint32_t operandIdx) {
   using Op = dxbc::Opcode;

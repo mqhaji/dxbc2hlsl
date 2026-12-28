@@ -1,21 +1,24 @@
 cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
 
-project(dxbc2hlsl LANGUAGES CXX)
+project(dxbc2hlsl VERSION 1.0.0 LANGUAGES CXX)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/lib")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_library(dxbc2hlsl_lib STATIC
+add_library(dxbc2hlsl_core OBJECT
     src/dxbc2hlsl.cpp
-    src/dxbc2hlsl_c.cpp
     src/dxbc/container.cpp
     src/dxbc/rdef.cpp
     src/dxbc/ifce.cpp
     src/dxbc/spdb.cpp
     src/dxbc/decoder.cpp
     src/analysis/resources.cpp
+    src/analysis/rdef_layout.cpp
     src/analysis/atomics.cpp
     src/analysis/signatures.cpp
     src/analysis/cfg.cpp
@@ -23,6 +26,7 @@ add_library(dxbc2hlsl_lib STATIC
     src/analysis/types_dataflow.cpp
     src/analysis/types_fuse.cpp
     src/analysis/collapse.cpp
+    src/analysis/collapse_patterns.cpp
     src/emit/format.cpp
     src/emit/writer.cpp
     src/emit/writer_write.cpp
@@ -38,9 +42,30 @@ add_library(dxbc2hlsl_lib STATIC
     src/emit/ifce_emit.cpp
     src/emit/emitter.cpp
 )
-target_include_directories(dxbc2hlsl_lib
+set_target_properties(dxbc2hlsl_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(dxbc2hlsl_core
     PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include"
     PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src"
+)
+target_compile_features(dxbc2hlsl_core PUBLIC cxx_std_20)
+target_compile_definitions(dxbc2hlsl_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(dxbc2hlsl_core PRIVATE /W4 /permissive- /Zc:__cplusplus /Zi)
+else()
+    target_compile_options(dxbc2hlsl_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_library(dxbc2hlsl_lib STATIC
+    $<TARGET_OBJECTS:dxbc2hlsl_core>
+    src/dxbc2hlsl_c.cpp
+)
+add_library(dxbc2hlsl::lib ALIAS dxbc2hlsl_lib)
+target_include_directories(dxbc2hlsl_lib
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>
 )
 target_compile_features(dxbc2hlsl_lib PUBLIC cxx_std_20)
 target_compile_definitions(dxbc2hlsl_lib PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -48,6 +73,31 @@ if(MSVC)
     target_compile_options(dxbc2hlsl_lib PRIVATE /W4 /permissive- /Zc:__cplusplus /Zi)
 else()
     target_compile_options(dxbc2hlsl_lib PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_library(dxbc2hlsl_shared SHARED
+    $<TARGET_OBJECTS:dxbc2hlsl_core>
+    src/dxbc2hlsl_c.cpp
+)
+add_library(dxbc2hlsl::shared ALIAS dxbc2hlsl_shared)
+set_target_properties(dxbc2hlsl_shared PROPERTIES
+    OUTPUT_NAME "dxbc2hlsl"
+    PDB_NAME "dxbc2hlsl_dll"
+)
+target_include_directories(dxbc2hlsl_shared
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>
+)
+target_compile_features(dxbc2hlsl_shared PUBLIC cxx_std_20)
+target_compile_definitions(dxbc2hlsl_shared PRIVATE DXBC2HLSL_BUILD_DLL NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(dxbc2hlsl_shared PRIVATE /W4 /permissive- /Zc:__cplusplus /Zi)
+    target_link_options(dxbc2hlsl_shared PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
+else()
+    target_compile_options(dxbc2hlsl_shared PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 add_executable(dxbc2hlsl
@@ -61,31 +111,51 @@ if(MSVC)
     target_link_options(dxbc2hlsl PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
 endif()
 
-add_library(dxbc2hlsl_shared SHARED
-    src/dxbc2hlsl_c.cpp
+install(TARGETS dxbc2hlsl_lib dxbc2hlsl_shared dxbc2hlsl
+    EXPORT dxbc2hlslTargets
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
-set_target_properties(dxbc2hlsl_shared PROPERTIES OUTPUT_NAME "dxbc2hlsl")
-target_link_libraries(dxbc2hlsl_shared PRIVATE dxbc2hlsl_lib)
-target_include_directories(dxbc2hlsl_shared PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
-target_compile_features(dxbc2hlsl_shared PUBLIC cxx_std_20)
-target_compile_definitions(dxbc2hlsl_shared PRIVATE DXBC2HLSL_BUILD_DLL NOMINMAX WIN32_LEAN_AND_MEAN)
-if(MSVC)
-    target_compile_options(dxbc2hlsl_shared PRIVATE /W4 /permissive- /Zc:__cplusplus)
-endif()
+install(DIRECTORY include/dxbc2hlsl DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT dxbc2hlslTargets
+    FILE dxbc2hlslTargets.cmake
+    NAMESPACE dxbc2hlsl::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dxbc2hlsl
+)
+configure_package_config_file(
+    "${CMAKE_CURRENT_LIST_DIR}/cmake/dxbc2hlslConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlslConfig.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dxbc2hlsl
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlslConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlslConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlslConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dxbc2hlsl
+)
 
 enable_testing()
 
 add_executable(unit_tests
     tests/unit_tests.cpp
+    tests/test_decoder.cpp
+    tests/test_types.cpp
+    tests/test_readable.cpp
+    tests/test_collapse.cpp
 )
 target_link_libraries(unit_tests PRIVATE dxbc2hlsl_lib)
-target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
+target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src" "${CMAKE_CURRENT_LIST_DIR}/tests")
 target_compile_features(unit_tests PRIVATE cxx_std_20)
 target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
     target_compile_options(unit_tests PRIVATE /W4 /permissive- /Zc:__cplusplus)
 endif()
-add_test(NAME unit_tests COMMAND unit_tests)
+add_test(NAME unit_tests COMMAND unit_tests WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
 
 add_executable(warp_verify
     tests/warp_verify.cpp

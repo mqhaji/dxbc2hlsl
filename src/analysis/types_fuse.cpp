@@ -1,18 +1,10 @@
-#include "analysis/types.h"
-
-#include "analysis/cfg.h"
+#include "analysis/types_internal.h"
 
 #include <vector>
 
 namespace dxbc2hlsl::analysis {
 
 namespace {
-
-inline uint64_t FuseKey(uint32_t instIdx, uint32_t opIdx, uint8_t lane) {
-  return (static_cast<uint64_t>(instIdx) << 6) |
-         (static_cast<uint64_t>(opIdx & 0xFu) << 2) |
-         static_cast<uint64_t>(lane & 3u);
-}
 
 uint32_t CountLaneReadsInInst(const dxbc::Instruction& inst,
                               const dxbc::DecodedShader& shader,
@@ -81,32 +73,28 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
                            uint32_t curInstIdx) {
   const auto& exprInst = phase.insts[curInstIdx];
   const uint32_t numDst = NumDestOperands(exprInst);
+  const bool multiLane = IsMultiLaneReadOpcode(exprInst.opcode);
+  const uint8_t dstMask = [&]() -> uint8_t {
+    if (numDst == 0) return 0xFu;
+    uint8_t m = MaskForOperandWrite(exprInst.operands[0]);
+    if (numDst > 1) m |= MaskForOperandWrite(exprInst.operands[1]);
+    return m == 0 ? 0xFu : m;
+  }();
   for (uint32_t k = rootDefIdx + 1; k < useIdx; ++k) {
     const auto& mid = phase.insts[k];
     if (mid.opcode == dxbc::Opcode::Discard ||
         mid.opcode == dxbc::Opcode::Sync) {
       return true;
     }
-    const uint32_t midDst = NumDestOperands(mid);
-    for (uint32_t md = 0; md < midDst; ++md) {
-      const auto& dstOp = mid.operands[md];
-      if (dstOp.type == dxbc::OperandType::Temp) {
-        const uint8_t mMask = MaskForOperandWrite(dstOp);
-        for (uint8_t mc = 0; mc < 4; ++mc) {
-          if ((mMask & (1u << mc)) != 0 &&
-              InstructionReadsFrom(exprInst, dstOp.Reg(), mc)) {
-            return true;
-          }
-        }
-      } else if (dstOp.type == dxbc::OperandType::Output ||
-                 dstOp.type == dxbc::OperandType::IndexableTemp) {
-        for (uint32_t si = numDst; si < exprInst.numOperands; ++si) {
-          if (exprInst.operands[si].type == dstOp.type &&
-              exprInst.operands[si].Reg() == dstOp.Reg()) {
-            return true;
-          }
-        }
+    for (uint32_t si = numDst; si < exprInst.numOperands; ++si) {
+      const auto& src = exprInst.operands[si];
+      if (src.type != dxbc::OperandType::Temp &&
+          src.type != dxbc::OperandType::Output &&
+          src.type != dxbc::OperandType::IndexableTemp) {
+        continue;
       }
+      const uint8_t rm = ReadLaneMaskForOperand(src, dstMask, multiLane);
+      if (InstructionClobbersOperand(mid, src, rm)) return true;
     }
   }
   if (info.instHasFusedUse[curInstIdx]) {

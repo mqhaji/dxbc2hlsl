@@ -1,18 +1,8 @@
 #pragma once
 
-#include "dxbc/decoder.h"
-#include "dxbc2hlsl/dxbc2hlsl.h"
-
 #include <cstdint>
-#include <unordered_map>
-#include <vector>
 
 namespace dxbc2hlsl::analysis {
-
-struct Cfg;
-struct TypeDefRec;
-struct TypeUseRec;
-struct PhaseTypeInfo;
 
 enum class CollapseKind : uint8_t {
   None = 0,
@@ -48,12 +38,5 @@ struct CollapsedOp {
   uint32_t consumedInsts[6] = {};
   uint8_t consumedCount = 0;
 };
-
-void RunCollapsePass(const dxbc::Phase& phase, const Cfg& cfg,
-                     const std::vector<uint32_t>& defIdTable,
-                     const std::vector<TypeDefRec>& defs,
-                     const std::vector<TypeUseRec>& uses,
-                     Mode mode, PhaseTypeInfo& info,
-                     std::vector<uint8_t>& outClaimed);
 
 }  // namespace dxbc2hlsl::analysis

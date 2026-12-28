@@ -78,69 +78,6 @@ struct ShaderTypeAnalysis {
 
 bool IsSubnormalOrRawIntBits(uint32_t bits);
 bool IsComparisonOpcode(dxbc::Opcode op);
-bool IsFoldableAluOpcode(dxbc::Opcode op);
-
-struct FusionDefInfo {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
-  uint32_t useCount = 0;
-  uint8_t lane = 0;
-  bool isCmp = false;
-  StorageBank bank = StorageBank::Float32;
-};
-
-struct FusionUseInfo {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
-  uint32_t reg = 0;
-  uint32_t singleDefId = 0;
-  uint32_t reachingDefCount = 0;
-  uint8_t opIdx = 0;
-  uint8_t lane = 0;
-  bool boolOnlyUse = false;
-  bool isRelIndex = false;
-};
-
-struct TypeDefRec {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
-  uint32_t reg = 0;
-  uint32_t useCount = 0;
-  uint8_t dstSlot = 0;
-  uint8_t lane = 0;
-  uint8_t flags = 0;
-  bool hasRawBits = false;
-  bool isPrecise = false;
-  bool isCmp = false;
-};
-
-struct TypeUseRec {
-  uint32_t instIdx = 0;
-  uint32_t blockIdx = 0;
-  uint32_t reg = 0;
-  uint8_t opIdx = 0;
-  uint8_t lane = 0;
-  uint8_t flags = 0;
-  uint8_t relDim = 0;
-  bool wantsRawBits = false;
-  bool boolOnlyUse = false;
-  bool isRelIndex = false;
-  std::vector<uint32_t> reachingDefs;
-};
-
-struct Cfg;
-
-void SolveReachingDefsAndMadPrecise(
-    const dxbc::Phase& phase, const Cfg& cfg, uint32_t numLanes,
-    const std::vector<std::vector<uint32_t>>& laneDefs,
-    const std::vector<std::vector<uint32_t>>& upwardUses,
-    std::vector<TypeDefRec>& defs, std::vector<TypeUseRec>& uses,
-    PhaseTypeInfo& info);
-
-void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
-                   const std::vector<FusionDefInfo>& defs,
-                   const std::vector<FusionUseInfo>& uses, Mode mode,
-                   PhaseTypeInfo& info);
 
 ShaderTypeAnalysis AnalyzeTypes(const dxbc::DecodedShader& shader,
                                 const ShaderLayout& layout,

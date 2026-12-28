@@ -1,6 +1,4 @@
-#include "analysis/types.h"
-
-#include "analysis/cfg.h"
+#include "analysis/types_internal.h"
 
 #include <algorithm>
 #include <bit>

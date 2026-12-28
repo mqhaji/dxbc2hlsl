@@ -186,7 +186,12 @@ bool ResolveCBufferMemberAtByteOffset(const dxbc::ReflectionCBuffer& cb,
                                       uint32_t byteOffset,
                                       CBufferMemberRef& out);
 
-// Internal Stage 2 helpers defined in atomics.cpp
+// Internal Stage 2 helpers defined in atomics.cpp / rdef_layout.cpp
+void FindBoolOffsetsRecursive(const dxbc::ReflectionVarType& t,
+                              uint32_t baseOff,
+                              std::vector<uint32_t>& out);
+void AnalyzeCBufferDynamicIndexingAndNamedMembers(
+    const dxbc::DecodedShader& shader, ShaderLayout& layout);
 void MarkShadowSamplers(const dxbc::DecodedShader& shader,
                         ShaderLayout& layout);
 void AnalyzeUavAndTgsmAtomics(const dxbc::DecodedShader& shader,

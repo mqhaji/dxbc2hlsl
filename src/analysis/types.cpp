@@ -1,6 +1,4 @@
-#include "analysis/types.h"
-
-#include "analysis/cfg.h"
+#include "analysis/types_internal.h"
 
 #include <algorithm>
 #include <limits>
@@ -9,32 +7,6 @@
 namespace dxbc2hlsl::analysis {
 
 namespace {
-
-inline size_t DefSlotIdx(uint32_t instIdx, uint32_t dstSlot, uint8_t lane) {
-  return (static_cast<size_t>(instIdx) << 3) |
-         (static_cast<size_t>(dstSlot & 1u) << 2) |
-         static_cast<size_t>(lane & 3u);
-}
-
-inline size_t UseSlotIdx(uint32_t instIdx, uint32_t opIdx, uint8_t lane) {
-  return (static_cast<size_t>(instIdx) << 5) |
-         (static_cast<size_t>(opIdx & 7u) << 2) |
-         static_cast<size_t>(lane & 3u);
-}
-
-inline uint64_t FuseKey(uint32_t instIdx, uint32_t opIdx, uint8_t lane) {
-  return (static_cast<uint64_t>(instIdx) << 6) |
-         (static_cast<uint64_t>(opIdx & 0xFu) << 2) |
-         static_cast<uint64_t>(lane & 3u);
-}
-
-inline uint64_t RelUseKey(uint32_t instIdx, uint32_t opIdx, uint32_t dim,
-                          uint8_t lane) {
-  return (static_cast<uint64_t>(instIdx) << 10) |
-         (static_cast<uint64_t>(opIdx & 0xFu) << 6) |
-         (static_cast<uint64_t>(dim & 3u) << 2) |
-         static_cast<uint64_t>(lane & 3u);
-}
 
 struct UnionFind {
   std::vector<uint32_t> parent;

@@ -46,7 +46,7 @@ jobs:
           $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $pkg = "dxbc2hlsl-$tag-win64"
           New-Item -ItemType Directory -Force "$pkg\lib","$pkg\include\dxbc2hlsl","$pkg\scripts" | Out-Null
-          Copy-Item bin\Release\dxbc2hlsl.exe, bin\Release\dxbc2hlsl.pdb, bin\Release\dxbc2hlsl.dll, README.md "$pkg\"
+          Copy-Item bin\Release\dxbc2hlsl.exe, bin\Release\dxbc2hlsl.pdb, bin\Release\dxbc2hlsl.dll, bin\Release\dxbc2hlsl_dll.pdb, README.md "$pkg\"
           Copy-Item lib\Release\dxbc2hlsl_lib.lib, lib\Release\dxbc2hlsl.lib "$pkg\lib\"
           Copy-Item include\dxbc2hlsl\dxbc2hlsl.h, include\dxbc2hlsl\dxbc2hlsl_c.h "$pkg\include\dxbc2hlsl\"
           Copy-Item scripts\install_sendto.ps1 "$pkg\scripts\"
