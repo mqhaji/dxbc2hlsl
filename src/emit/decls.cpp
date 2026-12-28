@@ -71,10 +71,17 @@ std::string SrvTypeName(const analysis::SrvLayout& s) {
 std::string UavTypeName(const analysis::UavLayout& u) {
   const std::string prefix = u.isRov ? "RasterizerOrdered" : "RW";
   if (u.isRaw) return prefix + "ByteAddressBuffer";
-  if (u.isAppend) return "AppendStructuredBuffer<" + u.elemTypeName + ">";
-  if (u.isConsume) return "ConsumeStructuredBuffer<" + u.elemTypeName + ">";
+  // Always use RWStructuredBuffer for Append/Consume/Counter so both
+  // IncrementCounter()/DecrementCounter() AND direct [idx] access compile cleanly!
   if (u.isStructured) return prefix + "StructuredBuffer<" + u.elemTypeName + ">";
-  const std::string elem = TextureElemType(u.returnType);
+  std::string elem = TextureElemType(u.returnType);
+  if (u.isScalar) {
+    if (u.hasSignedAtomic || u.returnType == dxbc::ReturnType::Sint) {
+      elem = "int";
+    } else {
+      elem = "uint";
+    }
+  }
   switch (u.dim) {
     case dxbc::ResourceDim::Buffer:
       return prefix + "Buffer<" + elem + ">";
@@ -201,8 +208,19 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   for (const auto& u : ctx.layout.uavs) {
     if (!u.isStructured) continue;
     const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
-    out += "struct " + u.elemTypeName + " { uint d[" + std::to_string(dwords) +
-           "]; };\n";
+    if (u.hasSignedAtomic) {
+      out += "struct " + u.elemTypeName + " { ";
+      for (uint32_t d = 0; d < dwords; ++d) {
+        const bool isInt =
+            d < u.signedDwordSlots.size() && u.signedDwordSlots[d];
+        out += std::string(isInt ? "int" : "uint") + " f" + std::to_string(d) +
+               "; ";
+      }
+      out += "};\n";
+    } else {
+      out += "struct " + u.elemTypeName + " { uint d[" + std::to_string(dwords) +
+             "]; };\n";
+    }
   }
 
   // 3. Constant buffers (raw float4 array for exact byte/vec4 addressing)
@@ -277,16 +295,48 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
 
   // 6. TGSM (groupshared)
   for (const auto& g : ctx.layout.tgsm) {
-    if (g.isStructured) {
-      const uint32_t dwords = std::max(1u, (g.stride + 3u) / 4u);
-      out += "struct " + g.name + "_t { uint d[" + std::to_string(dwords) +
-             "]; };\n";
-      out += "groupshared " + g.name + "_t " + g.name + "[" +
-             std::to_string(g.count) + "];\n";
-    } else {
-      const uint32_t dwords = std::max(1u, (g.stride * g.count + 3u) / 4u);
-      out += "groupshared uint " + g.name + "[" + std::to_string(dwords) +
-             "];\n";
+    const uint32_t dwords = g.isStructured
+                                ? std::max(1u, (g.stride + 3u) / 4u)
+                                : std::max(1u, (g.stride * g.count + 3u) / 4u);
+    switch (g.mode) {
+      case analysis::TgsmMode::StructTypedFields:
+        out += "struct " + g.name + "_t { ";
+        for (uint32_t d = 0; d < dwords; ++d) {
+          const bool isInt =
+              d < g.signedDwordSlots.size() && g.signedDwordSlots[d];
+          out += std::string(isInt ? "int" : "uint") + " f" +
+                 std::to_string(d) + "; ";
+        }
+        out += "};\n";
+        out += "groupshared " + g.name + "_t " + g.name + "[" +
+               std::to_string(g.count) + "];\n";
+        break;
+      case analysis::TgsmMode::StructUintArray:
+        out += "struct " + g.name + "_t { uint d[" + std::to_string(dwords) +
+               "]; };\n";
+        out += "groupshared " + g.name + "_t " + g.name + "[" +
+               std::to_string(g.count) + "];\n";
+        break;
+      case analysis::TgsmMode::RawMixedStruct:
+        out += "struct " + g.name + "_t { ";
+        for (uint32_t d = 0; d < dwords; ++d) {
+          const bool isInt =
+              d < g.signedDwordSlots.size() && g.signedDwordSlots[d];
+          out += std::string(isInt ? "int" : "uint") + " f" +
+                 std::to_string(d) + "; ";
+        }
+        out += "};\n";
+        out += "groupshared " + g.name + "_t " + g.name + ";\n";
+        break;
+      case analysis::TgsmMode::RawSintArray:
+        out += "groupshared int " + g.name + "[" + std::to_string(dwords) +
+               "];\n";
+        break;
+      case analysis::TgsmMode::RawUintArray:
+      default:
+        out += "groupshared uint " + g.name + "[" + std::to_string(dwords) +
+               "];\n";
+        break;
     }
   }
 

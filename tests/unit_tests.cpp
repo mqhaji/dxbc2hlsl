@@ -210,6 +210,74 @@ void TestDoubleStructSizing() {
   CHECK(ComputeVarTypeByteSize(s) == 16);  // max(0+4, 8+8) = 16, NOT 4+8=12
 }
 
+void TestAtomicUavAndTgsmLayout() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Compute;
+  shader.major = 5;
+  shader.minor = 0;
+
+  dxbc::Phase phase;
+  // dcl_uav_typed u0, 2d, uint
+  dxbc::Declaration du;
+  du.opcode = dxbc::Opcode::DclUavTyped;
+  du.resourceDim = dxbc::ResourceDim::Texture2D;
+  du.returnType[0] = dxbc::ReturnType::Uint;
+  du.numOperands = 1;
+  du.operands[0].type = dxbc::OperandType::UnorderedAccessView;
+  du.operands[0].indexDims = 1;
+  du.operands[0].indices[0].imm = 0;
+  phase.decls.push_back(du);
+
+  // dcl_tgsm_raw g0, 8 (2 dwords)
+  dxbc::Declaration dg;
+  dg.opcode = dxbc::Opcode::DclTgsmRaw;
+  dg.stride = 4;
+  dg.elemCount = 2;
+  dg.numOperands = 1;
+  dg.operands[0].type = dxbc::OperandType::ThreadGroupSharedMemory;
+  dg.operands[0].indexDims = 1;
+  dg.operands[0].indices[0].imm = 0;
+  phase.decls.push_back(dg);
+
+  // atomic_iadd u0, addr, val -> marks u0 scalar!
+  dxbc::Instruction ia;
+  ia.opcode = dxbc::Opcode::AtomicIAdd;
+  ia.numOperands = 3;
+  ia.operands[0] = du.operands[0];
+  phase.insts.push_back(ia);
+
+  // atomic_imin g0, l(0), val -> marks slot 0 signed
+  dxbc::Instruction ig0;
+  ig0.opcode = dxbc::Opcode::AtomicIMin;
+  ig0.numOperands = 3;
+  ig0.operands[0] = dg.operands[0];
+  ig0.operands[1].type = dxbc::OperandType::Immediate32;
+  ig0.operands[1].numComponents = 1;
+  ig0.operands[1].imm32[0] = 0;
+  phase.insts.push_back(ig0);
+
+  // atomic_umax g0, l(4), val -> marks mixed struct!
+  dxbc::Instruction ig1;
+  ig1.opcode = dxbc::Opcode::AtomicUMax;
+  ig1.numOperands = 3;
+  ig1.operands[0] = dg.operands[0];
+  ig1.operands[1].type = dxbc::OperandType::Immediate32;
+  ig1.operands[1].numComponents = 1;
+  ig1.operands[1].imm32[0] = 4;
+  phase.insts.push_back(ig1);
+
+  shader.phases.push_back(phase);
+  dxbc::ReflectionInfo rdef;
+  const auto layout = analysis::BuildShaderLayout(shader, rdef);
+  const auto* u0 = layout.FindUav(0);
+  CHECK(u0 != nullptr && u0->isScalar);
+  const auto* g0 = layout.FindTgsm(0);
+  CHECK(g0 != nullptr && g0->mode == analysis::TgsmMode::RawMixedStruct);
+  CHECK(g0 != nullptr && g0->signedDwordSlots.size() == 2 &&
+        g0->signedDwordSlots[0] && !g0->signedDwordSlots[1]);
+}
+
 }  // namespace
 
 int main() {
@@ -218,6 +286,7 @@ int main() {
   TestDecodeAsmEdgeOps("tests/fixtures/asm_edge_ops-cs_5_0-stripped.cso", false);
   TestLiveRangeSplittingAndNoOpCoerce();
   TestDoubleStructSizing();
+  TestAtomicUavAndTgsmLayout();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

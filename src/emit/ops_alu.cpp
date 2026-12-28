@@ -616,6 +616,35 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       return true;
     }
 
+    case Op::DtoF: {
+      const auto& src = inst.operands[1];
+      std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Float32, count) + "(");
+      bool first = true;
+      uint8_t pair = 0;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) == 0) continue;
+        if (!first) expr += ", ";
+        first = false;
+        const auto lo = ReadOperandLane(src, static_cast<uint8_t>(pair * 2u),
+                                        ValueType::Uint32, instIdx, 1, ctx);
+        const auto hi = ReadOperandLane(src, static_cast<uint8_t>(pair * 2u + 1u),
+                                        ValueType::Uint32, instIdx, 1, ctx);
+        expr += "(float)asdouble(" + lo.code + ", " + hi.code + ")";
+        ++pair;
+      }
+      if (count > 1) expr.push_back(')');
+      WriteOperand(dst, {expr, ValueType::Float32, count, true, false, {}, false},
+                   instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      return true;
+    }
+
+    case Op::DMov: {
+      const auto src = ReadOperand(inst.operands[1], mask, ValueType::Uint32,
+                                   instIdx, 1, ctx);
+      WriteOperand(dst, src, instIdx, 0, false, inst.preciseMask, ctx);
+      return true;
+    }
+
     default:
       return false;
   }

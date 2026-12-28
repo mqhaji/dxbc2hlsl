@@ -339,6 +339,14 @@ OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
     case Op::StoreUavTyped:
       h.useFlags = kF;
       break;
+    case Op::DtoF:
+      h.defFlags = kF;
+      h.useFlags = kU;
+      break;
+    case Op::DMov:
+      h.defFlags = kU;
+      h.useFlags = kU;
+      break;
     case Op::LdStructured:
     case Op::LdStructuredS:
       h.useFlags = kU;
@@ -811,6 +819,55 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           } else {
             dr.flags = kF;
           }
+        } else if (inst.opcode == dxbc::Opcode::SampleInfo) {
+          if ((inst.rawToken & 0x800u) != 0) {
+            dr.flags = kU;
+            dr.hasRawBits = true;
+          } else {
+            dr.flags = kF;
+          }
+        } else if (inst.opcode == dxbc::Opcode::Ld ||
+                   inst.opcode == dxbc::Opcode::LdMs ||
+                   inst.opcode == dxbc::Opcode::LdS ||
+                   inst.opcode == dxbc::Opcode::LdMsS) {
+          dxbc::ReturnType rt = dxbc::ReturnType::Float;
+          for (uint32_t oi = 1; oi < inst.numOperands; ++oi) {
+            if (inst.operands[oi].type == dxbc::OperandType::Resource) {
+              if (const auto* srv = layout.FindSrv(inst.operands[oi].Reg())) {
+                rt = srv->returnType;
+              }
+              break;
+            }
+          }
+          if (rt == dxbc::ReturnType::Uint) {
+            dr.flags = kU;
+            dr.hasRawBits = true;
+          } else if (rt == dxbc::ReturnType::Sint) {
+            dr.flags = kS;
+            dr.hasRawBits = true;
+          } else {
+            dr.flags = kF;
+          }
+        } else if (inst.opcode == dxbc::Opcode::LdUavTyped ||
+                   inst.opcode == dxbc::Opcode::LdUavTypedS) {
+          dxbc::ReturnType rt = dxbc::ReturnType::Float;
+          for (uint32_t oi = 1; oi < inst.numOperands; ++oi) {
+            if (inst.operands[oi].type == dxbc::OperandType::UnorderedAccessView) {
+              if (const auto* uav = layout.FindUav(inst.operands[oi].Reg())) {
+                rt = uav->returnType;
+              }
+              break;
+            }
+          }
+          if (rt == dxbc::ReturnType::Uint) {
+            dr.flags = kU;
+            dr.hasRawBits = true;
+          } else if (rt == dxbc::ReturnType::Sint) {
+            dr.flags = kS;
+            dr.hasRawBits = true;
+          } else {
+            dr.flags = kF;
+          }
         } else if (inst.opcode == dxbc::Opcode::LdStructured ||
                    inst.opcode == dxbc::Opcode::LdStructuredS) {
           // Check reflected or stripped structured buffer element type
@@ -971,10 +1028,41 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         }
       };
 
+      const bool isMultiLaneOp = [&]() {
+        using Op = dxbc::Opcode;
+        switch (inst.opcode) {
+          case Op::Dp2: case Op::Dp3: case Op::Dp4: case Op::Msad:
+          case Op::Sample: case Op::SampleB: case Op::SampleC: case Op::SampleCLz:
+          case Op::SampleD: case Op::SampleL: case Op::SampleLS: case Op::SampleCLzS:
+          case Op::SampleClS: case Op::SampleBClS: case Op::SampleDClS: case Op::SampleCClS:
+          case Op::Gather4: case Op::Gather4C: case Op::Gather4Po: case Op::Gather4PoC:
+          case Op::Gather4S: case Op::Gather4CS: case Op::Gather4PoS: case Op::Gather4PoCS:
+          case Op::Ld: case Op::LdMs: case Op::LdS: case Op::LdMsS:
+          case Op::LdUavTyped: case Op::LdUavTypedS:
+          case Op::LdRaw: case Op::LdRawS: case Op::LdStructured: case Op::LdStructuredS:
+          case Op::StoreRaw: case Op::StoreStructured: case Op::StoreUavTyped:
+          case Op::AtomicAnd: case Op::AtomicOr: case Op::AtomicXor:
+          case Op::AtomicCmpStore: case Op::AtomicIAdd: case Op::AtomicIMax:
+          case Op::AtomicIMin: case Op::AtomicUMax: case Op::AtomicUMin:
+          case Op::ImmAtomicAlloc: case Op::ImmAtomicConsume:
+          case Op::ImmAtomicIAdd: case Op::ImmAtomicAnd: case Op::ImmAtomicOr:
+          case Op::ImmAtomicXor: case Op::ImmAtomicExch: case Op::ImmAtomicCmpExch:
+          case Op::ImmAtomicIMax: case Op::ImmAtomicIMin:
+          case Op::ImmAtomicUMax: case Op::ImmAtomicUMin:
+          case Op::ResInfo: case Op::BufInfo: case Op::Lod:
+          case Op::SamplePos: case Op::SampleInfo:
+          case Op::EvalCentroid: case Op::EvalSampleIndex: case Op::EvalSnapped:
+          case Op::DtoF: case Op::DMov:
+            return true;
+          default:
+            return false;
+        }
+      }();
+
       for (uint32_t opIdx = numDst; opIdx < inst.numOperands; ++opIdx) {
         const auto& src = inst.operands[opIdx];
         uint8_t readMask = ReadLaneMaskForOperand(
-            src, dstMask == 0 ? 0xFu : dstMask,
+            src, isMultiLaneOp ? 0xFu : (dstMask == 0 ? 0xFu : dstMask),
             scalarOp || (hints.isMovC && opIdx == 1 && dstMask != 0xFu &&
                          src.selMode == dxbc::OperandSelectionMode::Select1));
         if (inst.opcode == dxbc::Opcode::StoreRaw ||
@@ -1158,15 +1246,12 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     }
   }
 
-  // Populate PhaseTypeInfo maps.
+  // Populate PhaseTypeInfo maps (defer tempBankUsed until after fusion).
   for (uint32_t d = 0; d < defs.size(); ++d) {
     const StorageBank bank = webBank[uf.Find(d)];
     info.defBank[DefKey(defs[d].instIdx, defs[d].dstSlot, defs[d].lane)] = bank;
-    if (defs[d].reg < tempCount) {
-      info.tempBankUsed[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
-      if (defs[d].isPrecise) {
-        info.tempBankPrecise[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
-      }
+    if (defs[d].reg < tempCount && defs[d].isPrecise) {
+      info.tempBankPrecise[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
   }
   for (const auto& u : uses) {
@@ -1178,9 +1263,6 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
       info.relUseBank[RelUseKey(u.instIdx, u.opIdx, u.relDim, u.lane)] = bank;
     } else {
       info.useBank[UseKey(u.instIdx, u.opIdx, u.lane)] = bank;
-    }
-    if (u.reg < tempCount) {
-      info.tempBankUsed[u.reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
   }
 
@@ -1244,6 +1326,23 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
       info.fusedDefSkip[dr.instIdx] = true;
       info.fusedUseToDef[UseKey(u.instIdx, u.opIdx, u.lane)] = dr.instIdx;
+    }
+  }
+
+  // Mark declared temp banks strictly from non-fused defs and non-fused uses!
+  for (uint32_t d = 0; d < defs.size(); ++d) {
+    if (info.fusedDefSkip[defs[d].instIdx]) continue;
+    const StorageBank bank = webBank[uf.Find(d)];
+    if (defs[d].reg < tempCount) {
+      info.tempBankUsed[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
+    }
+  }
+  for (const auto& u : uses) {
+    if (!u.isRelIndex && info.GetFusedDefInst(u.instIdx, u.opIdx, u.lane) >= 0) continue;
+    StorageBank bank = StorageBank::Float32;
+    if (!u.reachingDefs.empty()) bank = webBank[uf.Find(u.reachingDefs[0])];
+    if (u.reg < tempCount) {
+      info.tempBankUsed[u.reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
   }
 

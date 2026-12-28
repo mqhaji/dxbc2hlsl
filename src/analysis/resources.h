@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace dxbc2hlsl::analysis {
@@ -82,6 +83,9 @@ struct UavLayout {
   bool isConsume = false;
   bool globallyCoherent = false;
   bool isRov = false;
+  bool isScalar = false;          // true if targeted by Atomic*/ImmAtomic* on typed UAV
+  bool hasSignedAtomic = false;   // true if targeted by imin/imax atomic
+  std::vector<bool> signedDwordSlots;  // per-dword slot for structured UAVs
   std::string elemTypeName;
   const dxbc::ReflectionCBuffer* rdefStruct = nullptr;
 };
@@ -95,12 +99,24 @@ struct SamplerLayout {
   dxbc::SamplerMode mode = dxbc::SamplerMode::Default;
 };
 
+enum class TgsmMode : uint8_t {
+  RawUintArray = 0,
+  RawSintArray,
+  RawMixedStruct,
+  StructUintArray,
+  StructTypedFields,
+};
+
 struct TgsmLayout {
   uint32_t reg = 0;
   std::string name;
   bool isStructured = false;
   uint32_t stride = 4;
   uint32_t count = 1;
+  bool hasSignedAtomic = false;
+  bool hasUnsignedMinMax = false;
+  TgsmMode mode = TgsmMode::RawUintArray;
+  std::vector<bool> signedDwordSlots;
 };
 
 struct IndexableTempLayout {
@@ -118,6 +134,12 @@ struct ShaderLayout {
   std::vector<TgsmLayout> tgsm;
   std::vector<IndexableTempLayout> indexableTemps;
   ValueType icbStorageType = ValueType::Float32;
+  // Known constant byte offsets for atomic/structured instruction operands.
+  // Key = (phaseIdx << 32) | (instIdx << 4) | (opIdx << 2) | (lane & 3)
+  std::unordered_map<uint64_t, uint32_t> constAddrOffsets;
+
+  bool TryGetConstAddrOffset(size_t phaseIdx, uint32_t instIdx, uint32_t opIdx,
+                             uint8_t lane, uint32_t& outByteOff) const;
 
   const CBufferLayout* FindCBuffer(uint32_t rangeId) const;
   const SrvLayout* FindSrv(uint32_t rangeId) const;

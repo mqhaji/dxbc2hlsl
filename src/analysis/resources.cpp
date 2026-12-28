@@ -255,6 +255,255 @@ void MarkShadowSamplers(const dxbc::DecodedShader& shader,
   }
 }
 
+bool IsAnyAtomicOpcode(dxbc::Opcode op, bool& isImm, bool& isSignedMinMax,
+                       bool& isUnsignedMinMax) {
+  using Op = dxbc::Opcode;
+  isImm = false;
+  isSignedMinMax = false;
+  isUnsignedMinMax = false;
+  switch (op) {
+    case Op::AtomicIMin:
+    case Op::AtomicIMax:
+      isSignedMinMax = true;
+      return true;
+    case Op::AtomicUMin:
+    case Op::AtomicUMax:
+      isUnsignedMinMax = true;
+      return true;
+    case Op::AtomicAnd:
+    case Op::AtomicOr:
+    case Op::AtomicXor:
+    case Op::AtomicIAdd:
+    case Op::AtomicCmpStore:
+      return true;
+    case Op::ImmAtomicIMin:
+    case Op::ImmAtomicIMax:
+      isImm = true;
+      isSignedMinMax = true;
+      return true;
+    case Op::ImmAtomicUMin:
+    case Op::ImmAtomicUMax:
+      isImm = true;
+      isUnsignedMinMax = true;
+      return true;
+    case Op::ImmAtomicIAdd:
+    case Op::ImmAtomicAnd:
+    case Op::ImmAtomicOr:
+    case Op::ImmAtomicXor:
+    case Op::ImmAtomicExch:
+    case Op::ImmAtomicCmpExch:
+    case Op::ImmAtomicAlloc:
+    case Op::ImmAtomicConsume:
+      isImm = true;
+      return true;
+    default:
+      return false;
+  }
+}
+
+void AnalyzeUavAndTgsmAtomics(const dxbc::DecodedShader& shader,
+                              ShaderLayout& layout) {
+  // Size per-dword slot vectors first.
+  for (auto& u : layout.uavs) {
+    if (u.isStructured) {
+      const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
+      u.signedDwordSlots.assign(dwords, false);
+    }
+  }
+  for (auto& g : layout.tgsm) {
+    const uint32_t dwords = g.isStructured
+                                ? std::max(1u, (g.stride + 3u) / 4u)
+                                : std::max(1u, (g.stride * g.count + 3u) / 4u);
+    g.signedDwordSlots.assign(dwords, false);
+  }
+
+  auto makeKey = [](size_t pIdx, uint32_t iIdx, uint32_t opIdx, uint8_t lane) {
+    return (static_cast<uint64_t>(pIdx) << 32) |
+           (static_cast<uint64_t>(iIdx) << 8) |
+           (static_cast<uint64_t>(opIdx & 0xFu) << 2) |
+           static_cast<uint64_t>(lane & 3u);
+  };
+
+  for (size_t pIdx = 0; pIdx < shader.phases.size(); ++pIdx) {
+    const auto& phase = shader.phases[pIdx];
+    std::unordered_map<uint64_t, uint32_t> tempConst;  // (reg << 2 | lane) -> val
+
+    auto resolveConst = [&](const dxbc::Operand& addrOp, uint8_t lane,
+                            uint32_t& outByteOff) -> bool {
+      if (addrOp.type == dxbc::OperandType::Immediate32) {
+        outByteOff = addrOp.imm32[addrOp.SourceLane(lane)];
+        return true;
+      }
+      if (addrOp.type == dxbc::OperandType::Temp) {
+        const uint64_t tk =
+            (static_cast<uint64_t>(addrOp.Reg()) << 2) |
+            static_cast<uint64_t>(addrOp.SourceLane(lane) & 3u);
+        const auto it = tempConst.find(tk);
+        if (it != tempConst.end()) {
+          outByteOff = it->second;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (uint32_t iIdx = 0; iIdx < phase.insts.size(); ++iIdx) {
+      const auto& inst = phase.insts[iIdx];
+
+      // Clear constant tracking across control-flow merge boundaries.
+      switch (inst.opcode) {
+        case dxbc::Opcode::Else:
+        case dxbc::Opcode::EndIf:
+        case dxbc::Opcode::Loop:
+        case dxbc::Opcode::EndLoop:
+        case dxbc::Opcode::Switch:
+        case dxbc::Opcode::Case:
+        case dxbc::Opcode::Default:
+        case dxbc::Opcode::EndSwitch:
+        case dxbc::Opcode::Label:
+          tempConst.clear();
+          break;
+        default:
+          break;
+      }
+
+      bool isImm = false, isSigned = false, isUnsigned = false;
+      if (IsAnyAtomicOpcode(inst.opcode, isImm, isSigned, isUnsigned)) {
+        const uint32_t resIdx = isImm ? 1u : 0u;
+        if (resIdx < inst.numOperands) {
+          const auto& targetOp = inst.operands[resIdx];
+          if (inst.opcode == dxbc::Opcode::ImmAtomicAlloc ||
+              inst.opcode == dxbc::Opcode::ImmAtomicConsume) {
+            if (targetOp.type == dxbc::OperandType::UnorderedAccessView) {
+              for (auto& u : layout.uavs) {
+                if (u.rangeId == targetOp.Reg()) u.hasCounter = true;
+              }
+            }
+          } else {
+            const uint32_t addrIdx = resIdx + 1u;
+            if (targetOp.type == dxbc::OperandType::UnorderedAccessView) {
+              for (auto& u : layout.uavs) {
+                if (u.rangeId != targetOp.Reg()) continue;
+                if (!u.isRaw && !u.isStructured) u.isScalar = true;
+                if (u.isStructured && addrIdx < inst.numOperands) {
+                  uint32_t byteOff = 0;
+                  if (resolveConst(inst.operands[addrIdx], 1, byteOff)) {
+                    layout.constAddrOffsets[makeKey(pIdx, iIdx, addrIdx, 1)] = byteOff;
+                    if (isSigned) {
+                      u.hasSignedAtomic = true;
+                      const uint32_t slot = byteOff / 4u;
+                      if (slot < u.signedDwordSlots.size()) {
+                        u.signedDwordSlots[slot] = true;
+                      }
+                    }
+                  } else if (isSigned) {
+                    u.hasSignedAtomic = true;
+                  }
+                } else if (isSigned) {
+                  u.hasSignedAtomic = true;
+                }
+              }
+            } else if (targetOp.type == dxbc::OperandType::ThreadGroupSharedMemory) {
+              for (auto& g : layout.tgsm) {
+                if (g.reg != targetOp.Reg()) continue;
+                if (addrIdx < inst.numOperands) {
+                  uint32_t byteOff = 0;
+                  const uint8_t lane = g.isStructured ? 1 : 0;
+                  if (resolveConst(inst.operands[addrIdx], lane, byteOff)) {
+                    layout.constAddrOffsets[makeKey(pIdx, iIdx, addrIdx, lane)] = byteOff;
+                    if (isSigned) {
+                      g.hasSignedAtomic = true;
+                      const uint32_t slot = byteOff / 4u;
+                      if (slot < g.signedDwordSlots.size()) {
+                        g.signedDwordSlots[slot] = true;
+                      }
+                    }
+                  } else if (isSigned) {
+                    g.hasSignedAtomic = true;
+                  }
+                } else if (isSigned) {
+                  g.hasSignedAtomic = true;
+                }
+                if (isUnsigned) g.hasUnsignedMinMax = true;
+              }
+            }
+          }
+        }
+      }
+
+      // Track Mov of Immediate32 into Temp; invalidate all other Temp writes.
+      if (inst.numOperands > 0 &&
+          inst.operands[0].type == dxbc::OperandType::Temp) {
+        const auto& dst = inst.operands[0];
+        const uint8_t mask = dst.writeMask & 0xFu;
+        if (inst.opcode == dxbc::Opcode::Mov && inst.numOperands >= 2 &&
+            inst.operands[1].type == dxbc::OperandType::Immediate32) {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            const uint64_t tk =
+                (static_cast<uint64_t>(dst.Reg()) << 2) | c;
+            tempConst[tk] = inst.operands[1].imm32[inst.operands[1].SourceLane(c)];
+          }
+        } else {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            const uint64_t tk =
+                (static_cast<uint64_t>(dst.Reg()) << 2) | c;
+            tempConst.erase(tk);
+          }
+        }
+      }
+      // Also invalidate dst1 for two-dest ops.
+      if (inst.numOperands > 1 &&
+          inst.operands[1].type == dxbc::OperandType::Temp &&
+          (inst.opcode == dxbc::Opcode::SinCos ||
+           inst.opcode == dxbc::Opcode::UDiv ||
+           inst.opcode == dxbc::Opcode::UMul ||
+           inst.opcode == dxbc::Opcode::IMul ||
+           inst.opcode == dxbc::Opcode::UAddC ||
+           inst.opcode == dxbc::Opcode::USubB ||
+           inst.opcode == dxbc::Opcode::SwapC)) {
+        const auto& dst = inst.operands[1];
+        const uint8_t mask = dst.writeMask & 0xFu;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          tempConst.erase((static_cast<uint64_t>(dst.Reg()) << 2) | c);
+        }
+      }
+    }
+  }
+
+  // Finalize TGSM modes.
+  for (auto& g : layout.tgsm) {
+    if (g.isStructured) {
+      g.mode = g.hasSignedAtomic ? TgsmMode::StructTypedFields
+                                 : TgsmMode::StructUintArray;
+    } else if (g.hasSignedAtomic && g.hasUnsignedMinMax) {
+      g.mode = TgsmMode::RawMixedStruct;
+    } else if (g.hasSignedAtomic) {
+      g.mode = TgsmMode::RawSintArray;
+    } else {
+      g.mode = TgsmMode::RawUintArray;
+    }
+  }
+
+  // Also infer per-slot signedness for structured UAVs/TGSM from RDEF if available.
+  for (auto& u : layout.uavs) {
+    if (u.isStructured && u.hasSignedAtomic) {
+      bool anyMarked = false;
+      for (bool b : u.signedDwordSlots) anyMarked |= b;
+      if (!anyMarked && u.rdefStruct) {
+        for (const auto& v : u.rdefStruct->vars) {
+          if (v.type.varType == dxbc::ShaderVarType::Int) {
+            const uint32_t slot = v.startOffset / 4u;
+            if (slot < u.signedDwordSlots.size()) u.signedDwordSlots[slot] = true;
+          }
+        }
+      }
+    }
+  }
+}
+
 void FindBoolOffsetsRecursive(const dxbc::ReflectionVarType& t,
                               uint32_t baseOff,
                               std::vector<uint32_t>& out) {
@@ -432,6 +681,19 @@ const IndexableTempLayout* ShaderLayout::FindIndexableTemp(uint32_t reg) const {
     if (x.reg == reg) return &x;
   }
   return nullptr;
+}
+
+bool ShaderLayout::TryGetConstAddrOffset(size_t phaseIdx, uint32_t instIdx,
+                                         uint32_t opIdx, uint8_t lane,
+                                         uint32_t& outByteOff) const {
+  const uint64_t key = (static_cast<uint64_t>(phaseIdx) << 32) |
+                       (static_cast<uint64_t>(instIdx) << 8) |
+                       (static_cast<uint64_t>(opIdx & 0xFu) << 2) |
+                       static_cast<uint64_t>(lane & 3u);
+  const auto it = constAddrOffsets.find(key);
+  if (it == constAddrOffsets.end()) return false;
+  outByteOff = it->second;
+  return true;
 }
 
 ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
@@ -652,6 +914,7 @@ ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
   ensureUniqueAcross(layout.samplers, "s");
 
   MarkShadowSamplers(shader, layout);
+  AnalyzeUavAndTgsmAtomics(shader, layout);
   AnalyzeIcbAndIndexableTemps(shader, layout);
   return layout;
 }
