@@ -88,13 +88,25 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
     }
     for (uint32_t si = numDst; si < exprInst.numOperands; ++si) {
       const auto& src = exprInst.operands[si];
-      if (src.type != dxbc::OperandType::Temp &&
-          src.type != dxbc::OperandType::Output &&
-          src.type != dxbc::OperandType::IndexableTemp) {
-        continue;
+      if (src.type == dxbc::OperandType::Temp ||
+          src.type == dxbc::OperandType::Output ||
+          src.type == dxbc::OperandType::IndexableTemp) {
+        const uint8_t rm =
+            ReadLaneMaskForOperand(src, multiLane ? 0xFu : dstMask, false);
+        if (InstructionClobbersOperand(mid, src, rm)) return true;
       }
-      const uint8_t rm = ReadLaneMaskForOperand(src, dstMask, multiLane);
-      if (InstructionClobbersOperand(mid, src, rm)) return true;
+      for (uint32_t d = 0; d < src.indexDims && d < 3; ++d) {
+        const int32_t ridx = src.indices[d].relOperandIdx;
+        if (ridx >= 0 &&
+            static_cast<size_t>(ridx) < shader.relativeOperands.size()) {
+          const auto& rel = shader.relativeOperands[ridx];
+          if (rel.type == dxbc::OperandType::Temp &&
+              InstructionClobbersOperand(
+                  mid, rel, ReadLaneMaskForOperand(rel, 1u, true))) {
+            return true;
+          }
+        }
+      }
     }
   }
   if (info.instHasFusedUse[curInstIdx]) {

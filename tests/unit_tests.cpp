@@ -25,6 +25,7 @@ int main() {
   TestWave6InstructionCollapses();
   TestWave7MovAbsOnUintTemp();
   TestPhase2ReadabilityPolish();
+  TestDp4ClobberBlocksFusion();
   TestWave8ExtraCollapsesIfAndRdefComments();
   TestSharedLibraryDllExports();
   TestFuzzDecoderAndCAbi();

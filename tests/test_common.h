@@ -69,6 +69,7 @@ void TestWave4PerfLookupsAndPolish();
 void TestWave5BroadcastCoordParenAndRdef();
 void TestWave7MovAbsOnUintTemp();
 void TestPhase2ReadabilityPolish();
+void TestDp4ClobberBlocksFusion();
 
 // test_collapse.cpp
 void TestWave6InstructionCollapses();

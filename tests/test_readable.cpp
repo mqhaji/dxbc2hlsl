@@ -905,4 +905,88 @@ void TestPhase2ReadabilityPolish() {
   }
 }
 
+void TestDp4ClobberBlocksFusion() {
+  using namespace dxbc2hlsl;
+  auto makeTempDst = [](uint32_t reg, uint8_t mask) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Mask;
+    op.writeMask = mask;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto makeTempSwiz = [](uint32_t reg, uint8_t s0, uint8_t s1, uint8_t s2, uint8_t s3) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.swizzle[0] = s0; op.swizzle[1] = s1; op.swizzle[2] = s2; op.swizzle[3] = s3;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    return op;
+  };
+  auto makeImm = [](uint32_t v) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = v;
+    return op;
+  };
+
+  dxbc::DecodedShader ps;
+  ps.stage = dxbc::ShaderStage::Pixel;
+  ps.major = 5; ps.minor = 0; ps.tempCount = 3;
+  dxbc::Phase ph; ph.tempCount = 3;
+
+  // mov r0.w, 1.0
+  dxbc::Instruction m1; m1.opcode = dxbc::Opcode::Mov; m1.numOperands = 2;
+  m1.operands[0] = makeTempDst(0, 8);
+  m1.operands[1] = makeImm(0x3F800000u);
+  ph.insts.push_back(m1);
+
+  // dp4 r2.x, r1.xyzw, r0.xyzw  (reads r0.y/z/w as well as r0.x!)
+  dxbc::Instruction dp; dp.opcode = dxbc::Opcode::Dp4; dp.numOperands = 3;
+  dp.operands[0] = makeTempDst(2, 1);
+  dp.operands[1] = makeTempSwiz(1, 0, 1, 2, 3);
+  dp.operands[2] = makeTempSwiz(0, 0, 1, 2, 3);
+  ph.insts.push_back(dp);
+
+  // mov r0.w, 2.0  (clobbers .w lane read by dp4 -> MUST block fusion!)
+  dxbc::Instruction m2; m2.opcode = dxbc::Opcode::Mov; m2.numOperands = 2;
+  m2.operands[0] = makeTempDst(0, 8);
+  m2.operands[1] = makeImm(0x40000000u);
+  ph.insts.push_back(m2);
+
+  // add o0.x, r2.x, r0.w
+  dxbc::Instruction add; add.opcode = dxbc::Opcode::Add; add.numOperands = 3;
+  add.operands[0].type = dxbc::OperandType::Output;
+  add.operands[0].numComponents = 4;
+  add.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+  add.operands[0].writeMask = 1;
+  add.operands[0].indexDims = 1;
+  add.operands[0].indices[0].imm = 0;
+  add.operands[1] = makeTempSwiz(2, 0, 0, 0, 0);
+  add.operands[2] = makeTempSwiz(0, 3, 3, 3, 3);
+  ph.insts.push_back(add);
+
+  ps.phases.push_back(ph);
+  dxbc::SignatureElement oe;
+  oe.semanticName = "SV_Target"; oe.semanticIndex = 0; oe.systemValue = dxbc::SystemValue::Target;
+  oe.componentType = dxbc::RegisterComponentType::Float32; oe.reg = 0; oe.mask = 0xF;
+  dxbc::ReflectionInfo rdef;
+  const auto layout = analysis::BuildShaderLayout(ps, rdef);
+  const auto sigs = analysis::BuildSignatureLayout(ps, {}, {oe}, {}, Mode::Readable, nullptr);
+  const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::Readable);
+  dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("r2.x = dot(r1, r0);") != std::string::npos);
+  const size_t dotPos = hlsl.find("r2.x = dot(r1, r0);");
+  const size_t clobPos = hlsl.find("r0.w = 2.0;");
+  CHECK(dotPos != std::string::npos && clobPos != std::string::npos && dotPos < clobPos);
+}
+
 
