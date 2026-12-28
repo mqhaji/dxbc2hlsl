@@ -51,8 +51,23 @@ target_compile_features(dxbc2hlsl_core PUBLIC cxx_std_20)
 target_compile_definitions(dxbc2hlsl_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
     target_compile_options(dxbc2hlsl_core PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(dxbc2hlsl_core PRIVATE /MP)
+    endif()
 else()
     target_compile_options(dxbc2hlsl_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    target_precompile_headers(dxbc2hlsl_core PRIVATE
+        <algorithm>
+        <array>
+        <cstdint>
+        <span>
+        <string>
+        <string_view>
+        <unordered_map>
+        <vector>
+    )
 endif()
 
 add_library(dxbc2hlsl_lib STATIC
@@ -72,6 +87,9 @@ target_compile_features(dxbc2hlsl_lib PUBLIC cxx_std_20)
 target_compile_definitions(dxbc2hlsl_lib PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
     target_compile_options(dxbc2hlsl_lib PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(dxbc2hlsl_lib PRIVATE /MP)
+    endif()
 else()
     target_compile_options(dxbc2hlsl_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -100,6 +118,9 @@ target_compile_definitions(dxbc2hlsl_shared
 )
 if(MSVC)
     target_compile_options(dxbc2hlsl_shared PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(dxbc2hlsl_shared PRIVATE /MP)
+    endif()
     target_link_options(dxbc2hlsl_shared PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
 else()
     target_compile_options(dxbc2hlsl_shared PRIVATE -Wall -Wextra -Wpedantic)
@@ -131,6 +152,9 @@ else()
 endif()
 if(MSVC)
     target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(dxbc2hlsl PRIVATE /MP)
+    endif()
     target_link_options(dxbc2hlsl PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
 else()
     target_compile_options(dxbc2hlsl PRIVATE -Wall -Wextra -Wpedantic)
@@ -181,6 +205,9 @@ target_compile_features(unit_tests PRIVATE cxx_std_20)
 target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
     target_compile_options(unit_tests PRIVATE /W4 /permissive- /Zc:__cplusplus)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(unit_tests PRIVATE /MP)
+    endif()
 else()
     target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -199,4 +226,7 @@ if(WIN32)
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
+    if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(warp_verify PRIVATE /MP)
+    endif()
 endif()

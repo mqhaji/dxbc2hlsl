@@ -209,7 +209,7 @@ bool FindSingleProducer(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_id
     const uint8_t sl = op.SourceLane(c);
     if (!allow_broadcast && sl != c) return false;
     bool found_use = false;
-    for (uint32_t ui : ctx.ul.inst_uses[inst_idx]) {
+    for (uint32_t ui : ctx.ul.Uses(inst_idx)) {
       const auto& u = ctx.uses[ui];
       if (u.op_idx != op_idx || u.lane != sl) continue;
       if (u.reaching_defs.size() != 1) return false;

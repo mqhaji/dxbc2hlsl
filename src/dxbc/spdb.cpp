@@ -151,7 +151,8 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
       constexpr size_t INST_STRIDE = 396u;
       if (static_cast<size_t>(n_scopes) * SCOPE_STRIDE <= chunk.size() - scopes_off && static_cast<size_t>(n_insts) * INST_STRIDE <= chunk.size() - insts_off) {
         std::vector<uint32_t> scope_to_fn(n_scopes, 0xFFFFFFFFu);
-        std::unordered_map<std::string, uint32_t> name_to_id;
+        std::unordered_map<std::string_view, uint32_t> name_to_id;
+        out.function_names.reserve(32);
         for (uint32_t s = 0; s < n_scopes; ++s) {
           const size_t so = scopes_off + static_cast<size_t>(s) * SCOPE_STRIDE;
           const uint32_t scope_type = ReadU32(chunk, so + 0u);
@@ -169,17 +170,17 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
             }
           }
           if (!printable) continue;
-          std::string name(
+          const std::string_view name_sv(
               reinterpret_cast<const char*>(chunk.data() + ascii_base + name_off),
               name_len);
-          auto it = name_to_id.find(name);
+          auto it = name_to_id.find(name_sv);
           uint32_t fn_id = 0;
           if (it != name_to_id.end()) {
             fn_id = it->second;
           } else {
             fn_id = static_cast<uint32_t>(out.function_names.size());
-            name_to_id.emplace(name, fn_id);
-            out.function_names.push_back(std::move(name));
+            name_to_id.emplace(name_sv, fn_id);
+            out.function_names.emplace_back(name_sv);
           }
           scope_to_fn[s] = fn_id;
         }

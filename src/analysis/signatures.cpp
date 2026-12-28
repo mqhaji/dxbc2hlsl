@@ -4,10 +4,9 @@
 #include "analysis/signatures.h"
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <cctype>
-#include <map>
-#include <set>
 #include <string_view>
 #include <unordered_set>
 
@@ -75,12 +74,32 @@ bool IsScalarSysVal(dxbc::SystemValue sv) {
   }
 }
 
-std::pair<std::set<size_t>, std::set<size_t>> ComputeSeparateFields(
+struct SeparateFieldFlags {
+  std::vector<uint8_t> array;
+  std::vector<uint8_t> no_interp;
+};
+
+SeparateFieldFlags ComputeSeparateFields(
     const std::vector<dxbc::SignatureElement>& sig) {
-  std::set<size_t> separate_array;
-  std::set<size_t> separate_no_interp;
-  std::map<uint32_t, uint8_t> reg_masks;
-  std::map<uint32_t, uint32_t> reg_counts;
+  SeparateFieldFlags res;
+  res.array.assign(sig.size(), 0);
+  res.no_interp.assign(sig.size(), 0);
+  uint32_t max_reg = 0;
+  for (const auto& s : sig) {
+    if (s.reg != 0xFFFFFFFFu && s.reg + 1u > max_reg) max_reg = s.reg + 1u;
+  }
+  std::array<uint8_t, 32> reg_masks_inline{};
+  std::array<uint32_t, 32> reg_counts_inline{};
+  std::vector<uint8_t> reg_masks_heap;
+  std::vector<uint32_t> reg_counts_heap;
+  uint8_t* reg_masks = reg_masks_inline.data();
+  uint32_t* reg_counts = reg_counts_inline.data();
+  if (max_reg > 32u) {
+    reg_masks_heap.assign(max_reg, 0);
+    reg_counts_heap.assign(max_reg, 0);
+    reg_masks = reg_masks_heap.data();
+    reg_counts = reg_counts_heap.data();
+  }
   for (const auto& s : sig) {
     if (s.reg != 0xFFFFFFFFu) {
       reg_masks[s.reg] |= s.mask;
@@ -104,17 +123,26 @@ std::pair<std::set<size_t>, std::set<size_t>> ComputeSeparateFields(
           // it won't pack upward into b.reg while still packing together!
           for (size_t k = 0; k < sig.size(); ++k) {
             if (sig[k].reg == a.reg && sig[k].stream == a.stream) {
-              separate_no_interp.insert(k);
+              res.no_interp[k] = 1;
             }
           }
         } else {
-          separate_array.insert(i);
+          res.array[i] = 1;
         }
         break;
       }
     }
   }
-  return {separate_array, separate_no_interp};
+  return res;
+}
+
+bool HasDuplicateSemantic(const std::vector<dxbc::SignatureElement>& sorted,
+                          std::string_view name) {
+  uint32_t count = 0;
+  for (const auto& el : sorted) {
+    if (IEquals(el.semantic_name, name) && ++count > 1) return true;
+  }
+  return false;
 }
 
 dxbc::InterpolationMode FindInputInterp(const dxbc::DecodedShader& shader,
@@ -373,12 +401,9 @@ SignatureLayout BuildSignatureLayout(
                        if (a.reg != b.reg) return a.reg < b.reg;
                        return LowestBit(a.mask) < LowestBit(b.mask);
                      });
-    std::map<std::string, uint32_t> in_sem_counts;
-    for (const auto& el : sorted) in_sem_counts[UpperCopy(el.semantic_name)]++;
-    const auto sep_pair =
-        is_ps ? ComputeSeparateFields(sorted)
-              : std::pair<std::set<size_t>, std::set<size_t>>{};
-    const auto& sep = sep_pair.first;
+    const SeparateFieldFlags sep_pair =
+        is_ps ? ComputeSeparateFields(sorted) : SeparateFieldFlags{};
+    const auto& sep = sep_pair.array;
 
     for (size_t i = 0; i < sorted.size(); ++i) {
       const auto& el = sorted[i];
@@ -411,12 +436,12 @@ SignatureLayout BuildSignatureLayout(
         f.interp = FindInputInterp(shader, el.reg);
         f.is_post_interp_sys_val =
             IsPostInterpPsSysVal(f.sys_val) || IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_InnerCoverage");
-        f.is_array1 = sep.count(i) > 0 && !f.is_post_interp_sys_val;
+        f.is_array1 = i < sep.size() && sep[i] != 0 && !f.is_post_interp_sys_val;
       }
       f.field_name = (mode == Mode::READABLE)
                          ? MakeSemanticFieldName(
                                el, "v_", i,
-                               in_sem_counts[UpperCopy(el.semantic_name)] > 1,
+                               HasDuplicateSemantic(sorted, el.semantic_name),
                                used_field_names)
                          : ("v" + std::to_string(i));
       layout.inputs.push_back(std::move(f));
@@ -445,14 +470,11 @@ SignatureLayout BuildSignatureLayout(
                      });
     const bool separate_out =
         (shader.stage == dxbc::ShaderStage::VERTEX || shader.stage == dxbc::ShaderStage::GEOMETRY || shader.stage == dxbc::ShaderStage::Domain);
-    const auto sep_pair =
-        separate_out ? ComputeSeparateFields(sorted)
-                     : std::pair<std::set<size_t>, std::set<size_t>>{};
-    const auto& sep = sep_pair.first;
-    const auto& sep_no_interp = sep_pair.second;
+    const SeparateFieldFlags sep_pair =
+        separate_out ? ComputeSeparateFields(sorted) : SeparateFieldFlags{};
+    const auto& sep = sep_pair.array;
+    const auto& sep_no_interp = sep_pair.no_interp;
 
-    std::map<std::string, uint32_t> out_sem_counts;
-    for (const auto& el : sorted) out_sem_counts[UpperCopy(el.semantic_name)]++;
     std::unordered_set<std::string> used_out_struct_names;
     const bool single_local_out =
         (mode == Mode::READABLE && sorted.size() == 1 && (shader.stage == dxbc::ShaderStage::VERTEX || shader.stage == dxbc::ShaderStage::PIXEL));
@@ -468,8 +490,8 @@ SignatureLayout BuildSignatureLayout(
       f.sys_val = el.system_value;
       f.semantic = FormatSemantic(el);
       f.type = ComponentTypeToValueType(el.component_type, el.min_precision);
-      f.is_array1 = sep.count(i) > 0;
-      if (sep_no_interp.count(i) > 0) {
+      f.is_array1 = i < sep.size() && sep[i] != 0;
+      if (i < sep_no_interp.size() && sep_no_interp[i] != 0) {
         f.interp = dxbc::InterpolationMode::CONSTANT;
       }
       f.is_scalar_sys_val = IsScalarSysVal(el.system_value) || IEquals(el.semantic_name, "SV_Depth") || IEquals(el.semantic_name, "SV_DepthGreaterEqual") || IEquals(el.semantic_name, "SV_DepthLessEqual") || IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_StencilRef");
@@ -513,7 +535,7 @@ SignatureLayout BuildSignatureLayout(
         f.field_name = (mode == Mode::READABLE)
                            ? MakeSemanticFieldName(
                                  el, "", i,
-                                 out_sem_counts[UpperCopy(el.semantic_name)] > 1,
+                                 HasDuplicateSemantic(sorted, el.semantic_name),
                                  used_out_struct_names)
                            : ("o" + std::to_string(i));
       }
@@ -535,8 +557,8 @@ SignatureLayout BuildSignatureLayout(
         user_patches.push_back(el);
       }
     }
-    const auto sep_pair = ComputeSeparateFields(user_patches);
-    std::set<size_t> sep_pc = sep_pair.first;
+    auto sep_pair = ComputeSeparateFields(user_patches);
+    auto& sep_pc = sep_pair.array;
     // SeparatePatchConstants: prevent user patch constants from packing into
     // SV_TessFactor / SV_InsideTessFactor registers!
     for (size_t i = 0; i < user_patches.size(); ++i) {
@@ -549,7 +571,7 @@ SignatureLayout BuildSignatureLayout(
           break;
         }
       }
-      if (!shares_reg) sep_pc.insert(i);
+      if (!shares_reg) sep_pc[i] = 1;
     }
 
     size_t user_idx = 0;
@@ -566,7 +588,7 @@ SignatureLayout BuildSignatureLayout(
       f.type = ComponentTypeToValueType(el.component_type, el.min_precision);
       f.field_name = "pc" + std::to_string(i);
       if (el.system_value == dxbc::SystemValue::UNDEFINED && !IStartsWith(el.semantic_name, "SV_")) {
-        f.is_array1 = sep_pc.count(user_idx) > 0;
+        f.is_array1 = user_idx < sep_pc.size() && sep_pc[user_idx] != 0;
         ++user_idx;
       }
       layout.patch_constants.push_back(std::move(f));

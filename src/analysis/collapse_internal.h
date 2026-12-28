@@ -6,17 +6,32 @@
 #include "analysis/types_internal.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace dxbc2hlsl::analysis {
 
 struct UseLookup {
-  std::vector<std::vector<uint32_t>> inst_uses;
+  std::vector<uint32_t> offsets;
+  std::vector<uint32_t> flat_uses;
   explicit UseLookup(uint32_t n, const std::vector<TypeUseRec>& uses)
-      : inst_uses(n) {
-    for (uint32_t ui = 0; ui < uses.size(); ++ui) {
-      if (!uses[ui].is_rel_index) inst_uses[uses[ui].inst_idx].push_back(ui);
+      : offsets(static_cast<size_t>(n) + 1u, 0) {
+    for (const auto& u : uses) {
+      if (!u.is_rel_index) offsets[static_cast<size_t>(u.inst_idx) + 1u]++;
     }
+    for (uint32_t i = 0; i < n; ++i) offsets[i + 1u] += offsets[i];
+    flat_uses.resize(offsets[n]);
+    std::vector<uint32_t> cursor = offsets;
+    for (uint32_t ui = 0; ui < uses.size(); ++ui) {
+      if (!uses[ui].is_rel_index) {
+        flat_uses[cursor[uses[ui].inst_idx]++] = ui;
+      }
+    }
+  }
+  std::span<const uint32_t> Uses(uint32_t inst_idx) const {
+    return std::span<const uint32_t>(
+        flat_uses.data() + offsets[inst_idx],
+        offsets[static_cast<size_t>(inst_idx) + 1u] - offsets[inst_idx]);
   }
 };
 

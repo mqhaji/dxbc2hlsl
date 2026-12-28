@@ -3,7 +3,7 @@
 
 #include "analysis/types_internal.h"
 
-#include <unordered_map>
+#include <limits>
 #include <vector>
 
 namespace dxbc2hlsl::analysis {
@@ -328,28 +328,41 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
   // Whole-vector fusion in READABLE mode: vector bool comparisons into movc/swapc,
   // and pure vector MOV copies into matching-mask single-use consumers.
   if (mode == Mode::READABLE) {
-    std::vector<std::vector<uint32_t>> def_uses(defs.size());
+    constexpr uint32_t k_no_use = std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> def_single_use(defs.size(), k_no_use);
+    std::vector<uint8_t> def_use_count(defs.size(), 0);
     for (uint32_t ui = 0; ui < uses.size(); ++ui) {
       const auto& u = uses[ui];
       if (!u.is_rel_index && u.reaching_def_count == 1) {
-        def_uses[u.single_def_id].push_back(ui);
+        const uint32_t did = u.single_def_id;
+        if (def_use_count[did] == 0) {
+          def_single_use[did] = ui;
+          def_use_count[did] = 1;
+        } else {
+          def_use_count[did] = 2;
+        }
       }
     }
-    std::vector<std::vector<uint32_t>> inst_defs(n);
-    for (uint32_t di = 0; di < defs.size(); ++di) {
-      inst_defs[defs[di].inst_idx].push_back(di);
-    }
 
-    for (uint32_t def_idx = 0; def_idx < n; ++def_idx) {
+    // `defs` is collected in ascending `inst_idx` order; slice each instruction contiguously.
+    const uint32_t num_defs = static_cast<uint32_t>(defs.size());
+    uint32_t d_begin = 0;
+    while (d_begin < num_defs) {
+      const uint32_t def_idx = defs[d_begin].inst_idx;
+      uint32_t d_end = d_begin + 1u;
+      while (d_end < num_defs && defs[d_end].inst_idx == def_idx) ++d_end;
+      const uint32_t d_count = d_end - d_begin;
+      const uint32_t range_begin = d_begin;
+      d_begin = d_end;
+
+      if (d_count < 2) continue;
       if (info.fused_def_skip[def_idx] || info.inst_has_fused_use[def_idx]) continue;
-      const auto& di_list = inst_defs[def_idx];
-      if (di_list.size() < 2) continue;
       const auto& def_inst = phase.insts[def_idx];
       if (def_inst.num_operands == 0 || def_inst.operands[0].type != dxbc::OperandType::TEMP) {
         continue;
       }
       const uint8_t def_mask = MaskForOperandWrite(def_inst.operands[0]);
-      if (MaskLaneCount(def_mask) < 2 || di_list.size() != MaskLaneCount(def_mask)) {
+      if (MaskLaneCount(def_mask) < 2 || d_count != MaskLaneCount(def_mask)) {
         continue;
       }
       const bool is_vec_cmp =
@@ -358,18 +371,18 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
       if (!is_vec_cmp && !is_vec_mov) continue;
 
       bool ok = true;
-      const StorageBank common_bank = defs[di_list[0]].bank;
+      const StorageBank common_bank = defs[range_begin].bank;
       uint32_t use_idx = 0;
       uint8_t use_op_idx = 0;
       bool have_use = false;
       uint8_t seen_lanes = 0;
-      for (uint32_t did : di_list) {
+      for (uint32_t did = range_begin; did < d_end; ++did) {
         const auto& dr = defs[did];
-        if (dr.bank != common_bank || dr.use_count != 1 || def_uses[did].size() != 1) {
+        if (dr.bank != common_bank || dr.use_count != 1 || def_use_count[did] != 1) {
           ok = false;
           break;
         }
-        const auto& u = uses[def_uses[did][0]];
+        const auto& u = uses[def_single_use[did]];
         if (u.is_rel_index || u.reaching_def_count != 1 || dr.block_idx != u.block_idx || dr.inst_idx >= u.inst_idx) {
           ok = false;
           break;

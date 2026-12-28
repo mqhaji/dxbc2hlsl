@@ -18,7 +18,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -82,14 +81,32 @@ bool MatchesStageFilter(const std::vector<uint8_t>& bytes,
   return info.ok && filter.count(info.stage) > 0;
 }
 
+std::FILE* OpenFile(const fs::path& path, bool write) {
+#ifdef _WIN32
+  std::FILE* fp = nullptr;
+  if (_wfopen_s(&fp, path.c_str(), write ? L"wb" : L"rb") != 0) return nullptr;
+  return fp;
+#else
+  return std::fopen(path.c_str(), write ? "wb" : "rb");
+#endif
+}
+
 std::vector<uint8_t> ReadFileBytes(const fs::path& path) {
-  std::ifstream in(path, std::ios::binary | std::ios::ate);
-  if (!in) return {};
-  const auto end = in.tellg();
-  if (end <= 0) return {};
-  std::vector<uint8_t> bytes(static_cast<size_t>(end));
-  in.seekg(0, std::ios::beg);
-  if (!in.read(reinterpret_cast<char*>(bytes.data()), end)) return {};
+  std::FILE* fp = OpenFile(path, false);
+  if (!fp) return {};
+  if (std::fseek(fp, 0, SEEK_END) != 0) {
+    std::fclose(fp);
+    return {};
+  }
+  const long sz = std::ftell(fp);
+  if (sz <= 0 || std::fseek(fp, 0, SEEK_SET) != 0) {
+    std::fclose(fp);
+    return {};
+  }
+  std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+  const size_t got = std::fread(bytes.data(), 1, bytes.size(), fp);
+  std::fclose(fp);
+  if (got != bytes.size()) return {};
   return bytes;
 }
 
@@ -99,10 +116,12 @@ bool WriteFileBytes(const fs::path& path, std::string_view text,
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
   }
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out) return false;
-  out.write(text.data(), static_cast<std::streamsize>(text.size()));
-  return out.good();
+  std::FILE* fp = OpenFile(path, true);
+  if (!fp) return false;
+  const size_t wrote = text.empty() ? 0u : std::fwrite(text.data(), 1, text.size(), fp);
+  const bool ok = (wrote == text.size()) && (std::fclose(fp) == 0);
+  if (wrote != text.size()) std::fclose(fp);
+  return ok;
 }
 
 std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,

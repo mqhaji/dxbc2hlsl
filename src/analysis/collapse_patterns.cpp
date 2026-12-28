@@ -209,7 +209,7 @@ bool TryMatchNormalize(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
         for (uint8_t c = 0; c < 4 && ok_bank; ++c) {
           if ((mask & (1u << c)) == 0) continue;
           const uint8_t sl = mov_src.SourceLane(c);
-          for (uint32_t ui : ctx.ul.inst_uses[mov_idx]) {
+          for (uint32_t ui : ctx.ul.Uses(mov_idx)) {
             const auto& u = ctx.uses[ui];
             if (u.op_idx != 1 || u.lane != sl) continue;
             if (u.reaching_defs.empty()) {
@@ -548,7 +548,7 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
     // Never collapse if val is itself a comparison mask.
     if (val_operand.type == dxbc::OperandType::TEMP) {
       bool is_cmp = false;
-      for (uint32_t ui : ctx.ul.inst_uses[idx]) {
+      for (uint32_t ui : ctx.ul.Uses(idx)) {
         const auto& u = ctx.uses[ui];
         if (u.op_idx == val_op && !u.reaching_defs.empty() && ctx.defs[u.reaching_defs[0]].is_cmp) {
           is_cmp = true;
@@ -602,7 +602,7 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
         if ((mask & (1u << c)) == 0) continue;
         const uint8_t sl = val_operand.SourceLane(c);
         bool found = false;
-        for (uint32_t ui : ctx.ul.inst_uses[idx]) {
+        for (uint32_t ui : ctx.ul.Uses(idx)) {
           const auto& u = ctx.uses[ui];
           if (u.op_idx != val_op || u.lane != sl) continue;
           if (u.reaching_defs.empty()) {
@@ -703,7 +703,7 @@ bool TryMatchAnyAllCmp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
     }
     bool found_use = false;
     uint32_t did = 0;
-    for (uint32_t ui : ctx.ul.inst_uses[cur_idx]) {
+    for (uint32_t ui : ctx.ul.Uses(cur_idx)) {
       const auto& u = ctx.uses[ui];
       if (u.op_idx != cur_op_idx || u.lane != cur_lane) continue;
       if (u.reaching_defs.size() != 1) return false;
