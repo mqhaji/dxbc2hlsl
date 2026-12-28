@@ -20,12 +20,14 @@ add_library(dxbc2hlsl_lib STATIC
     src/analysis/signatures.cpp
     src/analysis/cfg.cpp
     src/analysis/types.cpp
+    src/analysis/types_dataflow.cpp
     src/analysis/types_fuse.cpp
     src/emit/format.cpp
     src/emit/writer.cpp
     src/emit/writer_write.cpp
     src/emit/decls.cpp
     src/emit/ops_alu.cpp
+    src/emit/ops_alu_int.cpp
     src/emit/ops_double.cpp
     src/emit/ops_flow.cpp
     src/emit/ops_tex.cpp

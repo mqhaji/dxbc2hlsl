@@ -96,6 +96,8 @@ std::string VectorTypeName(ValueType t, uint8_t lanes);
 ValueType BankToValueType(StorageBank b);
 std::string TempName(uint32_t reg, StorageBank bank);
 std::string WrapParens(const TypedExpr& e);
+std::string StripTopLevelNegParens(const std::string& s, Mode mode);
+std::string ForceVectorCode(const TypedExpr& e, uint8_t lanes);
 
 // Central typed coercion — STRICT NO-OP when expr.type == target!
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
@@ -140,8 +142,23 @@ void WriteOperandVectorSplitSafe(const dxbc::Operand& dst,
 // Instruction emitters (declared here, defined in ops_*.cpp)
 void EmitDecls(EmitContext& ctx, std::string& out);
 void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out);
+ValueType MinPrecToValueType(dxbc::MinPrecision mp, ValueType fallback);
+std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
+                            const char* opStr, ValueType type, EmitContext& ctx,
+                            bool maskShift = false);
+bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t instIdx,
+                              const char* compoundOp, const char* plainOp,
+                              ValueType type, EmitContext& ctx,
+                              bool maskShift = false);
+bool EmitAluCall1(const dxbc::Instruction& inst, uint32_t instIdx,
+                  const char* fn, ValueType srcType, ValueType dstType,
+                  EmitContext& ctx);
+bool EmitAluCall2(const dxbc::Instruction& inst, uint32_t instIdx,
+                  const char* fn, ValueType type, EmitContext& ctx);
 bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx);
+bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
+                    EmitContext& ctx);
 bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t instIdx,
                     EmitContext& ctx);
 bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,

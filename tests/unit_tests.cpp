@@ -1363,6 +1363,120 @@ void TestWave4PerfLookupsAndPolish() {
   CHECK(hlsl.find("r0.w = -v_pos.y;") != std::string::npos);
 }
 
+void TestWave5BroadcastCoordParenAndRdef() {
+  using namespace dxbc2hlsl;
+  // 1. StoreUavTyped on RWTexture2D with broadcast 0u must emit uint2(0u, 0u)
+  dxbc::DecodedShader cs;
+  cs.stage = dxbc::ShaderStage::Compute;
+  cs.major = 5; cs.minor = 0; cs.tempCount = 1;
+  cs.threadGroupSize[0] = cs.threadGroupSize[1] = cs.threadGroupSize[2] = 1;
+  dxbc::Phase cph; cph.tempCount = 1;
+  dxbc::Declaration du;
+  du.opcode = dxbc::Opcode::DclUavTyped;
+  du.resourceDim = dxbc::ResourceDim::Texture2D;
+  du.returnType[0] = dxbc::ReturnType::Float;
+  du.numOperands = 1;
+  du.operands[0].type = dxbc::OperandType::UnorderedAccessView;
+  du.operands[0].indexDims = 1;
+  du.operands[0].indices[0].imm = 0;
+  cph.decls.push_back(du);
+  dxbc::Instruction st;
+  st.opcode = dxbc::Opcode::StoreUavTyped;
+  st.numOperands = 3;
+  st.operands[0] = du.operands[0];
+  st.operands[1].type = dxbc::OperandType::Immediate32;
+  st.operands[1].numComponents = 4;
+  st.operands[1].selMode = dxbc::OperandSelectionMode::Swizzle;
+  st.operands[2] = st.operands[1];
+  cph.insts.push_back(st);
+  cs.phases.push_back(cph);
+  dxbc::ReflectionInfo emptyRdef;
+  const auto cLayout = analysis::BuildShaderLayout(cs, emptyRdef);
+  analysis::SignatureLayout emptySigs;
+  const auto cTypes = analysis::AnalyzeTypes(cs, cLayout, emptySigs, Mode::Readable);
+  dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(cs, cLayout, emptySigs, cTypes, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("u0[uint2(0u, 0u)]") != std::string::npos);
+
+  // 2. mad((-r0.x), ...) -> mad(-r0.x, ...)
+  dxbc::DecodedShader ps;
+  ps.stage = dxbc::ShaderStage::Pixel;
+  ps.major = 5; ps.minor = 0; ps.tempCount = 1;
+  dxbc::Phase pph; pph.tempCount = 1;
+  dxbc::Declaration dcb;
+  dcb.opcode = dxbc::Opcode::DclConstantBuffer;
+  dcb.cbVec4Size = 2;
+  dcb.numOperands = 1;
+  dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+  dcb.operands[0].indexDims = 2;
+  dcb.operands[0].indices[0].imm = 0;
+  dcb.operands[0].indices[1].imm = 2;
+  pph.decls.push_back(dcb);
+  dxbc::Instruction mad;
+  mad.opcode = dxbc::Opcode::Mad; mad.numOperands = 4;
+  mad.operands[0].type = dxbc::OperandType::Output;
+  mad.operands[0].numComponents = 4;
+  mad.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+  mad.operands[0].writeMask = 1;
+  mad.operands[0].indexDims = 1; mad.operands[0].indices[0].imm = 0;
+  mad.operands[1].type = dxbc::OperandType::Input;
+  mad.operands[1].numComponents = 4;
+  mad.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+  mad.operands[1].swizzle[0] = 0;
+  mad.operands[1].modifier = dxbc::OperandModifier::Neg;
+  mad.operands[1].indexDims = 1; mad.operands[1].indices[0].imm = 0;
+  mad.operands[2].type = dxbc::OperandType::ConstantBuffer;
+  mad.operands[2].numComponents = 4;
+  mad.operands[2].selMode = dxbc::OperandSelectionMode::Select1;
+  mad.operands[2].swizzle[0] = 0;
+  mad.operands[2].indexDims = 2;
+  mad.operands[2].indices[0].imm = 0;
+  mad.operands[2].indices[1].imm = 0;
+  mad.operands[3] = mad.operands[2];
+  mad.operands[3].swizzle[0] = 1;
+  pph.insts.push_back(mad);
+  ps.phases.push_back(pph);
+
+  // 3. Partial-skip RDEF: unread Double member must not prevent naming Float member.
+  dxbc::ReflectionInfo rdef; rdef.valid = true;
+  dxbc::ReflectionCBuffer cb; cb.name = "Partial"; cb.sizeInBytes = 32;
+  dxbc::ReflectionVar vf; vf.name = "mScale"; vf.startOffset = 0; vf.size = 4;
+  vf.type.varClass = dxbc::ShaderVarClass::Scalar;
+  vf.type.varType = dxbc::ShaderVarType::Float;
+  vf.type.rows = 1; vf.type.cols = 1;
+  dxbc::ReflectionVar vf2; vf2.name = "mBias"; vf2.startOffset = 4; vf2.size = 4;
+  vf2.type.varClass = dxbc::ShaderVarClass::Scalar;
+  vf2.type.varType = dxbc::ShaderVarType::Float;
+  vf2.type.rows = 1; vf2.type.cols = 1;
+  dxbc::ReflectionVar vd; vd.name = "mUnusedDbl"; vd.startOffset = 16; vd.size = 8;
+  vd.type.varClass = dxbc::ShaderVarClass::Scalar;
+  vd.type.varType = dxbc::ShaderVarType::Double;
+  vd.type.rows = 1; vd.type.cols = 1;
+  cb.vars = {vf, vf2, vd};
+  rdef.cbuffers.push_back(cb);
+  dxbc::ReflectionResource rr; rr.name = "Partial";
+  rr.type = dxbc::ShaderInputType::CBuffer; rr.bindPoint = 0; rr.cbufferIndex = 0;
+  rdef.resources.push_back(rr);
+
+  std::vector<dxbc::SignatureElement> isgn, osgn;
+  dxbc::SignatureElement sp;
+  sp.semanticName = "SV_Position"; sp.systemValue = dxbc::SystemValue::Position;
+  sp.componentType = dxbc::RegisterComponentType::Float32; sp.reg = 0; sp.mask = 0xF;
+  isgn.push_back(sp);
+  dxbc::SignatureElement so;
+  so.semanticName = "SV_Target"; so.systemValue = dxbc::SystemValue::Target;
+  so.componentType = dxbc::RegisterComponentType::Float32; so.reg = 0; so.mask = 0xF;
+  osgn.push_back(so);
+
+  const auto pLayout = analysis::BuildShaderLayout(ps, rdef);
+  CHECK(pLayout.FindCBuffer(0) != nullptr && pLayout.FindCBuffer(0)->canUseNamedMembers);
+  const auto pSigs = analysis::BuildSignatureLayout(ps, isgn, osgn, {}, Mode::Readable, &pLayout);
+  const auto pTypes = analysis::AnalyzeTypes(ps, pLayout, pSigs, Mode::Readable);
+  CHECK(emit::EmitHlsl(ps, pLayout, pSigs, pTypes, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("mad(-v_pos.x, mScale, mBias)") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -1384,6 +1498,7 @@ int main() {
   TestWave2MadPreciseAndWhileLoop();
   TestWave3SdbgExtractInspectAndCAbi();
   TestWave4PerfLookupsAndPolish();
+  TestWave5BroadcastCoordParenAndRdef();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

@@ -200,6 +200,8 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const uint8_t coordMask = static_cast<uint8_t>((1u << coordLanes) - 1u);
       const auto coord =
           ReadOperand(coordOp, coordMask, ValueType::Float32, instIdx, coordIdx, ctx);
+      const std::string coordCode =
+          StripTopLevelNegParens(ForceVectorCode(coord, coordLanes), ctx.mode);
       const bool isCmp = (inst.opcode == Op::SampleC ||
                           inst.opcode == Op::SampleCLz ||
                           inst.opcode == Op::SampleCClS ||
@@ -220,7 +222,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         case Op::SampleCLzS:  call += "SampleCmpLevelZero("; break;
         default: break;
       }
-      call += SampExpr(sampOp, samp, instIdx, sampIdx, ctx) + ", " + coord.code;
+      call += SampExpr(sampOp, samp, instIdx, sampIdx, ctx) + ", " + coordCode;
       uint32_t nextIdx = 4u + shift;
       if (inst.opcode == Op::SampleB || inst.opcode == Op::SampleBClS ||
           inst.opcode == Op::SampleL || inst.opcode == Op::SampleLS ||
@@ -228,7 +230,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
           inst.opcode == Op::SampleCLz || inst.opcode == Op::SampleCLzS) {
         const auto extra =
             ReadOperandLane(inst.operands[nextIdx], 0, ValueType::Float32, instIdx, nextIdx, ctx);
-        call += ", " + extra.code;
+        call += ", " + StripTopLevelNegParens(extra.code, ctx.mode);
         ++nextIdx;
       } else if (inst.opcode == Op::SampleD || inst.opcode == Op::SampleDClS) {
         const uint8_t gLanes = TexGradLanes(dim);
@@ -237,7 +239,10 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
             ReadOperand(inst.operands[nextIdx], gMask, ValueType::Float32, instIdx, nextIdx, ctx);
         const auto ddy =
             ReadOperand(inst.operands[nextIdx + 1u], gMask, ValueType::Float32, instIdx, nextIdx + 1u, ctx);
-        call += ", " + ddx.code + ", " + ddy.code;
+        call += ", " +
+                StripTopLevelNegParens(ForceVectorCode(ddx, gLanes), ctx.mode) +
+                ", " +
+                StripTopLevelNegParens(ForceVectorCode(ddy, gLanes), ctx.mode);
         nextIdx += 2u;
       }
       if (inst.hasSampleOffset || isStatus) {
@@ -316,22 +321,25 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto coord =
           ReadOperand(coordOp, coordMask, ValueType::Float32, instIdx, coordIdx, ctx);
       const uint8_t channel = sampOp.swizzle[0] & 3u;
-      std::string call = ResExpr(resOp, srv, instIdx, resIdx, ctx) + "." +
-                         GatherMethod(channel, isCmp) + "(" +
-                         SampExpr(sampOp, samp, instIdx, sampIdx, ctx) + ", " +
-                         coord.code;
+      std::string call =
+          ResExpr(resOp, srv, instIdx, resIdx, ctx) + "." +
+          GatherMethod(channel, isCmp) + "(" +
+          SampExpr(sampOp, samp, instIdx, sampIdx, ctx) + ", " +
+          StripTopLevelNegParens(ForceVectorCode(coord, coordLanes), ctx.mode);
       if (isCmp) {
         const uint32_t cmpIdx = (isPo ? 5u : 4u) + shift;
         const auto cmpVal =
             ReadOperandLane(inst.operands[cmpIdx], 0, ValueType::Float32, instIdx, cmpIdx, ctx);
-        call += ", " + cmpVal.code;
+        call += ", " + StripTopLevelNegParens(cmpVal.code, ctx.mode);
       }
       if (isPo) {
         const uint8_t offLanes = TexOffsetLanes(dim);
-        const uint8_t offMask = static_cast<uint8_t>((1u << (offLanes ? offLanes : 2)) - 1u);
+        const uint8_t actualOff = offLanes ? offLanes : 2;
+        const uint8_t offMask = static_cast<uint8_t>((1u << actualOff) - 1u);
         const auto off =
             ReadOperand(inst.operands[offIdx], offMask, ValueType::Sint32, instIdx, offIdx, ctx);
-        call += ", " + off.code;
+        call += ", " +
+                StripTopLevelNegParens(ForceVectorCode(off, actualOff), ctx.mode);
       } else if (inst.hasSampleOffset || isStatus) {
         const uint8_t offLanes = TexOffsetLanes(dim);
         if (offLanes > 0) call += ", " + FormatOffsetArg(inst, offLanes);
@@ -385,7 +393,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const uint8_t addrMask = static_cast<uint8_t>((1u << addrLanes) - 1u);
       const auto addr =
           ReadOperand(addrOp, addrMask, ValueType::Sint32, instIdx, addrIdx, ctx);
-      std::string call = ResExpr(resOp, srv, instIdx, resIdx, ctx) + ".Load(" + addr.code;
+      std::string call =
+          ResExpr(resOp, srv, instIdx, resIdx, ctx) + ".Load(" +
+          StripTopLevelNegParens(ForceVectorCode(addr, addrLanes), ctx.mode);
       if (isMs) {
         const uint32_t sIdxOp = 3u + shift;
         const auto sIdx =
@@ -439,9 +449,14 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const uint8_t coordMask = static_cast<uint8_t>((1u << coordLanes) - 1u);
       const auto coord =
           ReadOperand(addrOp, coordMask, ValueType::Uint32, instIdx, addrIdx, ctx);
-      std::string call = isStatus
-                             ? (UavExpr(uavOp, uav, instIdx, uavIdx, ctx) + ".Load(" + coord.code + ", _ts)")
-                             : (UavExpr(uavOp, uav, instIdx, uavIdx, ctx) + "[" + coord.code + "]");
+      const std::string coordCode =
+          StripTopLevelNegParens(ForceVectorCode(coord, coordLanes), ctx.mode);
+      std::string call =
+          isStatus
+              ? (UavExpr(uavOp, uav, instIdx, uavIdx, ctx) + ".Load(" +
+                 coordCode + ", _ts)")
+              : (UavExpr(uavOp, uav, instIdx, uavIdx, ctx) + "[" + coordCode +
+                 "]");
       ValueType rt =
           ReturnTypeToValueType(uav ? uav->returnType : dxbc::ReturnType::Float);
       if (uav && uav->isScalar && uav->hasSignedAtomic) rt = ValueType::Sint32;
@@ -614,6 +629,8 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const uint8_t gMask = static_cast<uint8_t>((1u << gLanes) - 1u);
       const auto coord =
           ReadOperand(coordOp, gMask, ValueType::Float32, instIdx, 1, ctx);
+      const std::string coordCode =
+          StripTopLevelNegParens(ForceVectorCode(coord, gLanes), ctx.mode);
       const std::string resName = ResExpr(resOp, srv, instIdx, 2, ctx);
       const std::string sampName = SampExpr(sampOp, samp, instIdx, 3, ctx);
       const uint8_t dstMask = dst.writeMask & 0xFu;
@@ -626,9 +643,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         first = false;
         const uint8_t sl = resOp.SourceLane(c) & 3u;
         if (sl == 0) {
-          expr += resName + ".CalculateLevelOfDetail(" + sampName + ", " + coord.code + ")";
+          expr += resName + ".CalculateLevelOfDetail(" + sampName + ", " + coordCode + ")";
         } else if (sl == 1) {
-          expr += resName + ".CalculateLevelOfDetailUnclamped(" + sampName + ", " + coord.code + ")";
+          expr += resName + ".CalculateLevelOfDetailUnclamped(" + sampName + ", " + coordCode + ")";
         } else {
           expr += "0.0";
         }

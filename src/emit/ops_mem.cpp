@@ -70,7 +70,9 @@ std::string UavCoordExpr(const dxbc::Operand& addrOp, uint32_t instIdx,
     }
   }
   const uint8_t mask = static_cast<uint8_t>((1u << lanes) - 1u);
-  return ReadOperand(addrOp, mask, ValueType::Uint32, instIdx, opIdx, ctx).code;
+  const auto expr =
+      ReadOperand(addrOp, mask, ValueType::Uint32, instIdx, opIdx, ctx);
+  return StripTopLevelNegParens(ForceVectorCode(expr, lanes), ctx.mode);
 }
 
 bool IsTypedFieldStruct(const dxbc::Operand& op, EmitContext& ctx,

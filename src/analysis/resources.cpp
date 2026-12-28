@@ -227,19 +227,17 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
 
     auto flatten = [&](auto& self, const dxbc::ReflectionVarType& t,
                        const std::string& leafName, const std::string& fullPath,
-                       uint32_t baseOff, int depth) -> bool {
-      if (depth > 8) return false;
+                       uint32_t baseOff, int depth) -> void {
+      if (depth > 8) return;
       if (!t.members.empty()) {
         if (t.elements == 0) {
           for (const auto& m : t.members) {
-            if (!self(self, m, m.name, fullPath + "_" + m.name,
-                      baseOff + m.offset, depth + 1)) {
-              return false;
-            }
+            self(self, m, m.name, fullPath + "_" + m.name,
+                 baseOff + m.offset, depth + 1);
           }
-          return true;
+          return;
         }
-        if (t.elements > 16) return false;
+        if (t.elements > 32) return;
         dxbc::ReflectionVarType single = t;
         single.elements = 0;
         const uint32_t singleSize = dxbc::ComputeVarTypeByteSize(single);
@@ -248,31 +246,29 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
           const std::string ep = fullPath + "_" + std::to_string(e);
           const uint32_t eOff = baseOff + static_cast<uint32_t>(e) * stride;
           for (const auto& m : t.members) {
-            if (!self(self, m, m.name + "_" + std::to_string(e),
-                      ep + "_" + m.name, eOff + m.offset, depth + 1)) {
-              return false;
-            }
+            self(self, m, m.name + "_" + std::to_string(e),
+                 ep + "_" + m.name, eOff + m.offset, depth + 1);
           }
         }
-        return true;
+        return;
       }
 
       ValueType vt = ValueType::Unknown;
-      if (!mapScalarType(t.varType, vt)) return false;
+      if (!mapScalarType(t.varType, vt)) return;
 
       if (t.varClass == dxbc::ShaderVarClass::MatrixRows ||
           t.varClass == dxbc::ShaderVarClass::MatrixColumns) {
-        if ((baseOff % 16u) != 0) return false;
+        if ((baseOff % 16u) != 0) return;
         const uint16_t regRows =
             (t.varClass == dxbc::ShaderVarClass::MatrixRows) ? t.rows : t.cols;
         const uint16_t vecCols =
             (t.varClass == dxbc::ShaderVarClass::MatrixRows) ? t.cols : t.rows;
-        if (regRows < 1 || vecCols < 1 || vecCols > 4) return false;
+        if (regRows < 1 || vecCols < 1 || vecCols > 4) return;
         const uint32_t totalRows =
             t.elements > 0 ? (static_cast<uint32_t>(t.elements) * regRows) : regRows;
-        if (totalRows > 256u) return false;
+        if (totalRows > 4096u) return;
         const std::string chosen = pickName(leafName, fullPath);
-        if (chosen.empty()) return false;
+        if (chosen.empty()) return;
         NamedCBufferVar nv;
         nv.name = chosen;
         nv.startOffset = baseOff;
@@ -281,24 +277,24 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
         nv.arrayLen = static_cast<uint16_t>(totalRows);
         candidates.push_back(std::move(nv));
         localNames.insert(chosen);
-        return true;
+        return;
       }
 
       if (t.varClass != dxbc::ShaderVarClass::Scalar &&
           t.varClass != dxbc::ShaderVarClass::Vector) {
-        return false;
+        return;
       }
       if (t.rows != 1 || t.cols < 1 || t.cols > 4 || (baseOff % 4u) != 0) {
-        return false;
+        return;
       }
       if (t.elements == 0) {
         const uint32_t endByte = baseOff + static_cast<uint32_t>(t.cols) * 4u - 1u;
-        if ((baseOff / 16u) != (endByte / 16u)) return false;
+        if ((baseOff / 16u) != (endByte / 16u)) return;
       } else {
-        if ((baseOff % 16u) != 0 || t.elements > 256u) return false;
+        if ((baseOff % 16u) != 0 || t.elements > 4096u) return;
       }
       const std::string chosen = pickName(leafName, fullPath);
-      if (chosen.empty()) return false;
+      if (chosen.empty()) return;
       NamedCBufferVar nv;
       nv.name = chosen;
       nv.startOffset = baseOff;
@@ -307,54 +303,57 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
       nv.arrayLen = t.elements;
       candidates.push_back(std::move(nv));
       localNames.insert(chosen);
-      return true;
     };
 
     for (const auto& v : cb.rdef->vars) {
-      if (!flatten(flatten, v.type, v.name, v.name, v.startOffset, 0)) {
-        ok = false;
-        break;
-      }
+      flatten(flatten, v.type, v.name, v.name, v.startOffset, 0);
     }
-    if (!ok || candidates.empty()) continue;
+    if (candidates.empty()) continue;
 
-    // Sort and verify no overlapping byte ranges.
+    // Sort and keep non-overlapping byte ranges (preferring earlier offsets).
     std::sort(candidates.begin(), candidates.end(),
               [](const NamedCBufferVar& a, const NamedCBufferVar& b) {
                 return a.startOffset < b.startOffset;
               });
-    for (size_t i = 1; i < candidates.size(); ++i) {
-      const auto& prev = candidates[i - 1];
-      const uint32_t prevEnd =
-          prev.arrayLen > 0
-              ? (prev.startOffset + (static_cast<uint32_t>(prev.arrayLen) - 1u) * 16u +
-                 static_cast<uint32_t>(prev.cols) * 4u)
-              : (prev.startOffset + static_cast<uint32_t>(prev.cols) * 4u);
-      if (candidates[i].startOffset < prevEnd) {
-        ok = false;
-        break;
-      }
+    std::vector<NamedCBufferVar> nonOverlap;
+    nonOverlap.reserve(candidates.size());
+    uint32_t lastEnd = 0;
+    for (auto& nv : candidates) {
+      if (!nonOverlap.empty() && nv.startOffset < lastEnd) continue;
+      lastEnd =
+          nv.arrayLen > 0
+              ? (nv.startOffset + (static_cast<uint32_t>(nv.arrayLen) - 1u) * 16u +
+                 static_cast<uint32_t>(nv.cols) * 4u)
+              : (nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u);
+      nonOverlap.push_back(std::move(nv));
     }
-    if (!ok) continue;
+    candidates = std::move(nonOverlap);
 
-    // Verify every static lane read of this cbuffer hits a declared var.
+    // Verify every static lane read of this cbuffer hits a declared var, and
+    // record which candidate vars are actually referenced.
+    std::vector<uint8_t> candUsed(candidates.size(), 0);
     auto findInCandidates = [&](uint32_t byteOff) -> bool {
-      for (const auto& nv : candidates) {
-        if (nv.arrayLen == 0) {
-          if (byteOff >= nv.startOffset &&
-              byteOff < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
-            return true;
-          }
-        } else if (byteOff >= nv.startOffset) {
-          const uint32_t rel = byteOff - nv.startOffset;
-          const uint32_t elem = rel / 16u;
-          const uint32_t inRow = rel % 16u;
-          if (elem < nv.arrayLen && inRow < static_cast<uint32_t>(nv.cols) * 4u) {
-            return true;
-          }
-        }
+      auto it = std::upper_bound(
+          candidates.begin(), candidates.end(), byteOff,
+          [](uint32_t off, const NamedCBufferVar& nv) {
+            return off < nv.startOffset;
+          });
+      if (it == candidates.begin()) return false;
+      --it;
+      const auto& nv = *it;
+      bool hit = false;
+      if (nv.arrayLen == 0) {
+        hit = (byteOff >= nv.startOffset &&
+               byteOff < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u);
+      } else if (byteOff >= nv.startOffset) {
+        const uint32_t rel = byteOff - nv.startOffset;
+        const uint32_t elem = rel / 16u;
+        const uint32_t inRow = rel % 16u;
+        hit = (elem < nv.arrayLen &&
+               inRow < static_cast<uint32_t>(nv.cols) * 4u);
       }
-      return false;
+      if (hit) candUsed[static_cast<size_t>(it - candidates.begin())] = 1;
+      return hit;
     };
     const uint32_t rowDim = isSm51 ? 2u : 1u;
     for (const auto& ph : shader.phases) {
@@ -400,6 +399,18 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
       }
     }
     if (!ok) continue;
+
+    // For very large struct-array cbuffers, emit only referenced members to
+    // keep generated HLSL concise and fast to compile.
+    if (candidates.size() > 128) {
+      std::vector<NamedCBufferVar> filtered;
+      filtered.reserve(candidates.size());
+      for (size_t i = 0; i < candidates.size(); ++i) {
+        if (candUsed[i]) filtered.push_back(std::move(candidates[i]));
+      }
+      if (filtered.empty()) continue;
+      candidates = std::move(filtered);
+    }
 
     cb.canUseNamedMembers = true;
     cb.namedVars = std::move(candidates);

@@ -3,7 +3,6 @@
 #include "analysis/cfg.h"
 
 #include <algorithm>
-#include <bit>
 #include <limits>
 #include <numeric>
 
@@ -147,35 +146,8 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   const uint32_t numBlocks = static_cast<uint32_t>(cfg.blocks.size());
   const uint32_t numLanes = tempCount * 4u;
 
-  struct DefRec {
-    uint32_t instIdx = 0;
-    uint32_t blockIdx = 0;
-    uint32_t reg = 0;
-    uint32_t useCount = 0;
-    uint8_t dstSlot = 0;
-    uint8_t lane = 0;
-    uint8_t flags = 0;
-    bool hasRawBits = false;
-    bool isPrecise = false;
-    bool isCmp = false;
-  };
-
-  struct UseRec {
-    uint32_t instIdx = 0;
-    uint32_t blockIdx = 0;
-    uint32_t reg = 0;
-    uint8_t opIdx = 0;
-    uint8_t lane = 0;
-    uint8_t flags = 0;
-    uint8_t relDim = 0;
-    bool wantsRawBits = false;
-    bool boolOnlyUse = false;
-    bool isRelIndex = false;
-    std::vector<uint32_t> reachingDefs;
-  };
-
   constexpr uint32_t kInvalidId = std::numeric_limits<uint32_t>::max();
-  std::vector<DefRec> defs;
+  std::vector<TypeDefRec> defs;
   defs.reserve(static_cast<size_t>(n) * 2u);
   std::vector<std::vector<uint32_t>> laneDefs(numLanes);
   std::vector<uint32_t> defIdTable(static_cast<size_t>(n) * 8u, kInvalidId);
@@ -191,7 +163,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
       const uint8_t mask = MaskForOperandWrite(dst);
       for (uint8_t c = 0; c < 4; ++c) {
         if ((mask & (1u << c)) == 0) continue;
-        DefRec dr;
+        TypeDefRec dr;
         dr.instIdx = i;
         dr.blockIdx = blk;
         dr.dstSlot = static_cast<uint8_t>(d);
@@ -350,7 +322,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
   // Step 2: Single linear pass collecting all temp uses; resolve local/single-def
   // immediately and queue only upward-exposed multi-def uses for bitset dataflow.
-  std::vector<UseRec> uses;
+  std::vector<TypeUseRec> uses;
   uses.reserve(static_cast<size_t>(n) * 3u);
   std::vector<uint32_t> curDef(numLanes, kInvalidId);
   std::vector<uint32_t> touchedLanes;
@@ -382,7 +354,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           if ((readMask & (1u << c)) == 0) continue;
           const uint32_t l = op.Reg() * 4u + c;
           if (l >= numLanes) continue;
-          UseRec ur;
+          TypeUseRec ur;
           ur.instIdx = i;
           ur.blockIdx = b;
           ur.opIdx = static_cast<uint8_t>(opIdx);
@@ -495,151 +467,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     touchedLanes.clear();
   }
 
-  // Step 3: Fast flat-bitset reaching definitions ONLY for lanes with upward-exposed uses.
-  std::vector<uint32_t> blockGenLocal(numBlocks, kInvalidId);
-  std::vector<uint64_t> inBits;
-  std::vector<uint64_t> outBits;
-  std::vector<uint64_t> tmpIn;
-
-  for (uint32_t l = 0; l < numLanes; ++l) {
-    if (upwardUses[l].empty()) continue;
-    const auto& ldefs = laneDefs[l];
-    const size_t kCount = ldefs.size();
-    const size_t words = (kCount + 63u) / 64u;
-
-    std::fill(blockGenLocal.begin(), blockGenLocal.end(), kInvalidId);
-    for (size_t k = 0; k < kCount; ++k) {
-      blockGenLocal[defs[ldefs[k]].blockIdx] = static_cast<uint32_t>(k);
-    }
-
-    if (words == 1) {
-      inBits.assign(numBlocks, 0ULL);
-      outBits.assign(numBlocks, 0ULL);
-      bool changed = true;
-      int iter = 0;
-      while (changed && iter < 64) {
-        changed = false;
-        ++iter;
-        for (uint32_t b = 0; b < numBlocks; ++b) {
-          uint64_t newIn = 0ULL;
-          for (uint32_t p : cfg.blocks[b].pred) newIn |= outBits[p];
-          if (newIn != inBits[b]) {
-            inBits[b] = newIn;
-            changed = true;
-          }
-          const uint32_t gen = blockGenLocal[b];
-          const uint64_t newOut =
-              (gen != kInvalidId) ? (1ULL << gen) : newIn;
-          if (newOut != outBits[b]) {
-            outBits[b] = newOut;
-            changed = true;
-          }
-        }
-      }
-      for (uint32_t useIdx : upwardUses[l]) {
-        auto& ur = uses[useIdx];
-        uint64_t bits = inBits[ur.blockIdx];
-        while (bits != 0) {
-          const int tz = std::countr_zero(bits);
-          const uint32_t did = ldefs[static_cast<size_t>(tz)];
-          ur.reachingDefs.push_back(did);
-          defs[did].useCount++;
-          bits &= (bits - 1ULL);
-        }
-      }
-    } else {
-      inBits.assign(static_cast<size_t>(numBlocks) * words, 0ULL);
-      outBits.assign(static_cast<size_t>(numBlocks) * words, 0ULL);
-      tmpIn.assign(words, 0ULL);
-      bool changed = true;
-      int iter = 0;
-      while (changed && iter < 64) {
-        changed = false;
-        ++iter;
-        for (uint32_t b = 0; b < numBlocks; ++b) {
-          const size_t base = static_cast<size_t>(b) * words;
-          std::fill(tmpIn.begin(), tmpIn.end(), 0ULL);
-          for (uint32_t p : cfg.blocks[b].pred) {
-            const size_t pBase = static_cast<size_t>(p) * words;
-            for (size_t w = 0; w < words; ++w) tmpIn[w] |= outBits[pBase + w];
-          }
-          for (size_t w = 0; w < words; ++w) {
-            if (tmpIn[w] != inBits[base + w]) {
-              inBits[base + w] = tmpIn[w];
-              changed = true;
-            }
-          }
-          const uint32_t gen = blockGenLocal[b];
-          if (gen != kInvalidId) {
-            const size_t gw = gen / 64u;
-            const uint64_t gm = 1ULL << (gen & 63u);
-            for (size_t w = 0; w < words; ++w) {
-              const uint64_t nw = (w == gw) ? gm : 0ULL;
-              if (nw != outBits[base + w]) {
-                outBits[base + w] = nw;
-                changed = true;
-              }
-            }
-          } else {
-            for (size_t w = 0; w < words; ++w) {
-              if (tmpIn[w] != outBits[base + w]) {
-                outBits[base + w] = tmpIn[w];
-                changed = true;
-              }
-            }
-          }
-        }
-      }
-      for (uint32_t useIdx : upwardUses[l]) {
-        auto& ur = uses[useIdx];
-        const size_t base = static_cast<size_t>(ur.blockIdx) * words;
-        for (size_t w = 0; w < words; ++w) {
-          uint64_t bits = inBits[base + w];
-          while (bits != 0) {
-            const int tz = std::countr_zero(bits);
-            const uint32_t did = ldefs[w * 64u + static_cast<size_t>(tz)];
-            ur.reachingDefs.push_back(did);
-            defs[did].useCount++;
-            bits &= (bits - 1ULL);
-          }
-        }
-      }
-    }
-  }
-
-  // Step 3b: Narrow `precise` guard on Op::Mad to cases where operand 3 (c)
-  // may come from a preceding Mul/Mad, a multi-def phi, or explicit precise.
-  for (uint32_t i = 0; i < n; ++i) {
-    const auto& inst = phase.insts[i];
-    if (inst.opcode != dxbc::Opcode::Mad) continue;
-    if (inst.preciseMask != 0) {
-      info.madNeedsPrecise[i] = 1;
-      continue;
-    }
-    if (inst.numOperands >= 4 &&
-        inst.operands[3].type == dxbc::OperandType::Temp &&
-        info.hasSubroutines) {
-      info.madNeedsPrecise[i] = 1;
-    }
-  }
-  for (const auto& u : uses) {
-    if (u.isRelIndex || u.opIdx != 3) continue;
-    const auto& inst = phase.insts[u.instIdx];
-    if (inst.opcode != dxbc::Opcode::Mad) continue;
-    if (info.madNeedsPrecise[u.instIdx]) continue;
-    if (u.reachingDefs.size() >= 2) {
-      info.madNeedsPrecise[u.instIdx] = 1;
-      continue;
-    }
-    for (uint32_t rd : u.reachingDefs) {
-      const auto defOp = phase.insts[defs[rd].instIdx].opcode;
-      if (defOp == dxbc::Opcode::Mul || defOp == dxbc::Opcode::Mad ||
-          defs[rd].isPrecise) {
-        info.madNeedsPrecise[u.instIdx] = 1;
-        break;
-      }
-    }
-  }
+  // Step 3: Flat-bitset reaching definitions & narrow Op::Mad precise guard.
+  SolveReachingDefsAndMadPrecise(phase, cfg, numLanes, laneDefs, upwardUses,
+                                  defs, uses, info);
 
   // Step 4: Union reaching defs per use into live-range Webs.
   UnionFind uf(defs.size());

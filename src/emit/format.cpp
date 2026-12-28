@@ -242,6 +242,42 @@ std::string WrapParens(const TypedExpr& e) {
   return "(" + e.code + ")";
 }
 
+std::string StripTopLevelNegParens(const std::string& s, Mode mode) {
+  if (mode != Mode::Readable || s.size() <= 3 || s[0] != '(' || s[1] != '-' ||
+      s.back() != ')') {
+    return s;
+  }
+  int depth = 0;
+  for (size_t i = 0; i + 1 < s.size(); ++i) {
+    if (s[i] == '(') ++depth;
+    else if (s[i] == ')') --depth;
+    if (depth == 0) return s;
+    if (depth == 1 && i >= 2) {
+      const char ch = s[i];
+      if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' ||
+          ch == '&' || ch == '|' || ch == '^' || ch == '?' || ch == '<' ||
+          ch == '>' || ch == '=' || ch == '!') {
+        return s;
+      }
+    }
+  }
+  return s.substr(1, s.size() - 2);
+}
+
+std::string ForceVectorCode(const TypedExpr& e, uint8_t lanes) {
+  if (lanes > 1 && e.isImmediate && e.code.find(',') == std::string::npos) {
+    std::string out = VectorTypeName(e.type, lanes);
+    out.push_back('(');
+    for (uint8_t i = 0; i < lanes; ++i) {
+      if (i > 0) out += ", ";
+      out += e.code;
+    }
+    out.push_back(')');
+    return out;
+  }
+  return e.code;
+}
+
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
                  bool safeFloatBits) {
   if (expr.type == target || target == ValueType::Unknown) {
