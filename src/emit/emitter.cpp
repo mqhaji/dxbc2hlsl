@@ -15,15 +15,12 @@ bool HasSysVal(const dxbc::DecodedShader& shader, dxbc::OperandType t) {
   return false;
 }
 
-bool EmitSingleInst(const dxbc::Instruction& inst, uint32_t i,
-                    EmitContext& ctx, std::string& error) {
-  if (EmitAluInst(inst, i, ctx)) return true;
-  if (EmitFlowInst(inst, i, ctx)) return true;
-  if (EmitTexInst(inst, i, ctx)) return true;
-  if (EmitMemInst(inst, i, ctx)) return true;
-  error = "Unhandled opcode " +
-          std::to_string(static_cast<uint32_t>(inst.opcode)) +
-          " at inst " + std::to_string(i);
+bool HasInterfaces(const dxbc::DecodedShader& shader) {
+  for (const auto& ph : shader.phases) {
+    for (const auto& d : ph.decls) {
+      if (d.opcode == dxbc::Opcode::DclInterface) return true;
+    }
+  }
   return false;
 }
 
@@ -104,17 +101,31 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
 
 }  // namespace
 
+bool EmitSingleInstAll(const dxbc::Instruction& inst, uint32_t instIdx,
+                       EmitContext& ctx, std::string& error) {
+  if (EmitAluInst(inst, instIdx, ctx)) return true;
+  if (EmitDoubleInst(inst, instIdx, ctx)) return true;
+  if (EmitFlowInst(inst, instIdx, ctx)) return true;
+  if (EmitTexInst(inst, instIdx, ctx)) return true;
+  if (EmitMemInst(inst, instIdx, ctx)) return true;
+  error = "Unhandled opcode " +
+          std::to_string(static_cast<uint32_t>(inst.opcode)) +
+          " at inst " + std::to_string(instIdx);
+  return false;
+}
+
 bool EmitHlsl(const dxbc::DecodedShader& shader,
               const analysis::ShaderLayout& layout,
               const analysis::SignatureLayout& sigs,
               const analysis::ShaderTypeAnalysis& types,
-              const Options& options, std::string& outHlsl,
-              std::string& error) {
+              const dxbc::IfceInfo& ifce, const Options& options,
+              std::string& outHlsl, std::string& error) {
   (void)options;
   outHlsl.clear();
   outHlsl.reserve(4096);
 
   EmitContext ctx{shader, layout, sigs, types};
+  ctx.ifce = &ifce;
   ctx.body.reserve(4096);
   ctx.returnsStruct = (shader.stage != dxbc::ShaderStage::Compute &&
                        !sigs.outputs.empty());
@@ -126,6 +137,20 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     return true;
   }
 
+  // Stage-specific dispatch (GS / DS / HS / IFCE)
+  if (shader.stage == dxbc::ShaderStage::Geometry) {
+    return EmitGeometryShader(ctx, outHlsl, error);
+  }
+  if (shader.stage == dxbc::ShaderStage::Domain) {
+    return EmitDomainShader(ctx, outHlsl, error);
+  }
+  if (shader.stage == dxbc::ShaderStage::Hull) {
+    return EmitHullShader(ctx, outHlsl, error);
+  }
+  if (HasInterfaces(shader)) {
+    return EmitInterfaceShader(ctx, outHlsl, error);
+  }
+
   const auto& phase = shader.phases[0];
   const auto& pt = ctx.PhaseTypes();
   ctx.hasSubroutines = pt.hasSubroutines;
@@ -133,7 +158,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   if (!ctx.hasSubroutines) {
     for (uint32_t i = 0; i < phase.insts.size(); ++i) {
       if (pt.IsDefSkipped(i)) continue;
-      if (!EmitSingleInst(phase.insts[i], i, ctx, error)) return false;
+      if (!EmitSingleInstAll(phase.insts[i], i, ctx, error)) return false;
     }
     EmitDecls(ctx, outHlsl);
     outHlsl += ctx.body;
@@ -164,7 +189,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     ++i;
     while (i < phase.insts.size() &&
            phase.insts[i].opcode != dxbc::Opcode::Label) {
-      if (!EmitSingleInst(phase.insts[i], static_cast<uint32_t>(i), ctx, error)) {
+      if (!EmitSingleInstAll(phase.insts[i], static_cast<uint32_t>(i), ctx, error)) {
         return false;
       }
       ++i;
@@ -178,7 +203,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   ctx.indent = 1;
   for (size_t k = 0; k < firstLabel; ++k) {
     if (pt.IsDefSkipped(static_cast<uint32_t>(k))) continue;
-    if (!EmitSingleInst(phase.insts[k], static_cast<uint32_t>(k), ctx, error)) {
+    if (!EmitSingleInstAll(phase.insts[k], static_cast<uint32_t>(k), ctx, error)) {
       return false;
     }
   }

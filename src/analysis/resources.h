@@ -120,6 +120,7 @@ struct TgsmLayout {
 };
 
 struct IndexableTempLayout {
+  size_t phaseIdx = 0;
   uint32_t reg = 0;
   uint32_t count = 0;
   uint32_t components = 4;
@@ -146,7 +147,8 @@ struct ShaderLayout {
   const UavLayout* FindUav(uint32_t rangeId) const;
   const SamplerLayout* FindSampler(uint32_t rangeId) const;
   const TgsmLayout* FindTgsm(uint32_t reg) const;
-  const IndexableTempLayout* FindIndexableTemp(uint32_t reg) const;
+  const IndexableTempLayout* FindIndexableTemp(uint32_t reg,
+                                               size_t phaseIdx = 0) const;
 };
 
 std::string StructTypeNameForResource(bool isUav, uint32_t rangeId);

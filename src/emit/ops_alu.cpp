@@ -93,37 +93,6 @@ static ValueType MinPrecToValueType(dxbc::MinPrecision mp, ValueType fallback) {
   }
 }
 
-static std::string ReadDoublePairExpr(const dxbc::Operand& op, uint8_t pair,
-                                      uint32_t instIdx, uint32_t opIdx,
-                                      EmitContext& ctx) {
-  std::string expr;
-  if (op.type == dxbc::OperandType::Immediate64) {
-    const uint64_t bits = op.imm64[pair & 1u];
-    const uint32_t lo = static_cast<uint32_t>(bits & 0xFFFFFFFFull);
-    const uint32_t hi = static_cast<uint32_t>(bits >> 32);
-    expr = "asdouble(" + FormatUint32(lo) + ", " + FormatUint32(hi) + ")";
-  } else {
-    // Strip operand modifier before reading the two uint32 halves!
-    dxbc::Operand rawOp = op;
-    rawOp.modifier = dxbc::OperandModifier::None;
-    const auto lo = ReadOperandLane(rawOp, static_cast<uint8_t>(pair * 2u),
-                                    ValueType::Uint32, instIdx, opIdx, ctx);
-    const auto hi = ReadOperandLane(rawOp, static_cast<uint8_t>(pair * 2u + 1u),
-                                    ValueType::Uint32, instIdx, opIdx, ctx);
-    expr = "asdouble(" + lo.code + ", " + hi.code + ")";
-  }
-  switch (op.modifier) {
-    case dxbc::OperandModifier::Neg:
-      return "(-" + expr + ")";
-    case dxbc::OperandModifier::Abs:
-      return "abs(" + expr + ")";
-    case dxbc::OperandModifier::AbsNeg:
-      return "(-abs(" + expr + "))";
-    default:
-      return expr;
-  }
-}
-
 bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx) {
   using Op = dxbc::Opcode;
@@ -197,7 +166,7 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  dst.type == dxbc::OperandType::OutputStencilRef) {
         readType = ValueType::Uint32;
       } else if (dst.type == dxbc::OperandType::IndexableTemp) {
-        if (const auto* xt = ctx.layout.FindIndexableTemp(dst.Reg())) {
+        if (const auto* xt = ctx.layout.FindIndexableTemp(dst.Reg(), ctx.phaseIdx)) {
           readType = xt->storageType;
         }
       }
@@ -281,8 +250,21 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto a = ReadOperand(inst.operands[1], mask, fType, instIdx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, fType, instIdx, 2, ctx);
       const auto c = ReadOperand(inst.operands[3], mask, fType, instIdx, 3, ctx);
-      TypedExpr res{"mad(" + a.code + ", " + b.code + ", " + c.code + ")", fType, count, true, false, {}, false};
-      WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (fType == ValueType::Float32 &&
+          inst.operands[3].type == dxbc::OperandType::Temp &&
+          dst.type != dxbc::OperandType::Null) {
+        const std::string vt = VectorTypeName(fType, count);
+        ctx.Line("{ precise " + vt + " _m = mad(" + a.code + ", " + b.code +
+                 ", " + c.code + ");");
+        ctx.indent++;
+        WriteOperand(dst, {"_m", fType, count, true, false, {}, false},
+                     instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+        ctx.indent--;
+        ctx.Line("}");
+      } else {
+        TypedExpr res{"mad(" + a.code + ", " + b.code + ", " + c.code + ")", fType, count, true, false, {}, false};
+        WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     }
     case Op::Dp2:
@@ -316,11 +298,13 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::RoundZ:
       return EmitCall1(inst, instIdx, "trunc", fType, fType, ctx);
     case Op::DerivRtx:
+      return EmitCall1(inst, instIdx, ctx.shader.major < 5 ? "ddx" : "ddx_coarse", fType, fType, ctx);
     case Op::DerivRtxCoarse:
       return EmitCall1(inst, instIdx, "ddx_coarse", fType, fType, ctx);
     case Op::DerivRtxFine:
       return EmitCall1(inst, instIdx, "ddx_fine", fType, fType, ctx);
     case Op::DerivRty:
+      return EmitCall1(inst, instIdx, ctx.shader.major < 5 ? "ddy" : "ddy_coarse", fType, fType, ctx);
     case Op::DerivRtyCoarse:
       return EmitCall1(inst, instIdx, "ddy_coarse", fType, fType, ctx);
     case Op::DerivRtyFine:
@@ -704,65 +688,6 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       if (mask != 0xFu) expr += "." + MaskSuffix(mask);
       (void)acc;
       WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
-      return true;
-    }
-
-    case Op::DtoF: {
-      const auto& src = inst.operands[1];
-      std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Float32, count) + "(");
-      bool first = true;
-      uint8_t pair = 0;
-      for (uint8_t c = 0; c < 4; ++c) {
-        if ((mask & (1u << c)) == 0) continue;
-        if (!first) expr += ", ";
-        first = false;
-        const auto lo = ReadOperandLane(src, static_cast<uint8_t>(pair * 2u),
-                                        ValueType::Uint32, instIdx, 1, ctx);
-        const auto hi = ReadOperandLane(src, static_cast<uint8_t>(pair * 2u + 1u),
-                                        ValueType::Uint32, instIdx, 1, ctx);
-        expr += "(float)asdouble(" + lo.code + ", " + hi.code + ")";
-        ++pair;
-      }
-      if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, ValueType::Float32, count, true, false, {}, false},
-                   instIdx, 0, inst.saturate, inst.preciseMask, ctx);
-      return true;
-    }
-
-    case Op::DAdd:
-    case Op::DMul: {
-      const char* opStr = (inst.opcode == Op::DAdd) ? " + " : " * ";
-      const bool isPrecise = (inst.preciseMask != 0);
-      const std::string pfx = isPrecise ? "precise " : "";
-      const bool doLo = (mask & 0x3u) == 0x3u;
-      const bool doHi = (mask & 0xCu) == 0xCu;
-      const uint8_t pairs = static_cast<uint8_t>((doLo ? 1 : 0) + (doHi ? 1 : 0));
-      ctx.Line("{");
-      ctx.indent++;
-      uint8_t p = 0;
-      for (uint8_t slot = 0; slot < 2; ++slot) {
-        if ((slot == 0 && !doLo) || (slot == 1 && !doHi)) continue;
-        const std::string a = ReadDoublePairExpr(inst.operands[1], slot, instIdx, 1, ctx);
-        const std::string b = ReadDoublePairExpr(inst.operands[2], slot, instIdx, 2, ctx);
-        const std::string si = std::to_string(p);
-        ctx.Line(pfx + "double _dr" + si + " = " + a + opStr + b + ";");
-        ctx.Line(pfx + "uint _dl" + si + ", _dh" + si + "; asuint(_dr" + si + ", _dl" + si + ", _dh" + si + ");");
-        ++p;
-      }
-      if (pairs == 2) {
-        WriteOperand(dst, {"uint4(_dl0, _dh0, _dl1, _dh1)", ValueType::Uint32, 4, true, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
-      } else {
-        WriteOperand(dst, {"uint2(_dl0, _dh0)", ValueType::Uint32, 2, true, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
-      }
-      ctx.indent--;
-      ctx.Line("}");
-      return true;
-    }
-
-    case Op::DMov: {
-      const auto src = ReadOperand(inst.operands[1], mask, ValueType::Uint32,
-                                   instIdx, 1, ctx);
-      WriteOperand(dst, src, instIdx, 0, false, inst.preciseMask, ctx);
       return true;
     }
 

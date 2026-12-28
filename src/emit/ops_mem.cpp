@@ -285,10 +285,15 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
       } else if (isStatus) {
         ctx.Line("{ uint _ts = 0u;");
         ctx.indent++;
+        const uint8_t effCount = count > 0 ? count : 1u;
         const std::string expr =
-            name + ".Load" + LoadSuffix(count) + "(" + addr.code + ", _ts)";
-        WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                     instIdx, 0, false, inst.preciseMask, ctx);
+            name + ".Load" + LoadSuffix(effCount) + "(" + addr.code + ", _ts)";
+        if (dst.type == dxbc::OperandType::Null) {
+          ctx.Line(expr + ";");
+        } else {
+          WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
+                       instIdx, 0, false, inst.preciseMask, ctx);
+        }
         WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
                      instIdx, 1, false, inst.preciseMask, ctx);
         ctx.indent--;

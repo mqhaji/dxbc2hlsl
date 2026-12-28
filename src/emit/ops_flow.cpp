@@ -13,6 +13,10 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
 }
 
 void EmitReturnStmt(EmitContext& ctx) {
+  if (ctx.hullPhaseBreakOnRet) {
+    ctx.Line(ctx.hullPhaseIsLoop ? "continue;" : "break;");
+    return;
+  }
   ctx.Line((ctx.returnsStruct && !ctx.inSubroutine) ? "return o;" : "return;");
 }
 
@@ -99,6 +103,64 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::CallC:
       ctx.Line("if (" + FormatBoolCond(inst, instIdx, ctx) + ") sub_l" +
                std::to_string(inst.operands[1].Reg()) + "();");
+      return true;
+    case Op::InterfaceCall: {
+      const auto& op = inst.operands[0];
+      const uint32_t fpId = op.Reg();
+      const auto it = ctx.ifaceArraySizes.find(fpId);
+      const uint32_t arrSize = it != ctx.ifaceArraySizes.end() ? it->second : 1u;
+      if (arrSize <= 1u) {
+        ctx.Line("fp" + std::to_string(fpId) + ".m" +
+                 std::to_string(inst.funcIndex) + "();");
+      } else {
+        std::string idxCode = "0u";
+        if (op.indexDims >= 2) {
+          const auto& idx = op.indices[1];
+          if (idx.rep == dxbc::IndexRep::Imm32) {
+            idxCode = std::to_string(idx.imm) + "u";
+          } else {
+            const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
+            if (rel.type == dxbc::OperandType::Temp) {
+              const uint8_t lane = rel.SourceLane(0);
+              const StorageBank bank =
+                  ctx.PhaseTypes().GetRelUseBank(instIdx, 0, 1, lane);
+              TypedExpr te{TempName(rel.Reg(), bank) + "." + LaneChar(lane),
+                           BankToValueType(bank), 1, true, false, {}, false};
+              idxCode = Coerce(te, ValueType::Uint32, ctx).code;
+            } else {
+              idxCode =
+                  ReadOperandLane(rel, 0, ValueType::Uint32, instIdx, 0, ctx)
+                      .code;
+            }
+            if (idx.rep == dxbc::IndexRep::Imm32PlusRelative && idx.imm != 0) {
+              idxCode = "(" + idxCode + " + " + std::to_string(idx.imm) + "u)";
+            }
+          }
+        }
+        ctx.Line("fp" + std::to_string(fpId) + "[" + idxCode + "].m" +
+                 std::to_string(inst.funcIndex) + "();");
+      }
+      return true;
+    }
+    case Op::Emit:
+      EmitGsStreamEmit(0, ctx);
+      return true;
+    case Op::Cut:
+      EmitGsStreamCut(0, ctx);
+      return true;
+    case Op::EmitThenCut:
+      EmitGsStreamEmit(0, ctx);
+      EmitGsStreamCut(0, ctx);
+      return true;
+    case Op::EmitStream:
+      EmitGsStreamEmit(inst.operands[0].Reg(), ctx);
+      return true;
+    case Op::CutStream:
+      EmitGsStreamCut(inst.operands[0].Reg(), ctx);
+      return true;
+    case Op::EmitThenCutStream:
+      EmitGsStreamEmit(inst.operands[0].Reg(), ctx);
+      EmitGsStreamCut(inst.operands[0].Reg(), ctx);
       return true;
     case Op::Abort:
       ctx.Line("/* abort */");

@@ -258,12 +258,18 @@ SignatureLayout BuildSignatureLayout(
       if (el.semanticName == "SV_Coverage" ||
           el.semanticName == "SV_InnerCoverage" ||
           el.semanticName == "SV_SampleIndex" ||
-          el.semanticName == "SV_PrimitiveID") {
+          el.semanticName == "SV_PrimitiveID" ||
+          el.semanticName == "SV_ViewportArrayIndex" ||
+          el.semanticName == "SV_RenderTargetArrayIndex") {
         f.type = ValueType::Uint32;
         if (el.semanticName == "SV_Coverage") {
           f.sysVal = dxbc::SystemValue::Coverage;
         } else if (el.semanticName == "SV_InnerCoverage") {
           f.sysVal = dxbc::SystemValue::InnerCoverage;
+        } else if (el.semanticName == "SV_ViewportArrayIndex") {
+          f.sysVal = dxbc::SystemValue::ViewportArrayIndex;
+        } else if (el.semanticName == "SV_RenderTargetArrayIndex") {
+          f.sysVal = dxbc::SystemValue::RenderTargetArrayIndex;
         }
       }
       if (isPs) {
@@ -365,8 +371,62 @@ SignatureLayout BuildSignatureLayout(
     }
   }
 
-  // Patch constants (populated for M4 HS/DS)
-  (void)pcsg;
+  // Patch constants (for HS/DS PCSG/PSG1)
+  if (!pcsg.empty()) {
+    auto sorted = pcsg;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const auto& a, const auto& b) {
+                       if (a.reg != b.reg) return a.reg < b.reg;
+                       return LowestBit(a.mask) < LowestBit(b.mask);
+                     });
+    std::vector<dxbc::SignatureElement> userPatches;
+    for (const auto& el : sorted) {
+      if (el.systemValue == dxbc::SystemValue::Undefined &&
+          !el.semanticName.starts_with("SV_")) {
+        userPatches.push_back(el);
+      }
+    }
+    const auto sepPair = ComputeSeparateFields(userPatches);
+    std::set<size_t> sepPC = sepPair.first;
+    // SeparatePatchConstants: prevent user patch constants from packing into
+    // SV_TessFactor / SV_InsideTessFactor registers!
+    for (size_t i = 0; i < userPatches.size(); ++i) {
+      const auto& p = userPatches[i];
+      if (p.mask == 0xFu || (p.mask & 1u) == 0) continue;
+      bool sharesReg = false;
+      for (const auto& other : sorted) {
+        if (other.reg == p.reg &&
+            (other.semanticName != p.semanticName ||
+             other.semanticIndex != p.semanticIndex ||
+             other.mask != p.mask)) {
+          sharesReg = true;
+          break;
+        }
+      }
+      if (!sharesReg) sepPC.insert(i);
+    }
+
+    size_t userIdx = 0;
+    for (size_t i = 0; i < sorted.size(); ++i) {
+      const auto& el = sorted[i];
+      SigField f;
+      f.reg = el.reg;
+      f.stream = el.stream;
+      f.mask = el.mask;
+      f.firstLane = LowestBit(el.mask);
+      f.laneCount = PopCount4(el.mask);
+      f.sysVal = el.systemValue;
+      f.semantic = FormatSemantic(el);
+      f.type = ComponentTypeToValueType(el.componentType, el.minPrecision);
+      f.fieldName = "pc" + std::to_string(i);
+      if (el.systemValue == dxbc::SystemValue::Undefined &&
+          !el.semanticName.starts_with("SV_")) {
+        f.isArray1 = sepPC.count(userIdx) > 0;
+        ++userIdx;
+      }
+      layout.patchConstants.push_back(std::move(f));
+    }
+  }
   return layout;
 }
 

@@ -561,6 +561,23 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::Input: {
+      if (ctx.useRawRegArrays && op.indexDims == 2) {
+        const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
+        const std::string i1 = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
+        const uint32_t regImm =
+            op.indices[1].rep == dxbc::IndexRep::Imm32
+                ? static_cast<uint32_t>(op.indices[1].imm)
+                : 0u;
+        res.type = regImm < ctx.inputRegTypes.size() ? ctx.inputRegTypes[regImm]
+                                                     : ValueType::Float32;
+        res.code = "vicp[" + i0 + "][" + i1 + "]." + LaneChar(srcLane);
+        res = Coerce(res, expected, ctx);
+        if (op.modifier != dxbc::OperandModifier::None) {
+          res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
+          res.isAtomic = false;
+        }
+        return res;
+      }
       if (const auto* f = ctx.sigs.FindInput(op.Reg(), srcLane)) {
         res.type = f->type;
         res.code = ReadSigFieldLane(*f, srcLane, false);
@@ -582,7 +599,88 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       }
       return res;
     }
+    case dxbc::OperandType::InputControlPoint: {
+      const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
+      const std::string i1 = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
+      const uint32_t regImm =
+          op.indices[1].rep == dxbc::IndexRep::Imm32
+              ? static_cast<uint32_t>(op.indices[1].imm)
+              : 0u;
+      res.type = regImm < ctx.inputRegTypes.size() ? ctx.inputRegTypes[regImm]
+                                                   : ValueType::Float32;
+      res.code = "vicp[" + i0 + "][" + i1 + "]." + LaneChar(srcLane);
+      res = Coerce(res, expected, ctx);
+      if (op.modifier != dxbc::OperandModifier::None) {
+        res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
+        res.isAtomic = false;
+      }
+      return res;
+    }
+    case dxbc::OperandType::OutputControlPoint: {
+      const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
+      const std::string i1 = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
+      const uint32_t regImm =
+          op.indices[1].rep == dxbc::IndexRep::Imm32
+              ? static_cast<uint32_t>(op.indices[1].imm)
+              : 0u;
+      res.type = regImm < ctx.outputRegTypes.size() ? ctx.outputRegTypes[regImm]
+                                                    : ValueType::Float32;
+      res.code = "vocp[" + i0 + "][" + i1 + "]." + LaneChar(srcLane);
+      res = Coerce(res, expected, ctx);
+      if (op.modifier != dxbc::OperandModifier::None) {
+        res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
+        res.isAtomic = false;
+      }
+      return res;
+    }
+    case dxbc::OperandType::InputPatchConstant: {
+      const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
+      const uint32_t regImm =
+          op.indices[0].rep == dxbc::IndexRep::Imm32
+              ? static_cast<uint32_t>(op.indices[0].imm)
+              : 0u;
+      res.type = regImm < ctx.patchRegTypes.size() ? ctx.patchRegTypes[regImm]
+                                                   : ValueType::Float32;
+      const char* arrName = ctx.inHullPatchFunc ? "oPC" : "vpc";
+      res.code = std::string(arrName) + "[" + i0 + "]." + LaneChar(srcLane);
+      res = Coerce(res, expected, ctx);
+      if (op.modifier != dxbc::OperandModifier::None) {
+        res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
+        res.isAtomic = false;
+      }
+      return res;
+    }
+    case dxbc::OperandType::InputDomainPoint: {
+      res.type = ValueType::Float32;
+      res.code = std::string("vDomain.") + LaneChar(srcLane);
+      res = Coerce(res, expected, ctx);
+      if (op.modifier != dxbc::OperandModifier::None) {
+        res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
+        res.isAtomic = false;
+      }
+      return res;
+    }
+    case dxbc::OperandType::ThisPointer: {
+      res.type = ValueType::Uint32;
+      res.code = "0u";
+      return Coerce(res, expected, ctx);
+    }
     case dxbc::OperandType::Output: {
+      if (ctx.useRawRegArrays) {
+        const uint32_t reg = op.Reg();
+        const char* arrName = ctx.inHullPatchFunc ? "oPC" : "oRaw";
+        const auto& tbl =
+            ctx.inHullPatchFunc ? ctx.patchRegTypes : ctx.outputRegTypes;
+        res.type = reg < tbl.size() ? tbl[reg] : ValueType::Float32;
+        res.code = std::string(arrName) + "[" + std::to_string(reg) + "]." +
+                   LaneChar(srcLane);
+        res = Coerce(res, expected, ctx);
+        if (op.modifier != dxbc::OperandModifier::None) {
+          res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
+          res.isAtomic = false;
+        }
+        return res;
+      }
       if (const auto* f = ctx.sigs.FindOutput(op.Reg(), srcLane)) {
         res.type = f->type;
         res.code = ReadSigFieldLane(*f, srcLane, ctx.returnsStruct);
@@ -604,7 +702,10 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
       const std::string rowIdx = ReadCBufferIndex(op, idxDim, instIdx, opIdx, ctx);
       res.type = ValueType::Float32;
-      if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
+      if (ctx.inInterfaceBody && op.indexDims >= 2 &&
+          op.indices[0].rep != dxbc::IndexRep::Imm32) {
+        res.code = "_this_cb[" + rowIdx + "]." + LaneChar(srcLane);
+      } else if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
         res.code = FormatResourceAccess(cbName, op, cb->lowerBound, cb->upperBound,
                                         instIdx, opIdx, ctx) +
                    ".d[" + rowIdx + "]." + LaneChar(srcLane);
@@ -630,7 +731,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::IndexableTemp: {
-      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg());
+      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
       const std::string rowIdx = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
       res.type = xt ? xt->storageType : ValueType::Float32;
       res.code = "x" + std::to_string(op.Reg()) + "[" + rowIdx + "]";
@@ -758,7 +859,10 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       const std::string cbName = cb ? cb->name : ("cb" + std::to_string(rangeId));
       const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
       const std::string rowIdx = ReadCBufferIndex(op, idxDim, instIdx, opIdx, ctx);
-      if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
+      if (ctx.inInterfaceBody && op.indexDims >= 2 &&
+          op.indices[0].rep != dxbc::IndexRep::Imm32) {
+        base = "_this_cb[" + rowIdx + "]";
+      } else if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
         base = FormatResourceAccess(cbName, op, cb->lowerBound, cb->upperBound,
                                     instIdx, opIdx, ctx) +
                ".d[" + rowIdx + "]";
@@ -769,7 +873,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       base = "icb[" + ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx) + "]";
       baseType = ctx.layout.icbStorageType;
     } else {
-      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg());
+      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
       base = "x" + std::to_string(op.Reg()) + "[" +
              ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx) + "]";
       baseType = xt ? xt->storageType : ValueType::Float32;
@@ -777,7 +881,7 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     std::string swiz;
     bool isScalarXt = false;
     if (op.type == dxbc::OperandType::IndexableTemp) {
-      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg());
+      const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
       isScalarXt = xt && xt->components == 1;
     }
     for (uint8_t c = 0; c < 4; ++c) {
@@ -972,6 +1076,27 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
       return;
     }
     case dxbc::OperandType::Output: {
+      if (ctx.useRawRegArrays) {
+        const std::string idxCode =
+            dst.indexDims > 0 ? ReadCBufferIndex(dst, 0u, instIdx, dstSlot, ctx)
+                              : std::to_string(dst.Reg());
+        const uint32_t reg =
+            (dst.indexDims > 0 && dst.indices[0].rep == dxbc::IndexRep::Imm32)
+                ? static_cast<uint32_t>(dst.indices[0].imm)
+                : 0u;
+        const char* arrName = ctx.inHullPatchFunc ? "oPC" : "oRaw";
+        const auto& tbl =
+            ctx.inHullPatchFunc ? ctx.patchRegTypes : ctx.outputRegTypes;
+        const ValueType targetType =
+            reg < tbl.size() ? tbl[reg] : ValueType::Float32;
+        const bool safeBits = (targetType == ValueType::Float32 &&
+                               (rhs.type == ValueType::Uint32 ||
+                                rhs.type == ValueType::Sint32));
+        const auto val = Coerce(rhs, targetType, ctx, safeBits);
+        ctx.Line(std::string(arrName) + "[" + idxCode + "]." +
+                 MaskSuffix(dst.writeMask) + " = " + val.code + ";");
+        return;
+      }
       const uint8_t mask = dst.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(mask);
       if (count == 0) return;
@@ -1034,7 +1159,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
       return;
     }
     case dxbc::OperandType::IndexableTemp: {
-      const auto* xt = ctx.layout.FindIndexableTemp(dst.Reg());
+      const auto* xt = ctx.layout.FindIndexableTemp(dst.Reg(), ctx.phaseIdx);
       const ValueType targetType = xt ? xt->storageType : ValueType::Float32;
       const std::string rowIdx = ReadCBufferIndex(dst, 1u, instIdx, dstSlot, ctx);
       const bool safeBits = (targetType == ValueType::Float32 &&

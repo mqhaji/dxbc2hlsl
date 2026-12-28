@@ -11,6 +11,7 @@ add_library(dxbc2hlsl_lib STATIC
     src/dxbc2hlsl.cpp
     src/dxbc/container.cpp
     src/dxbc/rdef.cpp
+    src/dxbc/ifce.cpp
     src/dxbc/decoder.cpp
     src/analysis/resources.cpp
     src/analysis/signatures.cpp
@@ -18,9 +19,12 @@ add_library(dxbc2hlsl_lib STATIC
     src/emit/writer.cpp
     src/emit/decls.cpp
     src/emit/ops_alu.cpp
+    src/emit/ops_double.cpp
     src/emit/ops_flow.cpp
     src/emit/ops_tex.cpp
     src/emit/ops_mem.cpp
+    src/emit/stages_gs_tess.cpp
+    src/emit/ifce_emit.cpp
     src/emit/emitter.cpp
 )
 target_include_directories(dxbc2hlsl_lib

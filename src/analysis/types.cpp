@@ -301,8 +301,39 @@ OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
     case Op::DDiv:
     case Op::DRcp:
     case Op::DFma:
+    case Op::DMov:
+    case Op::UtoD:
       h.defFlags = kU;
       h.useFlags = kU;
+      break;
+    case Op::FtoD:
+      h.defFlags = kU;
+      h.useFlags = kF;
+      break;
+    case Op::ItoD:
+      h.defFlags = kU;
+      h.useFlags = kS;
+      break;
+    case Op::DtoI:
+      h.defFlags = kS;
+      h.useFlags = kU;
+      break;
+    case Op::DtoU:
+      h.defFlags = kU;
+      h.useFlags = kU;
+      break;
+    case Op::DMovC:
+      h.defFlags = kU;
+      h.useFlags = kU;
+      h.isMovC = true;
+      break;
+    case Op::DEq:
+    case Op::DGe:
+    case Op::DLt:
+    case Op::DNe:
+      h.defFlags = kB;
+      h.useFlags = kU;
+      h.isCmp = true;
       break;
     case Op::Mov:
       h.isCopy = true;
@@ -396,10 +427,6 @@ OpTypeHints ClassifyOpcode(dxbc::Opcode op) {
       break;
     case Op::DtoF:
       h.defFlags = kF;
-      h.useFlags = kU;
-      break;
-    case Op::DMov:
-      h.defFlags = kU;
       h.useFlags = kU;
       break;
     case Op::LdStructured:
@@ -717,6 +744,7 @@ ValueType ExpectedInputOrOutputType(const dxbc::Operand& op,
     case dxbc::OperandType::InputForkInstanceId:
     case dxbc::OperandType::InputJoinInstanceId:
     case dxbc::OperandType::InnerCoverage:
+    case dxbc::OperandType::ThisPointer:
     case dxbc::OperandType::OutputCoverageMask:
     case dxbc::OperandType::OutputStencilRef:
       return ValueType::Uint32;
@@ -780,10 +808,20 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   const uint32_t n = static_cast<uint32_t>(phase.insts.size());
   if (n == 0 || tempCount == 0) return info;
 
-  for (const auto& inst : phase.insts) {
-    if (inst.opcode == dxbc::Opcode::Label) {
+  for (const auto& decl : phase.decls) {
+    if (decl.opcode == dxbc::Opcode::DclInterface ||
+        decl.opcode == dxbc::Opcode::DclFunctionBody) {
       info.hasSubroutines = true;
       break;
+    }
+  }
+  if (!info.hasSubroutines) {
+    for (const auto& inst : phase.insts) {
+      if (inst.opcode == dxbc::Opcode::Label ||
+          inst.opcode == dxbc::Opcode::InterfaceCall) {
+        info.hasSubroutines = true;
+        break;
+      }
     }
   }
 
@@ -968,7 +1006,12 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
                    inst.opcode == dxbc::Opcode::DMax ||
                    inst.opcode == dxbc::Opcode::DDiv ||
                    inst.opcode == dxbc::Opcode::DRcp ||
-                   inst.opcode == dxbc::Opcode::DFma) {
+                   inst.opcode == dxbc::Opcode::DFma ||
+                   inst.opcode == dxbc::Opcode::DMov ||
+                   inst.opcode == dxbc::Opcode::DMovC ||
+                   inst.opcode == dxbc::Opcode::FtoD ||
+                   inst.opcode == dxbc::Opcode::ItoD ||
+                   inst.opcode == dxbc::Opcode::UtoD) {
           dr.hasRawBits = true;
         } else if (hints.defFlags == kU || hints.defFlags == kS) {
           dr.hasRawBits = true;
@@ -1135,6 +1178,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           case Op::DDiv: case Op::DRcp: case Op::DFma:
           case Op::DEq: case Op::DGe: case Op::DLt: case Op::DNe:
           case Op::DMovC: case Op::DtoI: case Op::DtoU:
+          case Op::FtoD: case Op::ItoD: case Op::UtoD:
             return true;
           default:
             return false;
@@ -1379,7 +1423,8 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
       if (!u.boolOnlyUse || u.reachingDefs.size() != 1) continue;
       const uint32_t did = u.reachingDefs[0];
       const auto& dr = defs[did];
-      if (!dr.isCmp || dr.useCount != 1) continue;
+      if (!dr.isCmp || dr.useCount != 1 ||
+          !IsComparisonOpcode(phase.insts[dr.instIdx].opcode)) continue;
       if (webBank[uf.Find(did)] != StorageBank::Bool) continue;
       if (dr.instIdx < blocks[b].start || dr.instIdx >= u.instIdx) continue;
       // Only fuse single-lane comparison defs so we don't drop other lanes.

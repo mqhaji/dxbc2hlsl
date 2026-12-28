@@ -195,7 +195,8 @@ void AnalyzeIcbAndIndexableTemps(const dxbc::DecodedShader& shader,
     }
   }
 
-  for (const auto& phase : shader.phases) {
+  for (size_t pIdx = 0; pIdx < shader.phases.size(); ++pIdx) {
+    const auto& phase = shader.phases[pIdx];
     for (const auto& inst : phase.insts) {
       for (uint32_t i = 0; i < inst.numOperands; ++i) {
         const auto& op = inst.operands[i];
@@ -207,7 +208,7 @@ void AnalyzeIcbAndIndexableTemps(const dxbc::DecodedShader& shader,
         if (op.type == dxbc::OperandType::IndexableTemp) {
           const uint32_t reg = op.Reg();
           for (auto& xt : layout.indexableTemps) {
-            if (xt.reg != reg) continue;
+            if (xt.reg != reg || xt.phaseIdx != pIdx) continue;
             if (i == 0 && IsIntegerOpcodeDef(inst.opcode)) {
               xt.storageType = ValueType::Uint32;
             } else if (i == 0 && inst.opcode == dxbc::Opcode::Mov &&
@@ -676,7 +677,11 @@ const TgsmLayout* ShaderLayout::FindTgsm(uint32_t reg) const {
   }
   return nullptr;
 }
-const IndexableTempLayout* ShaderLayout::FindIndexableTemp(uint32_t reg) const {
+const IndexableTempLayout* ShaderLayout::FindIndexableTemp(
+    uint32_t reg, size_t phaseIdx) const {
+  for (const auto& x : indexableTemps) {
+    if (x.reg == reg && x.phaseIdx == phaseIdx) return &x;
+  }
   for (const auto& x : indexableTemps) {
     if (x.reg == reg) return &x;
   }
@@ -701,7 +706,8 @@ ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
   ShaderLayout layout;
   const bool isSm51 = shader.IsSm51();
 
-  for (const auto& phase : shader.phases) {
+  for (size_t pIdx = 0; pIdx < shader.phases.size(); ++pIdx) {
+    const auto& phase = shader.phases[pIdx];
     for (const auto& decl : phase.decls) {
       switch (decl.opcode) {
         case dxbc::Opcode::DclConstantBuffer: {
@@ -849,6 +855,7 @@ ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
         }
         case dxbc::Opcode::DclIndexableTemp: {
           IndexableTempLayout x;
+          x.phaseIdx = pIdx;
           x.reg = decl.indexableTempReg;
           x.count = decl.indexableTempCount;
           x.components = decl.indexableTempComponents ? decl.indexableTempComponents : 4u;

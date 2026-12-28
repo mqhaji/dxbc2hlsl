@@ -4,6 +4,7 @@
 #include "analysis/signatures.h"
 #include "analysis/types.h"
 #include "dxbc/decoder.h"
+#include "dxbc/ifce.h"
 #include "dxbc2hlsl/dxbc2hlsl.h"
 
 #include <string>
@@ -14,7 +15,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
               const analysis::ShaderLayout& layout,
               const analysis::SignatureLayout& sigs,
               const analysis::ShaderTypeAnalysis& types,
-              const Options& options, std::string& outHlsl,
-              std::string& error);
+              const dxbc::IfceInfo& ifce, const Options& options,
+              std::string& outHlsl, std::string& error);
 
 }  // namespace dxbc2hlsl::emit

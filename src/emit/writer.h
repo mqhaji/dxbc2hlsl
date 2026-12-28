@@ -4,6 +4,7 @@
 #include "analysis/signatures.h"
 #include "analysis/types.h"
 #include "dxbc/decoder.h"
+#include "dxbc/ifce.h"
 
 #include <cstdint>
 #include <string>
@@ -48,6 +49,19 @@ struct EmitContext {
   bool isMainEntry = true;
   bool inSubroutine = false;
   bool hasSubroutines = false;
+
+  // Stage-specific flags (GS / HS / DS / IFCE)
+  bool useRawRegArrays = false;
+  bool inHullPatchFunc = false;
+  bool hullPhaseBreakOnRet = false;
+  bool hullPhaseIsLoop = false;
+  bool inInterfaceBody = false;
+  std::vector<ValueType> inputRegTypes;
+  std::vector<ValueType> outputRegTypes;
+  std::vector<ValueType> patchRegTypes;
+  const dxbc::IfceInfo* ifce = nullptr;
+  std::unordered_map<uint32_t, uint32_t> ifaceArraySizes;
+  std::string gsStreamPackFn;  // callback-free inline helper flag via gsEmitStream
 
   std::string Indent() const;
   void Line(std::string_view text);
@@ -107,13 +121,32 @@ void WriteOperandVectorSplitSafe(const dxbc::Operand& dst,
 
 // Instruction emitters (declared here, defined in ops_*.cpp)
 void EmitDecls(EmitContext& ctx, std::string& out);
+void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out);
 bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx);
+bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t instIdx,
+                    EmitContext& ctx);
 bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
                   EmitContext& ctx);
 bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx);
 bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  EmitContext& ctx);
+bool EmitSingleInstAll(const dxbc::Instruction& inst, uint32_t instIdx,
+                       EmitContext& ctx, std::string& error);
+
+// Stage-specific & IFCE emitters
+bool EmitGeometryShader(EmitContext& ctx, std::string& outHlsl,
+                        std::string& error);
+bool EmitDomainShader(EmitContext& ctx, std::string& outHlsl,
+                      std::string& error);
+bool EmitHullShader(EmitContext& ctx, std::string& outHlsl,
+                    std::string& error);
+bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
+                         std::string& error);
+void EmitGsStreamEmit(uint32_t streamIdx, EmitContext& ctx);
+void EmitGsStreamCut(uint32_t streamIdx, EmitContext& ctx);
+void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
+                   const char* indentStr);
 
 }  // namespace dxbc2hlsl::emit

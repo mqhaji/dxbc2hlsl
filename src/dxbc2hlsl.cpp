@@ -5,6 +5,7 @@
 #include "analysis/types.h"
 #include "dxbc/container.h"
 #include "dxbc/decoder.h"
+#include "dxbc/ifce.h"
 #include "dxbc/rdef.h"
 #include "emit/emitter.h"
 
@@ -50,11 +51,20 @@ Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
     return result;
   }
 
+  dxbc::IfceInfo ifce;
+  if (!container.ifce.empty()) {
+    std::string ifceErr;
+    if (!dxbc::ParseIfce(container.ifce, ifce, ifceErr)) {
+      result.warnings.push_back("IFCE parse warning: " + ifceErr);
+      ifce = {};
+    }
+  }
+
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
   const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, pcsg);
   const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
 
-  if (!emit::EmitHlsl(shader, layout, sigs, types, options, result.hlsl,
+  if (!emit::EmitHlsl(shader, layout, sigs, types, ifce, options, result.hlsl,
                       result.error)) {
     return result;
   }

@@ -5,6 +5,7 @@
 #include "analysis/types.h"
 #include "dxbc/container.h"
 #include "dxbc/decoder.h"
+#include "dxbc/ifce.h"
 #include "dxbc/rdef.h"
 #include "emit/writer.h"
 
@@ -323,6 +324,42 @@ void TestSm51ResourceAccessAndMin16() {
   CHECK(acc == "texArr[NonUniformResourceIndex(2u)]");
 }
 
+void TestSeparatePatchConstantsAndDoubleCmp() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Domain;
+  shader.major = 5;
+  shader.minor = 0;
+
+  std::vector<dxbc::SignatureElement> pcsg;
+  dxbc::SignatureElement e0;
+  e0.semanticName = "SV_TessFactor";
+  e0.semanticIndex = 0;
+  e0.systemValue = dxbc::SystemValue::FinalTriEdgeTessFactor;
+  e0.componentType = dxbc::RegisterComponentType::Float32;
+  e0.reg = 0;
+  e0.mask = 1;
+  pcsg.push_back(e0);
+
+  dxbc::SignatureElement u0;
+  u0.semanticName = "EXTRA";
+  u0.semanticIndex = 0;
+  u0.systemValue = dxbc::SystemValue::Undefined;
+  u0.componentType = dxbc::RegisterComponentType::Float32;
+  u0.reg = 4;
+  u0.mask = 1;
+  pcsg.push_back(u0);
+
+  const auto sigs = analysis::BuildSignatureLayout(shader, {}, {}, pcsg);
+  CHECK(sigs.patchConstants.size() == 2);
+  CHECK(sigs.patchConstants[1].isArray1);  // separated so it won't pack into reg 0!
+
+  // Verify empty IFCE parses cleanly
+  dxbc::IfceInfo ifce;
+  std::string err;
+  CHECK(dxbc::ParseIfce({}, ifce, err));
+}
+
 }  // namespace
 
 int main() {
@@ -333,6 +370,7 @@ int main() {
   TestDoubleStructSizing();
   TestAtomicUavAndTgsmLayout();
   TestSm51ResourceAccessAndMin16();
+  TestSeparatePatchConstantsAndDoubleCmp();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;
