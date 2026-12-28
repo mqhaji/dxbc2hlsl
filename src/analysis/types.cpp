@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Musa Haji
 
+#include "analysis/collapse_internal.h"
 #include "analysis/types_internal.h"
 
 #include <algorithm>
@@ -600,6 +601,52 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           info.use_bank[UseSlotIdx(u.inst_idx, u.op_idx, u.lane)] = bank;
         }
       }
+
+      // Promote Uint32 webs whose every non-skipped def is an ANY_CMP/ALL_CMP
+      // sink and whose every live use is a bool-only use to StorageBank::BOOL.
+      std::vector<uint8_t> any_has_def(defs.size(), 0);
+      std::vector<uint8_t> any_all_collapse(defs.size(), 1);
+      std::vector<uint8_t> any_all_bool_use(defs.size(), 1);
+      for (uint32_t d = 0; d < defs.size(); ++d) {
+        if (info.fused_def_skip[defs[d].inst_idx]) continue;
+        const uint32_t root = uf.Find(d);
+        if (web_bank[root] != StorageBank::UINT32) continue;
+        any_has_def[root] = 1;
+        const auto cit = info.collapsed_ops.find(defs[d].inst_idx);
+        if (cit == info.collapsed_ops.end() || (cit->second.kind != CollapseKind::ANY_CMP && cit->second.kind != CollapseKind::ALL_CMP)) {
+          any_all_collapse[root] = 0;
+        }
+      }
+      for (const auto& u : uses) {
+        if (u.reaching_defs.empty()) continue;
+        if (info.fused_def_skip[u.inst_idx] && u.inst_idx < collapse_claimed.size() && collapse_claimed[u.inst_idx]) {
+          continue;
+        }
+        const uint32_t root = uf.Find(u.reaching_defs[0]);
+        if (!any_has_def[root]) continue;
+        if (u.is_rel_index || !u.bool_only_use) {
+          any_all_bool_use[root] = 0;
+        }
+      }
+      bool promoted_any_bool = false;
+      for (uint32_t r = 0; r < defs.size(); ++r) {
+        if (any_has_def[r] && any_all_collapse[r] && any_all_bool_use[r]) {
+          web_bank[r] = StorageBank::BOOL;
+          promoted_any_bool = true;
+        }
+      }
+      if (promoted_any_bool) {
+        for (uint32_t d = 0; d < defs.size(); ++d) {
+          const StorageBank bank = web_bank[uf.Find(d)];
+          info.def_bank[DefSlotIdx(defs[d].inst_idx, defs[d].dst_slot,
+                                   defs[d].lane)] = bank;
+        }
+        for (const auto& u : uses) {
+          if (u.is_rel_index || u.reaching_defs.empty()) continue;
+          const StorageBank bank = web_bank[uf.Find(u.reaching_defs[0])];
+          info.use_bank[UseSlotIdx(u.inst_idx, u.op_idx, u.lane)] = bank;
+        }
+      }
     }
 
     std::vector<FusionDefInfo> f_defs;
@@ -621,7 +668,55 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     for (auto& fd : f_defs) {
       if (collapse_claimed[fd.inst_idx]) fd.use_count = 0;
     }
-    RunFusionPass(shader, phase, f_defs, f_uses, mode, info);
+    RunFusionPass(shader, phase, layout, sigs, f_defs, f_uses, mode, info);
+
+    // Fuse single-use ANY_CMP / ALL_CMP collapse sinks into bool-only consumers
+    // (e.g. `if (any(r0.xy < 0.0)) discard;`).
+    if (mode == Mode::READABLE && !info.collapsed_ops.empty()) {
+      for (const auto& u : uses) {
+        if (u.is_rel_index || !u.bool_only_use || u.reaching_defs.size() != 1) continue;
+        if (collapse_claimed[u.inst_idx]) continue;
+        const auto& dr = defs[u.reaching_defs[0]];
+        const uint32_t sink_idx = dr.inst_idx;
+        if (dr.use_count != 1 || dr.block_idx != u.block_idx || sink_idx >= u.inst_idx) {
+          continue;
+        }
+        if (info.fused_def_skip[sink_idx]) continue;
+        if (web_bank[uf.Find(u.reaching_defs[0])] != StorageBank::BOOL) continue;
+        const auto cit = info.collapsed_ops.find(sink_idx);
+        if (cit == info.collapsed_ops.end()) continue;
+        const auto& cop = cit->second;
+        if (cop.kind != CollapseKind::ANY_CMP && cop.kind != CollapseKind::ALL_CMP) {
+          continue;
+        }
+        const uint32_t cmp_idx = cop.args[0].inst_idx;
+        const auto& cmp_i = phase.insts[cmp_idx];
+        bool barrier = false;
+        for (uint32_t k = cmp_idx + 1; k < u.inst_idx; ++k) {
+          const auto op = phase.insts[k].opcode;
+          if (op == dxbc::Opcode::DISCARD || op == dxbc::Opcode::SYNC || op == dxbc::Opcode::INTERFACE_CALL) {
+            barrier = true;
+            break;
+          }
+        }
+        if (barrier) continue;
+        uint32_t skip[7] = {};
+        uint8_t skip_n = 0;
+        for (uint8_t k = 0; k < cop.consumed_count && skip_n < 6; ++k) {
+          skip[skip_n++] = cop.consumed_insts[k];
+        }
+        skip[skip_n++] = sink_idx;
+        if (HasClobberBetween(phase, cmp_idx, u.inst_idx, cmp_i, 1, skip, skip_n,
+                              &shader.relative_operands)
+            || HasClobberBetween(phase, cmp_idx, u.inst_idx, cmp_i, 2, skip,
+                                 skip_n, &shader.relative_operands)) {
+          continue;
+        }
+        info.fused_def_skip[sink_idx] = 1;
+        info.inst_has_fused_use[u.inst_idx] = 1;
+        info.fused_use_to_def[FuseKey(u.inst_idx, u.op_idx, u.lane)] = sink_idx;
+      }
+    }
   }
 
   std::vector<uint64_t> collapse_arg_keys;
@@ -646,7 +741,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   }
   for (const auto& u : uses) {
     if (!u.is_rel_index && info.GetFusedDefInst(u.inst_idx, u.op_idx, u.lane) >= 0) continue;
-    if (info.fused_def_skip[u.inst_idx] && u.inst_idx < collapse_claimed.size() && collapse_claimed[u.inst_idx]) {
+    if (u.inst_idx < collapse_claimed.size() && collapse_claimed[u.inst_idx]) {
       const uint64_t arg_key =
           (static_cast<uint64_t>(u.inst_idx) << 8) | u.op_idx;
       if (!std::binary_search(collapse_arg_keys.begin(), collapse_arg_keys.end(),

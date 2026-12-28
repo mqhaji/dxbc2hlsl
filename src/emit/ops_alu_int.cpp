@@ -5,6 +5,22 @@
 
 namespace dxbc2hlsl::emit {
 
+namespace {
+
+bool IsUniformImmBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
+  if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0 && op.imm32[op.SourceLane(c)] != bits) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                     EmitContext& ctx) {
   using Op = dxbc::Opcode;
@@ -51,16 +67,52 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
     case Op::AND:
+      if (ctx.mode == Mode::READABLE && u_type == ValueType::UINT32) {
+        if (IsUniformImmBits(inst.operands[2], mask, 0xFFFFFFFFu)) {
+          WriteOperand(dst, ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+        if (IsUniformImmBits(inst.operands[1], mask, 0xFFFFFFFFu)) {
+          WriteOperand(dst, ReadOperand(inst.operands[2], mask, u_type, inst_idx, 2, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "&=", "&", u_type, ctx)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "&", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
     case Op::OR:
+      if (ctx.mode == Mode::READABLE && u_type == ValueType::UINT32) {
+        if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
+          WriteOperand(dst, ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+        if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
+          WriteOperand(dst, ReadOperand(inst.operands[2], mask, u_type, inst_idx, 2, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "|=", "|", u_type, ctx)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "|", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
     case Op::XOR:
+      if (ctx.mode == Mode::READABLE && u_type == ValueType::UINT32) {
+        if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
+          WriteOperand(dst, ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+        if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
+          WriteOperand(dst, ReadOperand(inst.operands[2], mask, u_type, inst_idx, 2, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "^=", "^", u_type, ctx)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "^", u_type, ctx), u_type, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }

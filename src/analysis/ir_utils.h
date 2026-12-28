@@ -30,6 +30,10 @@ inline uint64_t RelUseKey(uint32_t inst_idx, uint32_t op_idx, uint32_t dim,
   return (static_cast<uint64_t>(inst_idx) << 10) | (static_cast<uint64_t>(op_idx & 0xFu) << 6) | (static_cast<uint64_t>(dim & 3u) << 2) | static_cast<uint64_t>(lane & 3u);
 }
 
+inline uint8_t MaskLaneCount(uint8_t mask) {
+  return static_cast<uint8_t>(((mask >> 0) & 1u) + ((mask >> 1) & 1u) + ((mask >> 2) & 1u) + ((mask >> 3) & 1u));
+}
+
 inline uint32_t SingleMaskLane(uint8_t mask, uint8_t& out_lane) {
   uint32_t cnt = 0;
   for (uint8_t c = 0; c < 4; ++c) {

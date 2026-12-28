@@ -156,8 +156,19 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
                           ValueType expected, uint32_t inst_idx, uint32_t op_idx,
                           EmitContext& ctx);
 
-TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx);
+TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
+                          uint8_t lane_override = 0xFF);
+TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
+                                ValueType expected, EmitContext& ctx);
 TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx);
+TypedExpr FormatCollapsedAnyAllCmp(uint32_t inst_idx, EmitContext& ctx);
+dxbc::OperandModifier EffectiveOperandModifier(const dxbc::Instruction& inst,
+                                               uint32_t inst_idx,
+                                               uint32_t op_idx, uint8_t mask,
+                                               const EmitContext& ctx);
+bool IsEffectiveSplattedScalar(const dxbc::Instruction& inst, uint32_t inst_idx,
+                               uint32_t op_idx, uint8_t mask,
+                               const EmitContext& ctx, uint8_t& out_lane);
 
 void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs,
                   uint32_t inst_idx, uint32_t dst_slot, bool saturate,

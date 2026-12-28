@@ -224,7 +224,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
       const auto& pt = ctx.PhaseTypes();
       const int32_t fused_def = pt.GetFusedDefInst(inst_idx, op_idx, src_lane);
       if (fused_def >= 0) {
-        res = FormatFusedExpr(static_cast<uint32_t>(fused_def), ctx);
+        res = FormatFusedExpr(static_cast<uint32_t>(fused_def), ctx, src_lane);
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::NONE) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.is_atomic);
@@ -575,6 +575,8 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
 
     bool same_bank = true;
     bool any_fused = false;
+    bool all_same_fused_vec = true;
+    int32_t common_def = -1;
     StorageBank first_bank = StorageBank::FLOAT32;
     bool first = true;
     char swiz_buf[5] = {};
@@ -582,7 +584,16 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
     for (uint8_t c = 0; c < 4; ++c) {
       if ((dst_mask & (1u << c)) == 0) continue;
       const uint8_t sl = op.SourceLane(c);
-      if (pt.GetFusedDefInst(inst_idx, op_idx, sl) >= 0) any_fused = true;
+      const int32_t fd = pt.GetFusedDefInst(inst_idx, op_idx, sl);
+      if (fd >= 0) {
+        any_fused = true;
+        if (sl != c || (common_def >= 0 && fd != common_def)) {
+          all_same_fused_vec = false;
+        }
+        common_def = fd;
+      } else {
+        all_same_fused_vec = false;
+      }
       const StorageBank b = pt.GetUseBank(inst_idx, op_idx, sl);
       if (first) {
         first_bank = b;
@@ -591,6 +602,19 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
         same_bank = false;
       }
       swiz_buf[swiz_len++] = LaneChar(sl);
+    }
+    if (any_fused && all_same_fused_vec && common_def >= 0) {
+      const auto& def_inst = ctx.shader.phases[ctx.phase_idx].insts[common_def];
+      if ((def_inst.operands[0].write_mask & 0xFu) == dst_mask) {
+        TypedExpr res = FormatFusedVectorExpr(static_cast<uint32_t>(common_def),
+                                              dst_mask, expected, ctx);
+        res = Coerce(res, expected, ctx);
+        if (op.modifier != dxbc::OperandModifier::NONE) {
+          res.code = ApplyModifier(res.code, op.modifier, res.type, res.is_atomic);
+          res.is_atomic = (op.modifier == dxbc::OperandModifier::ABS);
+        }
+        return res;
+      }
     }
     if (same_bank && !any_fused) {
       const std::string_view swiz(swiz_buf, swiz_len);

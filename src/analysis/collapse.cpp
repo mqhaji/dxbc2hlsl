@@ -351,6 +351,7 @@ void RunCollapsePass(const dxbc::DecodedShader& shader,
     if (TryMatchFaceforward(ctx, idx, mask)) continue;
     if (TryMatchStep(ctx, idx, mask)) continue;
     if (TryMatchMaskSelectZero(ctx, idx, mask)) continue;
+    if (TryMatchAnyAllCmp(ctx, idx, mask)) continue;
     TryMatchSaturateClamp(ctx, idx, mask);
   }
 }

@@ -101,6 +101,7 @@ void SolveReachingDefsAndMadPrecise(
     PhaseTypeInfo& info);
 
 void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
+                   const ShaderLayout& layout, const SignatureLayout& sigs,
                    const std::vector<FusionDefInfo>& defs,
                    const std::vector<FusionUseInfo>& uses, Mode mode,
                    PhaseTypeInfo& info);

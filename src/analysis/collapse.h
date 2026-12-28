@@ -26,6 +26,8 @@ enum class CollapseKind : uint8_t {
   LOG,          // log2(x) * 0.693147182
   FACEFORWARD,  // movc(dpN(i, ng) >= 0, -n, n)
   SELECT_ZERO,  // (cmp) ? val : 0.0
+  ANY_CMP,      // or across all lanes of a vector cmp
+  ALL_CMP,      // and across all lanes of a vector cmp
 };
 
 struct CollapsedOperandRef {

@@ -3,6 +3,8 @@
 
 #include "emit/writer.h"
 
+#include "analysis/collapse.h"
+
 namespace dxbc2hlsl::emit {
 
 namespace {
@@ -32,15 +34,26 @@ std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
 
 }  // namespace
 
-TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx) {
+TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
+                          uint8_t lane_override) {
+  const auto& pt = ctx.PhaseTypes();
+  if (def_inst_idx < pt.has_collapse.size() && pt.has_collapse[def_inst_idx]) {
+    const auto cit = pt.collapsed_ops.find(def_inst_idx);
+    if (cit != pt.collapsed_ops.end() && (cit->second.kind == analysis::CollapseKind::ANY_CMP || cit->second.kind == analysis::CollapseKind::ALL_CMP)) {
+      return FormatCollapsedAnyAllCmp(def_inst_idx, ctx);
+    }
+  }
   const auto& inst = ctx.shader.phases[ctx.phase_idx].insts[def_inst_idx];
   using Op = dxbc::Opcode;
 
-  const uint8_t dst_lane = static_cast<uint8_t>(
-      (inst.operands[0].write_mask & 1)   ? 0
-      : (inst.operands[0].write_mask & 2) ? 1
-      : (inst.operands[0].write_mask & 4) ? 2
-                                          : 3);
+  const uint8_t dst_lane =
+      lane_override != 0xFF
+          ? lane_override
+          : static_cast<uint8_t>(
+                (inst.operands[0].write_mask & 1)   ? 0
+                : (inst.operands[0].write_mask & 2) ? 1
+                : (inst.operands[0].write_mask & 4) ? 2
+                                                    : 3);
 
   auto finish = [&](TypedExpr res) {
     if (inst.saturate && res.type == ValueType::FLOAT32) {
@@ -98,8 +111,11 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx) {
         return true;
       };
       std::string inner;
-      if (inst.operands[2].modifier == dxbc::OperandModifier::NEG && unwrap_neg(rhs.code, inner)) {
-        if (rhs.prec >= ExprPrec::MUL_DIV) {
+      const auto is_neg_or_abs_neg = [](dxbc::OperandModifier m) {
+        return m == dxbc::OperandModifier::NEG || m == dxbc::OperandModifier::ABS_NEG;
+      };
+      if (is_neg_or_abs_neg(inst.operands[2].modifier) && unwrap_neg(rhs.code, inner)) {
+        if (inst.operands[2].modifier == dxbc::OperandModifier::NEG && rhs.prec >= ExprPrec::MUL_DIV) {
           inner = StripOuterBalancedParens(inner, ctx.mode);
         }
         return finish({WrapForPrec(lhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + inner,
@@ -111,8 +127,8 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx) {
                        false,
                        ExprPrec::ADD_SUB});
       }
-      if (inst.operands[1].modifier == dxbc::OperandModifier::NEG && inst.operands[2].modifier == dxbc::OperandModifier::NONE && unwrap_neg(lhs.code, inner)) {
-        if (lhs.prec >= ExprPrec::MUL_DIV) {
+      if (is_neg_or_abs_neg(inst.operands[1].modifier) && inst.operands[2].modifier == dxbc::OperandModifier::NONE && unwrap_neg(lhs.code, inner)) {
+        if (inst.operands[1].modifier == dxbc::OperandModifier::NEG && lhs.prec >= ExprPrec::MUL_DIV) {
           inner = StripOuterBalancedParens(inner, ctx.mode);
         }
         return finish({WrapForPrec(rhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + inner,
@@ -230,9 +246,49 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx) {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::SINT32, def_inst_idx, 1, ctx);
       return finish({"-" + WrapParens(a), ValueType::SINT32, 1, false, false, {}, false});
     }
-    case Op::AND: return emit_bin("&", ValueType::UINT32);
-    case Op::OR:  return emit_bin("|", ValueType::UINT32);
-    case Op::XOR: return emit_bin("^", ValueType::UINT32);
+    case Op::AND:
+      if (ctx.mode == Mode::READABLE) {
+        const auto is_u_imm = [&](const dxbc::Operand& o, uint32_t bits) {
+          return o.type == dxbc::OperandType::IMMEDIATE32 && o.modifier == dxbc::OperandModifier::NONE && o.imm32[o.SourceLane(dst_lane)] == bits;
+        };
+        if (is_u_imm(inst.operands[2], 0xFFFFFFFFu)) {
+          return finish(ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx));
+        }
+        if (is_u_imm(inst.operands[1], 0xFFFFFFFFu)) {
+          return finish(ReadOperandLane(inst.operands[2], dst_lane, ValueType::UINT32, def_inst_idx, 2, ctx));
+        }
+      }
+      return emit_bin("&", ValueType::UINT32);
+    case Op::OR:
+      if (ctx.mode == Mode::READABLE) {
+        const auto is_u_imm = [&](const dxbc::Operand& o, uint32_t bits) {
+          return o.type == dxbc::OperandType::IMMEDIATE32 && o.modifier == dxbc::OperandModifier::NONE && o.imm32[o.SourceLane(dst_lane)] == bits;
+        };
+        if (is_u_imm(inst.operands[2], 0u)) {
+          return finish(ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx));
+        }
+        if (is_u_imm(inst.operands[1], 0u)) {
+          return finish(ReadOperandLane(inst.operands[2], dst_lane, ValueType::UINT32, def_inst_idx, 2, ctx));
+        }
+      }
+      return emit_bin("|", ValueType::UINT32);
+    case Op::XOR:
+      if (ctx.mode == Mode::READABLE) {
+        const auto is_u_imm = [&](const dxbc::Operand& o, uint32_t bits) {
+          return o.type == dxbc::OperandType::IMMEDIATE32 && o.modifier == dxbc::OperandModifier::NONE && o.imm32[o.SourceLane(dst_lane)] == bits;
+        };
+        if (is_u_imm(inst.operands[2], 0u)) {
+          return finish(ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx));
+        }
+        if (is_u_imm(inst.operands[1], 0u)) {
+          return finish(ReadOperandLane(inst.operands[2], dst_lane, ValueType::UINT32, def_inst_idx, 2, ctx));
+        }
+      }
+      return emit_bin("^", ValueType::UINT32);
+    case Op::MOV: {
+      const ValueType mov_t = BankToValueType(pt.GetDefBank(def_inst_idx, 0, dst_lane));
+      return finish(ReadOperandLane(inst.operands[1], dst_lane, mov_t, def_inst_idx, 1, ctx));
+    }
     case Op::NOT: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx);
       return finish({"~" + WrapParens(a), ValueType::UINT32, 1, false, false, {}, false});
@@ -263,6 +319,121 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx) {
     case Op::DP4:       return emit_dot(4);
     default:            return FormatFusedComparison(def_inst_idx, ctx);
   }
+}
+
+TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
+                                ValueType expected, EmitContext& ctx) {
+  const auto& inst = ctx.shader.phases[ctx.phase_idx].insts[def_inst_idx];
+  const uint8_t count = MaskLaneCount(mask);
+  if (inst.opcode == dxbc::Opcode::MOV) {
+    return ReadOperand(inst.operands[1], mask, expected, def_inst_idx, 1, ctx);
+  }
+  const char* op_str = "==";
+  ValueType cmp_type = ValueType::FLOAT32;
+  switch (inst.opcode) {
+    case dxbc::Opcode::EQ:
+      op_str = "==";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::NE:
+      op_str = "!=";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::GE:
+      op_str = ">=";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::LT:
+      op_str = "<";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::I_EQ:
+      op_str = "==";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_NE:
+      op_str = "!=";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_GE:
+      op_str = ">=";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_LT:
+      op_str = "<";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::U_GE:
+      op_str = ">=";
+      cmp_type = ValueType::UINT32;
+      break;
+    case dxbc::Opcode::U_LT:
+      op_str = "<";
+      cmp_type = ValueType::UINT32;
+      break;
+    default: break;
+  }
+  const auto lhs =
+      ReadOperand(inst.operands[1], mask, cmp_type, def_inst_idx, 1, ctx);
+  const auto rhs =
+      ReadOperand(inst.operands[2], mask, cmp_type, def_inst_idx, 2, ctx);
+  return {WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode),
+          ValueType::BOOL,
+          count,
+          false,
+          false,
+          {},
+          false,
+          ExprPrec::COMPARE};
+}
+
+dxbc::OperandModifier EffectiveOperandModifier(const dxbc::Instruction& inst,
+                                               uint32_t inst_idx,
+                                               uint32_t op_idx, uint8_t mask,
+                                               const EmitContext& ctx) {
+  const auto& op = inst.operands[op_idx];
+  if (op.modifier != dxbc::OperandModifier::NONE) return op.modifier;
+  if (op.type != dxbc::OperandType::TEMP) return dxbc::OperandModifier::NONE;
+  const auto& pt = ctx.PhaseTypes();
+  int32_t common_def = -1;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const int32_t fd = pt.GetFusedDefInst(inst_idx, op_idx, op.SourceLane(c));
+    if (fd < 0 || (common_def >= 0 && fd != common_def)) {
+      return dxbc::OperandModifier::NONE;
+    }
+    common_def = fd;
+  }
+  if (common_def < 0) return dxbc::OperandModifier::NONE;
+  const auto& def_inst = ctx.shader.phases[ctx.phase_idx].insts[common_def];
+  if (def_inst.opcode != dxbc::Opcode::MOV || def_inst.num_operands < 2) {
+    return dxbc::OperandModifier::NONE;
+  }
+  return def_inst.operands[1].modifier;
+}
+
+bool IsEffectiveSplattedScalar(const dxbc::Instruction& inst, uint32_t inst_idx,
+                               uint32_t op_idx, uint8_t mask,
+                               const EmitContext& ctx, uint8_t& out_lane) {
+  if (IsSplattedScalarOperand(inst.operands[op_idx], mask, out_lane)) {
+    return true;
+  }
+  const auto& op = inst.operands[op_idx];
+  if (op.type != dxbc::OperandType::TEMP) return false;
+  const auto& pt = ctx.PhaseTypes();
+  int32_t common_def = -1;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const int32_t fd = pt.GetFusedDefInst(inst_idx, op_idx, op.SourceLane(c));
+    if (fd < 0 || (common_def >= 0 && fd != common_def)) return false;
+    common_def = fd;
+  }
+  if (common_def < 0) return false;
+  const auto& def_inst = ctx.shader.phases[ctx.phase_idx].insts[common_def];
+  if (def_inst.opcode != dxbc::Opcode::MOV || def_inst.num_operands < 2) {
+    return false;
+  }
+  return IsSplattedScalarOperand(def_inst.operands[1], mask, out_lane);
 }
 
 TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx) {

@@ -198,6 +198,41 @@ bool TryMatchNormalize(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
     cop.consumed_insts[0] = dp_idx;
     cop.consumed_insts[1] = rsq_idx;
     cop.consumed_count = 2;
+    uint32_t mov_idx = 0;
+    if (FindSingleProducer(ctx, idx, v_op, mask, 3, false, false, mov_idx)) {
+      const auto& mov_i = ctx.phase.insts[mov_idx];
+      const auto& mov_src = mov_i.operands[1];
+      const bool ok_type =
+          mov_src.type == dxbc::OperandType::CONSTANT_BUFFER || (mov_src.type == dxbc::OperandType::INPUT && mov_src.index_dims == 1 && (ctx.shader.stage == dxbc::ShaderStage::VERTEX || ctx.shader.stage == dxbc::ShaderStage::PIXEL)) || (mov_src.type == dxbc::OperandType::TEMP);
+      bool ok_bank = true;
+      if (mov_src.type == dxbc::OperandType::TEMP) {
+        for (uint8_t c = 0; c < 4 && ok_bank; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          const uint8_t sl = mov_src.SourceLane(c);
+          for (uint32_t ui : ctx.ul.inst_uses[mov_idx]) {
+            const auto& u = ctx.uses[ui];
+            if (u.op_idx != 1 || u.lane != sl) continue;
+            if (u.reaching_defs.empty()) {
+              ok_bank = false;
+              break;
+            }
+            for (uint32_t rd : u.reaching_defs) {
+              if (ctx.def_banks[rd] != StorageBank::FLOAT32) {
+                ok_bank = false;
+                break;
+              }
+            }
+            break;
+          }
+        }
+      }
+      const uint32_t skip3[3] = {mov_idx, dp_idx, rsq_idx};
+      if (mov_i.opcode == dxbc::Opcode::MOV && !mov_i.saturate && mov_src.modifier == dxbc::OperandModifier::NONE && ok_type && ok_bank && !HasClobberBetween(ctx.phase, mov_idx, idx, mov_i, 1, skip3, 3, &ctx.shader.relative_operands)) {
+        cop.args[0] = {mov_idx, 1, mask, false, false};
+        cop.consumed_insts[2] = mov_idx;
+        cop.consumed_count = 3;
+      }
+    }
     ctx.Commit(idx, cop);
     return true;
   }
@@ -620,6 +655,134 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
     return true;
   }
   return false;
+}
+
+// 8c. Any/All reduction over all lanes of a single vector comparison:
+//     or/and tree [+ optional trailing & 0xffffffffu] -> any(lhs op rhs) / all(lhs op rhs)
+bool TryMatchAnyAllCmp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
+  uint8_t dst_lane = 0;
+  if (SingleMaskLane(mask, dst_lane) != 1) return false;
+  const auto& sink_i = ctx.phase.insts[idx];
+
+  uint32_t root_idx = idx;
+  uint32_t consumed[6] = {};
+  uint8_t consumed_count = 0;
+
+  if (sink_i.opcode == dxbc::Opcode::AND && !sink_i.saturate && IsDefaultPrec(sink_i)) {
+    uint8_t inner_op = 0;
+    if (IsImmScalarBits(sink_i.operands[2], mask, 0xFFFFFFFFu)) {
+      inner_op = 1;
+    } else if (IsImmScalarBits(sink_i.operands[1], mask, 0xFFFFFFFFu)) {
+      inner_op = 2;
+    }
+    if (inner_op != 0) {
+      uint32_t prod = 0;
+      if (!SameSingleLaneProd(ctx, idx, inner_op, 1, false, prod)) return false;
+      root_idx = prod;
+      consumed[consumed_count++] = root_idx;
+    }
+  }
+
+  const auto& root_i = ctx.phase.insts[root_idx];
+  if ((root_i.opcode != dxbc::Opcode::OR && root_i.opcode != dxbc::Opcode::AND) || root_i.saturate || !IsDefaultPrec(root_i)) {
+    return false;
+  }
+  const dxbc::Opcode red_op = root_i.opcode;
+  const bool is_any = (red_op == dxbc::Opcode::OR);
+  uint32_t cmp_idx = 0;
+  bool have_cmp = false;
+  uint8_t seen_lanes = 0;
+  uint8_t red_count = 1;
+
+  auto collect = [&](auto&& self, uint32_t cur_idx, uint8_t cur_op_idx,
+                     uint8_t cur_lane, int depth) -> bool {
+    if (depth > 3) return false;
+    const auto& op = ctx.phase.insts[cur_idx].operands[cur_op_idx];
+    if (op.type != dxbc::OperandType::TEMP || op.modifier != dxbc::OperandModifier::NONE) {
+      return false;
+    }
+    bool found_use = false;
+    uint32_t did = 0;
+    for (uint32_t ui : ctx.ul.inst_uses[cur_idx]) {
+      const auto& u = ctx.uses[ui];
+      if (u.op_idx != cur_op_idx || u.lane != cur_lane) continue;
+      if (u.reaching_defs.size() != 1) return false;
+      did = u.reaching_defs[0];
+      found_use = true;
+      break;
+    }
+    if (!found_use || ctx.defs[did].use_count != 1) return false;
+    const uint32_t prod_idx = ctx.defs[did].inst_idx;
+    if (prod_idx >= cur_idx || ctx.claimed[prod_idx] || ctx.cfg.inst_to_block[prod_idx] != ctx.cfg.inst_to_block[idx]) {
+      return false;
+    }
+    const auto& prod_i = ctx.phase.insts[prod_idx];
+    if (!IsDefaultPrec(prod_i) || prod_i.saturate) return false;
+
+    if (IsComparisonOpcode(prod_i.opcode) && prod_i.opcode != dxbc::Opcode::CHECK_ACCESS_FULLY_MAPPED) {
+      if (!have_cmp) {
+        cmp_idx = prod_idx;
+        have_cmp = true;
+      } else if (cmp_idx != prod_idx) {
+        return false;
+      }
+      if ((seen_lanes & (1u << cur_lane)) != 0) return false;
+      seen_lanes |= static_cast<uint8_t>(1u << cur_lane);
+      return true;
+    }
+
+    if (prod_i.opcode == red_op && red_count < 3) {
+      if (consumed_count >= 5) return false;
+      bool already = false;
+      for (uint8_t k = 0; k < consumed_count; ++k) {
+        if (consumed[k] == prod_idx) already = true;
+      }
+      if (!already) {
+        consumed[consumed_count++] = prod_idx;
+        ++red_count;
+      }
+      const uint8_t l1 = prod_i.operands[1].SourceLane(cur_lane);
+      const uint8_t l2 = prod_i.operands[2].SourceLane(cur_lane);
+      return self(self, prod_idx, 1, l1, depth + 1) && self(self, prod_idx, 2, l2, depth + 1);
+    }
+    return false;
+  };
+
+  uint8_t root_lane = 0;
+  if (SingleMaskLane(MaskForOperandWrite(root_i.operands[0]), root_lane) != 1) {
+    return false;
+  }
+  const uint8_t l1 = root_i.operands[1].SourceLane(root_lane);
+  const uint8_t l2 = root_i.operands[2].SourceLane(root_lane);
+  if (!collect(collect, root_idx, 1, l1, 0) || !collect(collect, root_idx, 2, l2, 0)) {
+    return false;
+  }
+  if (!have_cmp) return false;
+  const auto& cmp_i = ctx.phase.insts[cmp_idx];
+  const uint8_t cmp_mask = MaskForOperandWrite(cmp_i.operands[0]);
+  if (MaskLaneCount(cmp_mask) < 2 || seen_lanes != cmp_mask) return false;
+  if (consumed_count >= 6) return false;
+  consumed[consumed_count++] = cmp_idx;
+
+  if (HasClobberBetween(ctx.phase, cmp_idx, idx, cmp_i, 1, consumed,
+                        consumed_count, &ctx.shader.relative_operands)
+      || HasClobberBetween(ctx.phase, cmp_idx, idx, cmp_i, 2, consumed,
+                           consumed_count, &ctx.shader.relative_operands)) {
+    return false;
+  }
+
+  CollapsedOp cop;
+  cop.kind = is_any ? CollapseKind::ANY_CMP : CollapseKind::ALL_CMP;
+  cop.value_type = static_cast<uint8_t>(ValueType::BOOL);
+  cop.cmp_opcode = static_cast<uint16_t>(cmp_i.opcode);
+  cop.arg_count = 2;
+  cop.args[0] = {cmp_idx, 1, cmp_mask, false, false};
+  cop.args[1] = {cmp_idx, 2, cmp_mask, false, false};
+  std::memcpy(cop.consumed_insts, consumed,
+              static_cast<size_t>(consumed_count) * sizeof(uint32_t));
+  cop.consumed_count = consumed_count;
+  ctx.Commit(idx, cop);
+  return true;
 }
 
 // 9. Saturate / Clamp (2-op, NaN-exact order!)

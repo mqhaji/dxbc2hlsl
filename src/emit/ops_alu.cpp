@@ -17,9 +17,20 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
   const uint8_t first_lane = FirstMaskLane(mask);
   uint8_t dummy_lane = 0;
   const bool allow_splat = (ctx.mode == Mode::READABLE && !mask_shift && (is_mul_div || is_add) && MaskLaneCount(mask) > 1);
-  const bool a_splat = allow_splat && IsSplattedScalarOperand(inst.operands[1], mask, dummy_lane);
-  const bool b_splat = allow_splat && IsSplattedScalarOperand(inst.operands[2], mask, dummy_lane);
-  const auto a = (a_splat && !b_splat)
+  const bool a_splat = allow_splat && IsEffectiveSplattedScalar(inst, inst_idx, 1, mask, ctx, dummy_lane);
+  const bool b_splat = allow_splat && IsEffectiveSplattedScalar(inst, inst_idx, 2, mask, ctx, dummy_lane);
+  const bool b_uniform_imm = [&]() {
+    if (inst.operands[2].type != dxbc::OperandType::IMMEDIATE32) return false;
+    const uint32_t ref_bits = inst.operands[2].imm32[inst.operands[2].SourceLane(first_lane)];
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) != 0 && inst.operands[2].imm32[inst.operands[2].SourceLane(c)] != ref_bits) {
+        return false;
+      }
+    }
+    return true;
+  }();
+  const bool collapse_a_only = a_splat && (!b_splat || (b_uniform_imm && inst.operands[1].type == dxbc::OperandType::TEMP));
+  const auto a = collapse_a_only
                      ? ReadOperandLane(inst.operands[1], first_lane, type, inst_idx, 1, ctx)
                      : ReadOperand(inst.operands[1], mask, type, inst_idx, 1, ctx);
   const auto b = (b_splat && !a_splat)
@@ -68,14 +79,16 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
     const auto is_neg_or_abs_neg = [](dxbc::OperandModifier m) {
       return m == dxbc::OperandModifier::NEG || m == dxbc::OperandModifier::ABS_NEG;
     };
-    if (is_neg_or_abs_neg(inst.operands[2].modifier) && unwrap_neg_paren(b.code, inner)) {
-      if (inst.operands[2].modifier == dxbc::OperandModifier::NEG && b.prec >= ExprPrec::MUL_DIV) {
+    const auto a_mod = EffectiveOperandModifier(inst, inst_idx, 1, mask, ctx);
+    const auto b_mod = EffectiveOperandModifier(inst, inst_idx, 2, mask, ctx);
+    if (is_neg_or_abs_neg(b_mod) && unwrap_neg_paren(b.code, inner)) {
+      if (b_mod == dxbc::OperandModifier::NEG && b.prec >= ExprPrec::MUL_DIV) {
         inner = StripOuterBalancedParens(inner, ctx.mode);
       }
       return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + inner;
     }
-    if (ctx.mode == Mode::READABLE && is_neg_or_abs_neg(inst.operands[1].modifier) && inst.operands[2].modifier == dxbc::OperandModifier::NONE && unwrap_neg_paren(a.code, inner)) {
-      if (inst.operands[1].modifier == dxbc::OperandModifier::NEG && a.prec >= ExprPrec::MUL_DIV) {
+    if (ctx.mode == Mode::READABLE && is_neg_or_abs_neg(a_mod) && b_mod == dxbc::OperandModifier::NONE && unwrap_neg_paren(a.code, inner)) {
+      if (a_mod == dxbc::OperandModifier::NEG && a.prec >= ExprPrec::MUL_DIV) {
         inner = StripOuterBalancedParens(inner, ctx.mode);
       }
       return WrapForPrec(b, ExprPrec::MUL_DIV, ctx.mode) + " - " + inner;
@@ -106,7 +119,13 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
   for (uint8_t c = 0; c < 4; ++c) {
     if ((mask & (1u << c)) == 0) continue;
     if (src_a.SourceLane(c) != c) return false;
-    if (pt.GetFusedDefInst(inst_idx, 1, c) >= 0) return false;
+    const int32_t fd = pt.GetFusedDefInst(inst_idx, 1, c);
+    if (fd >= 0) {
+      const auto& fi = ctx.shader.phases[ctx.phase_idx].insts[fd];
+      if (fi.opcode != dxbc::Opcode::MOV || fi.num_operands < 2 || fi.saturate || fi.operands[1].type != dxbc::OperandType::TEMP || fi.operands[1].Reg() != dst.Reg() || fi.operands[1].modifier != dxbc::OperandModifier::NONE || fi.operands[1].SourceLane(c) != c || pt.GetUseBank(static_cast<uint32_t>(fd), 1, c) != pt.GetDefBank(inst_idx, 0, c)) {
+        return false;
+      }
+    }
     const StorageBank db = pt.GetDefBank(inst_idx, 0, c);
     const StorageBank ub = pt.GetUseBank(inst_idx, 1, c);
     if (db != ub) return false;
@@ -123,7 +142,7 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
                               ? TempName(dst.Reg(), first_bank)
                               : (TempName(dst.Reg(), first_bank) + "." + MaskSuffix(mask));
   uint8_t dummy_lane = 0;
-  const bool b_splat = (ctx.mode == Mode::READABLE && !mask_shift && count > 1 && IsSplattedScalarOperand(inst.operands[2], mask, dummy_lane));
+  const bool b_splat = (ctx.mode == Mode::READABLE && !mask_shift && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 2, mask, ctx, dummy_lane));
   const auto b = b_splat
                      ? ReadOperandLane(inst.operands[2], FirstMaskLane(mask), type, inst_idx, 2, ctx)
                      : ReadOperand(inst.operands[2], mask, type, inst_idx, 2, ctx);
@@ -144,7 +163,8 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
     b_code = b.code;
   }
   if (plain_op[0] == '+' && plain_op[1] == '\0') {
-    if (inst.operands[2].modifier == dxbc::OperandModifier::NEG && b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' && b.code.back() == ')') {
+    const auto b_mod = EffectiveOperandModifier(inst, inst_idx, 2, mask, ctx);
+    if (b_mod == dxbc::OperandModifier::NEG && b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' && b.code.back() == ')') {
       int depth = 0;
       bool wraps = true;
       for (size_t i = 0; i + 1 < b.code.size(); ++i) {
@@ -531,9 +551,9 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     case Op::MAD: {
       const uint8_t first_lane = FirstMaskLane(mask);
       uint8_t dummy_lane = 0;
-      const bool a_splat = ctx.mode == Mode::READABLE && count > 1 && IsSplattedScalarOperand(inst.operands[1], mask, dummy_lane);
-      const bool b_splat = ctx.mode == Mode::READABLE && count > 1 && IsSplattedScalarOperand(inst.operands[2], mask, dummy_lane);
-      const bool c_splat = ctx.mode == Mode::READABLE && count > 1 && IsSplattedScalarOperand(inst.operands[3], mask, dummy_lane);
+      const bool a_splat = ctx.mode == Mode::READABLE && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 1, mask, ctx, dummy_lane);
+      const bool b_splat = ctx.mode == Mode::READABLE && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 2, mask, ctx, dummy_lane);
+      const bool c_splat = ctx.mode == Mode::READABLE && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 3, mask, ctx, dummy_lane);
       const bool keep_vec = !(a_splat && b_splat && c_splat);
       const auto a = (keep_vec && a_splat)
                          ? ReadOperandLane(inst.operands[1], first_lane, f_type, inst_idx, 1, ctx)

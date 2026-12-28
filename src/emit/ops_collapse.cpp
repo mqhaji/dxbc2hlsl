@@ -7,6 +7,78 @@
 
 namespace dxbc2hlsl::emit {
 
+TypedExpr FormatCollapsedAnyAllCmp(uint32_t inst_idx, EmitContext& ctx) {
+  const auto& pt = ctx.PhaseTypes();
+  const auto it = pt.collapsed_ops.find(inst_idx);
+  if (it == pt.collapsed_ops.end()) {
+    return {"false", ValueType::BOOL, 1, true, false, {}, false, ExprPrec::ATOMIC};
+  }
+  const auto& cop = it->second;
+  const auto& phase = ctx.shader.phases[ctx.phase_idx];
+  const char* op_str = "==";
+  ValueType cmp_type = ValueType::FLOAT32;
+  switch (static_cast<dxbc::Opcode>(cop.cmp_opcode)) {
+    case dxbc::Opcode::EQ:
+      op_str = "==";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::NE:
+      op_str = "!=";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::GE:
+      op_str = ">=";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::LT:
+      op_str = "<";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::I_EQ:
+      op_str = "==";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_NE:
+      op_str = "!=";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_GE:
+      op_str = ">=";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_LT:
+      op_str = "<";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::U_GE:
+      op_str = ">=";
+      cmp_type = ValueType::UINT32;
+      break;
+    case dxbc::Opcode::U_LT:
+      op_str = "<";
+      cmp_type = ValueType::UINT32;
+      break;
+    default: break;
+  }
+  const auto& l_ref = cop.args[0];
+  const auto& r_ref = cop.args[1];
+  const auto lhs = ReadOperand(phase.insts[l_ref.inst_idx].operands[l_ref.op_idx],
+                               l_ref.read_mask, cmp_type, l_ref.inst_idx,
+                               l_ref.op_idx, ctx, false);
+  const auto rhs = ReadOperand(phase.insts[r_ref.inst_idx].operands[r_ref.op_idx],
+                               r_ref.read_mask, cmp_type, r_ref.inst_idx,
+                               r_ref.op_idx, ctx, false);
+  const char* fn = (cop.kind == analysis::CollapseKind::ANY_CMP) ? "any" : "all";
+  return {std::string(fn) + "(" + WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + op_str + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode) + ")",
+          ValueType::BOOL,
+          1,
+          true,
+          false,
+          {},
+          false,
+          ExprPrec::ATOMIC};
+}
+
 bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
   const auto& pt = ctx.PhaseTypes();
   if (inst_idx >= pt.has_collapse.size() || pt.has_collapse[inst_idx] == 0) {
@@ -102,6 +174,12 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
     case CK::FACEFORWARD:
       code = "faceforward(" + read_arg(0) + ", " + read_arg(1) + ", " + read_arg(2) + ")";
       break;
+    case CK::ANY_CMP:
+    case CK::ALL_CMP: {
+      const auto expr = FormatCollapsedAnyAllCmp(inst_idx, ctx);
+      WriteOperand(dst, expr, inst_idx, 0, false, sink_inst.precise_mask, ctx);
+      return true;
+    }
     case CK::SELECT_ZERO: {
       const char* op_str = "==";
       ValueType cmp_type = ValueType::FLOAT32;

@@ -76,6 +76,7 @@ bool TryMatchSign(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchFaceforward(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchStep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
+bool TryMatchAnyAllCmp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchSaturateClamp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 
 }  // namespace dxbc2hlsl::analysis

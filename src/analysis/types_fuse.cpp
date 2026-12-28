@@ -3,11 +3,21 @@
 
 #include "analysis/types_internal.h"
 
+#include <unordered_map>
 #include <vector>
 
 namespace dxbc2hlsl::analysis {
 
 namespace {
+
+uint8_t AnyDestWriteMask(const dxbc::Operand& op) {
+  if (op.type == dxbc::OperandType::Null) return 0;
+  if (op.num_components == 1) return 1;
+  if (op.sel_mode == dxbc::OperandSelectionMode::MASK) {
+    return op.write_mask & 0xFu;
+  }
+  return 0xFu;
+}
 
 uint32_t CountLaneReadsInInst(const dxbc::Instruction& inst,
                               const dxbc::DecodedShader& shader,
@@ -80,7 +90,7 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
   }();
   for (uint32_t k = root_def_idx + 1; k < use_idx; ++k) {
     const auto& mid = phase.insts[k];
-    if (mid.opcode == dxbc::Opcode::DISCARD || mid.opcode == dxbc::Opcode::SYNC) {
+    if (mid.opcode == dxbc::Opcode::DISCARD || mid.opcode == dxbc::Opcode::SYNC || mid.opcode == dxbc::Opcode::INTERFACE_CALL) {
       return true;
     }
     for (uint32_t si = num_dst; si < expr_inst.num_operands; ++si) {
@@ -119,6 +129,108 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
   return false;
 }
 
+bool IsSafeMovToFuse(const dxbc::DecodedShader& shader,
+                     const dxbc::Instruction& def_inst, uint32_t def_idx,
+                     uint8_t def_mask, StorageBank bank,
+                     const dxbc::Instruction& use_inst, uint32_t use_op_idx,
+                     const PhaseTypeInfo& info, const ShaderLayout& layout,
+                     const SignatureLayout& sigs) {
+  using Op = dxbc::Opcode;
+  if (def_inst.opcode != Op::MOV || def_inst.saturate || def_inst.precise_mask != 0) {
+    return false;
+  }
+  if (info.inst_has_fused_use[def_idx]) return false;
+  if (bank != StorageBank::FLOAT32 && bank != StorageBank::UINT32 && bank != StorageBank::SINT32) {
+    return false;
+  }
+  if (def_inst.num_operands < 2 || def_inst.operands[0].type != dxbc::OperandType::TEMP) {
+    return false;
+  }
+  if (info.IsTempBankPrecise(def_inst.operands[0].Reg(), bank)) return false;
+  for (uint32_t oi = 0; oi < def_inst.num_operands; ++oi) {
+    if (def_inst.operands[oi].min_precision != dxbc::MinPrecision::DEFAULT) {
+      return false;
+    }
+  }
+  if (use_inst.opcode == Op::MOV && use_inst.num_operands > 0 && use_inst.operands[0].type == dxbc::OperandType::INDEXABLE_TEMP) {
+    return false;
+  }
+  const auto& src = def_inst.operands[1];
+  if (src.modifier != dxbc::OperandModifier::NONE && src.modifier != dxbc::OperandModifier::NEG) {
+    return false;
+  }
+  if (src.modifier == dxbc::OperandModifier::NEG && bank != StorageBank::FLOAT32) {
+    return false;
+  }
+  if (use_inst.operands[use_op_idx].modifier != dxbc::OperandModifier::NONE && src.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  const ValueType bank_vt = bank == StorageBank::FLOAT32  ? ValueType::FLOAT32
+                            : bank == StorageBank::UINT32 ? ValueType::UINT32
+                                                          : ValueType::SINT32;
+  switch (src.type) {
+    case dxbc::OperandType::TEMP: {
+      bool is_noop_self_mov = (src.Reg() == def_inst.operands[0].Reg() && src.modifier == dxbc::OperandModifier::NONE);
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((def_mask & (1u << c)) == 0) continue;
+        if (info.GetUseBank(def_idx, 1, src.SourceLane(c)) != bank) return false;
+        if (src.SourceLane(c) != c) is_noop_self_mov = false;
+      }
+      if (is_noop_self_mov) return false;
+      return true;
+    }
+    case dxbc::OperandType::IMMEDIATE32:
+      if (bank == StorageBank::FLOAT32) {
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((def_mask & (1u << c)) == 0) continue;
+          if (IsSubnormalOrRawIntBits(src.imm32[src.SourceLane(c)])) return false;
+        }
+      }
+      return true;
+    case dxbc::OperandType::INPUT:
+      if (src.index_dims != 1 || (shader.stage != dxbc::ShaderStage::VERTEX && shader.stage != dxbc::ShaderStage::PIXEL)) {
+        return false;
+      }
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((def_mask & (1u << c)) == 0) continue;
+        const auto* f = sigs.FindInput(src.Reg(), src.SourceLane(c));
+        if (!f || f->sys_val == dxbc::SystemValue::IS_FRONT_FACE || f->type != bank_vt) {
+          return false;
+        }
+      }
+      return true;
+    case dxbc::OperandType::CONSTANT_BUFFER: {
+      const uint32_t range_id = src.Reg();
+      const auto* cb = layout.FindCBuffer(range_id);
+      if (!cb || !cb->can_use_named_members) {
+        return bank == StorageBank::FLOAT32;
+      }
+      const uint32_t idx_dim = shader.IsSm51() ? 2u : 1u;
+      if (src.index_dims <= idx_dim) return false;
+      const auto& r_idx = src.indices[idx_dim];
+      if (r_idx.rep != dxbc::IndexRep::IMM32 && r_idx.rep != dxbc::IndexRep::IMM64) {
+        return false;
+      }
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((def_mask & (1u << c)) == 0) continue;
+        const uint32_t byte_off =
+            static_cast<uint32_t>(r_idx.imm) * 16u + static_cast<uint32_t>(src.SourceLane(c)) * 4u;
+        uint32_t elem_idx = 0;
+        uint8_t local_lane = 0;
+        const auto* nv = cb->FindNamedVarAt(byte_off, elem_idx, local_lane);
+        if (nv) {
+          if (nv->type != bank_vt) return false;
+        } else if (bank != StorageBank::FLOAT32) {
+          return false;
+        }
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 bool WouldReassociateOrContractFp(dxbc::Opcode def_op, dxbc::Opcode use_op) {
   using Op = dxbc::Opcode;
   const bool def_add_mul = (def_op == Op::ADD || def_op == Op::MUL);
@@ -134,6 +246,7 @@ bool WouldReassociateOrContractFp(dxbc::Opcode def_op, dxbc::Opcode use_op) {
 }  // namespace
 
 void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
+                   const ShaderLayout& layout, const SignatureLayout& sigs,
                    const std::vector<FusionDefInfo>& defs,
                    const std::vector<FusionUseInfo>& uses, Mode mode,
                    PhaseTypeInfo& info) {
@@ -150,14 +263,17 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
     if (info.fused_def_skip[dr.inst_idx]) continue;
     const auto& def_inst = phase.insts[dr.inst_idx];
     const auto& use_inst = phase.insts[u.inst_idx];
-    if (MaskForOperandWrite(def_inst.operands[0]) != (1u << dr.lane)) continue;
+    const uint8_t def_mask = MaskForOperandWrite(def_inst.operands[0]);
+    if (def_mask != (1u << dr.lane)) continue;
 
     const bool is_cmp_fuse =
         u.bool_only_use && dr.is_cmp && IsComparisonOpcode(def_inst.opcode) && dr.bank == StorageBank::BOOL;
+    const bool is_mov_fuse =
+        !is_cmp_fuse && (mode == Mode::READABLE) && IsSafeMovToFuse(shader, def_inst, dr.inst_idx, def_mask, dr.bank, use_inst, u.op_idx, info, layout, sigs);
     const bool is_alu_fuse =
-        !is_cmp_fuse && (mode == Mode::READABLE) && IsFoldableAluOpcode(def_inst.opcode) && def_inst.precise_mask == 0 && def_inst.operands[0].min_precision == dxbc::MinPrecision::DEFAULT && !(use_inst.opcode == dxbc::Opcode::MOV && use_inst.num_operands > 0 && use_inst.operands[0].type == dxbc::OperandType::INDEXABLE_TEMP);
+        !is_cmp_fuse && !is_mov_fuse && (mode == Mode::READABLE) && IsFoldableAluOpcode(def_inst.opcode) && def_inst.precise_mask == 0 && def_inst.operands[0].min_precision == dxbc::MinPrecision::DEFAULT && !(use_inst.opcode == dxbc::Opcode::MOV && use_inst.num_operands > 0 && use_inst.operands[0].type == dxbc::OperandType::INDEXABLE_TEMP);
 
-    if (!is_cmp_fuse && !is_alu_fuse) continue;
+    if (!is_cmp_fuse && !is_mov_fuse && !is_alu_fuse) continue;
     if (is_alu_fuse) {
       bool any_min_prec = false;
       for (uint32_t si = 1; si < def_inst.num_operands; ++si) {
@@ -172,6 +288,25 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
       if (fold_depth[dr.inst_idx] >= 2) continue;
       const StorageBank u_bank = info.GetUseBank(u.inst_idx, u.op_idx, u.lane);
       if (dr.bank != u_bank) continue;
+    } else if (is_mov_fuse) {
+      if (IsMultiLaneReadOpcode(use_inst.opcode)) continue;
+      if (CountLaneReadsInInst(use_inst, shader, u.reg, u.lane) != 1) continue;
+      const auto& use_src = use_inst.operands[u.op_idx];
+      if (use_src.sel_mode != dxbc::OperandSelectionMode::SELECT1 && use_inst.num_operands > 0) {
+        const uint8_t um = AnyDestWriteMask(use_inst.operands[0]);
+        if (MaskLaneCount(um) > 1) {
+          bool all_same = true;
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((um & (1u << c)) != 0 && use_src.SourceLane(c) != u.lane) {
+              all_same = false;
+              break;
+            }
+          }
+          if (!all_same) continue;
+        }
+      }
+      const StorageBank u_bank = info.GetUseBank(u.inst_idx, u.op_idx, u.lane);
+      if (dr.bank != u_bank) continue;
     } else {
       if (info.inst_has_fused_use[dr.inst_idx]) continue;
     }
@@ -184,8 +319,144 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
     info.fused_def_skip[dr.inst_idx] = 1;
     info.inst_has_fused_use[u.inst_idx] = 1;
     info.fused_use_to_def[FuseKey(u.inst_idx, u.op_idx, u.lane)] = dr.inst_idx;
-    const uint8_t new_depth = static_cast<uint8_t>(fold_depth[dr.inst_idx] + 1);
-    if (new_depth > fold_depth[u.inst_idx]) fold_depth[u.inst_idx] = new_depth;
+    if (!is_mov_fuse) {
+      const uint8_t new_depth = static_cast<uint8_t>(fold_depth[dr.inst_idx] + 1);
+      if (new_depth > fold_depth[u.inst_idx]) fold_depth[u.inst_idx] = new_depth;
+    }
+  }
+
+  // Whole-vector fusion in READABLE mode: vector bool comparisons into movc/swapc,
+  // and pure vector MOV copies into matching-mask single-use consumers.
+  if (mode == Mode::READABLE) {
+    std::vector<std::vector<uint32_t>> def_uses(defs.size());
+    for (uint32_t ui = 0; ui < uses.size(); ++ui) {
+      const auto& u = uses[ui];
+      if (!u.is_rel_index && u.reaching_def_count == 1) {
+        def_uses[u.single_def_id].push_back(ui);
+      }
+    }
+    std::vector<std::vector<uint32_t>> inst_defs(n);
+    for (uint32_t di = 0; di < defs.size(); ++di) {
+      inst_defs[defs[di].inst_idx].push_back(di);
+    }
+
+    for (uint32_t def_idx = 0; def_idx < n; ++def_idx) {
+      if (info.fused_def_skip[def_idx] || info.inst_has_fused_use[def_idx]) continue;
+      const auto& di_list = inst_defs[def_idx];
+      if (di_list.size() < 2) continue;
+      const auto& def_inst = phase.insts[def_idx];
+      if (def_inst.num_operands == 0 || def_inst.operands[0].type != dxbc::OperandType::TEMP) {
+        continue;
+      }
+      const uint8_t def_mask = MaskForOperandWrite(def_inst.operands[0]);
+      if (MaskLaneCount(def_mask) < 2 || di_list.size() != MaskLaneCount(def_mask)) {
+        continue;
+      }
+      const bool is_vec_cmp =
+          IsComparisonOpcode(def_inst.opcode) && def_inst.opcode != dxbc::Opcode::CHECK_ACCESS_FULLY_MAPPED && def_inst.precise_mask == 0;
+      const bool is_vec_mov = (def_inst.opcode == dxbc::Opcode::MOV);
+      if (!is_vec_cmp && !is_vec_mov) continue;
+
+      bool ok = true;
+      const StorageBank common_bank = defs[di_list[0]].bank;
+      uint32_t use_idx = 0;
+      uint8_t use_op_idx = 0;
+      bool have_use = false;
+      uint8_t seen_lanes = 0;
+      for (uint32_t did : di_list) {
+        const auto& dr = defs[did];
+        if (dr.bank != common_bank || dr.use_count != 1 || def_uses[did].size() != 1) {
+          ok = false;
+          break;
+        }
+        const auto& u = uses[def_uses[did][0]];
+        if (u.is_rel_index || u.reaching_def_count != 1 || dr.block_idx != u.block_idx || dr.inst_idx >= u.inst_idx) {
+          ok = false;
+          break;
+        }
+        if (is_vec_cmp && (!u.bool_only_use || common_bank != StorageBank::BOOL)) {
+          ok = false;
+          break;
+        }
+        if (!have_use) {
+          use_idx = u.inst_idx;
+          use_op_idx = u.op_idx;
+          have_use = true;
+        } else if (u.inst_idx != use_idx || u.op_idx != use_op_idx) {
+          ok = false;
+          break;
+        }
+        if (info.GetUseBank(u.inst_idx, u.op_idx, u.lane) != common_bank) {
+          ok = false;
+          break;
+        }
+        seen_lanes |= static_cast<uint8_t>(1u << dr.lane);
+      }
+      if (!ok || !have_use || seen_lanes != def_mask) continue;
+
+      const auto& use_inst = phase.insts[use_idx];
+      if (is_vec_cmp) {
+        if (use_inst.opcode != dxbc::Opcode::MOV_C && use_inst.opcode != dxbc::Opcode::SWAP_C) {
+          continue;
+        }
+        bool any_min_prec = false;
+        for (uint32_t oi = 0; oi < def_inst.num_operands; ++oi) {
+          if (def_inst.operands[oi].min_precision != dxbc::MinPrecision::DEFAULT) {
+            any_min_prec = true;
+            break;
+          }
+        }
+        if (any_min_prec) continue;
+      } else {
+        if (!IsSafeMovToFuse(shader, def_inst, def_idx, def_mask, common_bank,
+                             use_inst, use_op_idx, info, layout, sigs)) {
+          continue;
+        }
+      }
+
+      if (IsMultiLaneReadOpcode(use_inst.opcode)) continue;
+      const uint32_t num_dst = NumDestOperands(use_inst);
+      uint8_t use_dst_mask = 0;
+      if (num_dst == 1) {
+        use_dst_mask = AnyDestWriteMask(use_inst.operands[0]);
+      } else if (use_inst.opcode == dxbc::Opcode::SWAP_C && num_dst == 2) {
+        const auto& d0 = use_inst.operands[0];
+        const auto& d1 = use_inst.operands[1];
+        const uint8_t m0 = d0.type != dxbc::OperandType::Null ? AnyDestWriteMask(d0) : 0u;
+        const uint8_t m1 = d1.type != dxbc::OperandType::Null ? AnyDestWriteMask(d1) : 0u;
+        if (m0 != 0 && m1 != 0 && m0 != m1) continue;
+        use_dst_mask = m0 != 0 ? m0 : m1;
+      } else {
+        continue;
+      }
+      if (use_dst_mask != def_mask) continue;
+
+      const auto& use_src = use_inst.operands[use_op_idx];
+      const uint32_t def_reg = def_inst.operands[0].Reg();
+      if (use_src.type != dxbc::OperandType::TEMP || use_src.Reg() != def_reg) {
+        continue;
+      }
+      bool swiz_ok = true;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((def_mask & (1u << c)) == 0) continue;
+        if (use_src.SourceLane(c) != c || CountLaneReadsInInst(use_inst, shader, def_reg, c) != 1) {
+          swiz_ok = false;
+          break;
+        }
+      }
+      if (!swiz_ok) continue;
+
+      if (HasInterveningClobber(phase, info, shader, def_idx, use_idx, def_idx)) {
+        continue;
+      }
+
+      info.fused_def_skip[def_idx] = 1;
+      info.inst_has_fused_use[use_idx] = 1;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((def_mask & (1u << c)) == 0) continue;
+        info.fused_use_to_def[FuseKey(use_idx, use_op_idx, c)] = def_idx;
+      }
+    }
   }
 }
 
