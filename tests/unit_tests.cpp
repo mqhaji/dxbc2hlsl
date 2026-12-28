@@ -827,6 +827,211 @@ void TestLdStructuredSwizzle() {
   CHECK(p1 != std::string::npos && p0 != std::string::npos && p1 < p0);
 }
 
+void TestWave1StructMatrixCBufferAndPolish() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Pixel;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 2;
+
+  dxbc::Phase phase;
+  phase.tempCount = 2;
+
+  dxbc::Declaration dcb;
+  dcb.opcode = dxbc::Opcode::DclConstantBuffer;
+  dcb.cbVec4Size = 5;
+  dcb.numOperands = 1;
+  dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+  dcb.operands[0].indexDims = 2;
+  dcb.operands[0].indices[0].imm = 0;
+  dcb.operands[0].indices[1].imm = 5;
+  phase.decls.push_back(dcb);
+
+  dxbc::ReflectionInfo rdef;
+  rdef.valid = true;
+  dxbc::ReflectionCBuffer cb;
+  cb.name = "Frame";
+  cb.sizeInBytes = 80;
+  dxbc::ReflectionVar vRoot;
+  vRoot.name = "globals";
+  vRoot.startOffset = 0;
+  vRoot.size = 80;
+  vRoot.type.varClass = dxbc::ShaderVarClass::Struct;
+  dxbc::ReflectionVarType mMat;
+  mMat.name = "mView";
+  mMat.offset = 0;
+  mMat.varClass = dxbc::ShaderVarClass::MatrixRows;
+  mMat.varType = dxbc::ShaderVarType::Float;
+  mMat.rows = 4;
+  mMat.cols = 4;
+  dxbc::ReflectionVarType mGain;
+  mGain.name = "mGain";
+  mGain.offset = 64;
+  mGain.varClass = dxbc::ShaderVarClass::Scalar;
+  mGain.varType = dxbc::ShaderVarType::Float;
+  mGain.rows = 1;
+  mGain.cols = 1;
+  vRoot.type.members = {mMat, mGain};
+  cb.vars = {vRoot};
+  rdef.cbuffers.push_back(cb);
+  dxbc::ReflectionResource rr;
+  rr.name = "Frame";
+  rr.type = dxbc::ShaderInputType::CBuffer;
+  rr.bindPoint = 0;
+  rr.cbufferIndex = 0;
+  rdef.resources.push_back(rr);
+
+  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    if (isSrc) {
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    } else {
+      op.selMode = dxbc::OperandSelectionMode::Mask;
+      op.writeMask = mask;
+    }
+    return op;
+  };
+  auto makeCb = [](uint32_t row, uint8_t lane) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::ConstantBuffer;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Select1;
+    op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    op.indexDims = 2;
+    op.indices[0].imm = 0;
+    op.indices[1].imm = row;
+    return op;
+  };
+  auto makeImmF = [](uint32_t bits) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = bits;
+    return op;
+  };
+
+  // Use r0.x in output/branch so self-move and compound -= aren't folded away.
+  // r0.x = mView[1].x + mGain;
+  // o_target0.x = r0.x; (extra use keeps r0.x live)
+  // r0.x = r0.x; (no-op self-move -> skipped!)
+  // r0.x = r0.x + (-mGain); (compound -> r0.x -= mGain;)
+  // r1.x = max(r0.x, 0.0); r0.x = min(r1.x, 1.0); -> saturate(r0.x) (r0.x used by o_target0.y too!)
+  dxbc::Instruction add1;
+  add1.opcode = dxbc::Opcode::Add; add1.numOperands = 3;
+  add1.operands[0] = makeTemp(0, 1);
+  add1.operands[1] = makeCb(1, 0);
+  add1.operands[2] = makeCb(4, 0);
+  phase.insts.push_back(add1);
+
+  dxbc::Operand outOp;
+  outOp.type = dxbc::OperandType::Output;
+  outOp.numComponents = 4;
+  outOp.selMode = dxbc::OperandSelectionMode::Mask;
+  outOp.writeMask = 1;
+  outOp.indexDims = 1;
+  outOp.indices[0].imm = 0;
+
+  dxbc::Instruction oUse1;
+  oUse1.opcode = dxbc::Opcode::Mov; oUse1.numOperands = 2;
+  oUse1.operands[0] = outOp;
+  oUse1.operands[1] = makeTemp(0, 0, true, 0);
+  phase.insts.push_back(oUse1);
+
+  dxbc::Instruction selfMov;
+  selfMov.opcode = dxbc::Opcode::Mov; selfMov.numOperands = 2;
+  selfMov.operands[0] = makeTemp(0, 1);
+  selfMov.operands[1] = makeTemp(0, 0, true, 0);
+  phase.insts.push_back(selfMov);
+
+  dxbc::Instruction subAssign;
+  subAssign.opcode = dxbc::Opcode::Add; subAssign.numOperands = 3;
+  subAssign.operands[0] = makeTemp(0, 1);
+  subAssign.operands[1] = makeTemp(0, 0, true, 0);
+  subAssign.operands[2] = makeCb(4, 0);
+  subAssign.operands[2].modifier = dxbc::OperandModifier::Neg;
+  phase.insts.push_back(subAssign);
+
+  dxbc::Instruction oUse2;
+  oUse2.opcode = dxbc::Opcode::Mov; oUse2.numOperands = 2;
+  oUse2.operands[0] = outOp; oUse2.operands[0].writeMask = 2;
+  oUse2.operands[1] = makeTemp(0, 0, true, 0);
+  phase.insts.push_back(oUse2);
+
+  dxbc::Instruction mx;
+  mx.opcode = dxbc::Opcode::Max; mx.numOperands = 3;
+  mx.operands[0] = makeTemp(1, 1);
+  mx.operands[1] = makeTemp(0, 0, true, 0);
+  mx.operands[2] = makeImmF(0u);
+  phase.insts.push_back(mx);
+
+  dxbc::Instruction mn;
+  mn.opcode = dxbc::Opcode::Min; mn.numOperands = 3;
+  mn.operands[0] = makeTemp(0, 1);
+  mn.operands[1] = makeTemp(1, 0, true, 0);
+  mn.operands[2] = makeImmF(0x3F800000u);
+  phase.insts.push_back(mn);
+
+  dxbc::Instruction if1;
+  if1.opcode = dxbc::Opcode::If; if1.testNonZero = true; if1.numOperands = 1;
+  if1.operands[0] = makeTemp(0, 0, true, 0);
+  phase.insts.push_back(if1);
+  dxbc::Instruction mA;
+  mA.opcode = dxbc::Opcode::Mov; mA.numOperands = 2;
+  mA.operands[0] = makeTemp(0, 2); mA.operands[1] = makeImmF(0x3F800000u);
+  phase.insts.push_back(mA);
+  dxbc::Instruction es; es.opcode = dxbc::Opcode::Else; phase.insts.push_back(es);
+  dxbc::Instruction if2;
+  if2.opcode = dxbc::Opcode::If; if2.testNonZero = true; if2.numOperands = 1;
+  if2.operands[0] = makeTemp(0, 0, true, 2);
+  phase.insts.push_back(if2);
+  dxbc::Instruction mB;
+  mB.opcode = dxbc::Opcode::Mov; mB.numOperands = 2;
+  mB.operands[0] = makeTemp(0, 2); mB.operands[1] = makeImmF(0x40000000u);
+  phase.insts.push_back(mB);
+  dxbc::Instruction ei1; ei1.opcode = dxbc::Opcode::EndIf; phase.insts.push_back(ei1);
+  dxbc::Instruction ei2; ei2.opcode = dxbc::Opcode::EndIf; phase.insts.push_back(ei2);
+
+  shader.phases.push_back(phase);
+
+  std::vector<dxbc::SignatureElement> isgn, osgn;
+  dxbc::SignatureElement sp;
+  sp.semanticName = "SV_Position"; sp.systemValue = dxbc::SystemValue::Position;
+  sp.componentType = dxbc::RegisterComponentType::Float32; sp.reg = 0; sp.mask = 0xF;
+  isgn.push_back(sp);
+  dxbc::SignatureElement st;
+  st.semanticName = "SV_Target"; st.semanticIndex = 0; st.systemValue = dxbc::SystemValue::Target;
+  st.componentType = dxbc::RegisterComponentType::Float32; st.reg = 0; st.mask = 0xF;
+  osgn.push_back(st);
+
+  const auto layout = analysis::BuildShaderLayout(shader, rdef);
+  const auto* cb0 = layout.FindCBuffer(0);
+  CHECK(cb0 != nullptr && cb0->canUseNamedMembers && cb0->namedVars.size() == 2);
+  const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, {}, Mode::Readable, &layout);
+  CHECK(sigs.inputs[0].fieldName == "v_pos");
+  CHECK(sigs.outputs[0].fieldName == "o_target0");
+
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs, Mode::Readable);
+  dxbc::IfceInfo ifce;
+  dxbc::DebugInfo dbg;
+  Options opts;
+  opts.mode = Mode::Readable;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("float4 mView[4] : packoffset(c0);") != std::string::npos);
+  CHECK(hlsl.find("mView[1].x + mGain") != std::string::npos);
+  CHECK(hlsl.find("r0.x = r0.x;") == std::string::npos);
+  CHECK(hlsl.find("r0.x -= mGain;") != std::string::npos);
+  CHECK(hlsl.find("saturate(r0.x)") != std::string::npos);
+  CHECK(hlsl.find("} else if (") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -844,6 +1049,7 @@ int main() {
   TestBitsetReachingDefsLoop();
   TestCfgLoopBreakBeforeElse();
   TestLdStructuredSwizzle();
+  TestWave1StructMatrixCBufferAndPolish();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

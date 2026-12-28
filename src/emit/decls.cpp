@@ -292,9 +292,12 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
       for (const auto& nv : cb.namedVars) {
         const uint32_t row = nv.startOffset / 16u;
         const uint8_t comp = static_cast<uint8_t>((nv.startOffset % 16u) / 4u);
-        out += "  " + VectorTypeName(nv.type, nv.cols) + " " + nv.name +
-               " : packoffset(c" + std::to_string(row);
-        if (comp > 0 || nv.cols < 4) {
+        out += "  " + VectorTypeName(nv.type, nv.cols) + " " + nv.name;
+        if (nv.arrayLen > 0) {
+          out += "[" + std::to_string(nv.arrayLen) + "]";
+        }
+        out += " : packoffset(c" + std::to_string(row);
+        if (comp > 0 || (nv.arrayLen == 0 && nv.cols < 4)) {
           out.push_back('.');
           out.push_back(LaneChar(comp));
         }

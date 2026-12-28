@@ -337,14 +337,16 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         const uint32_t byteOff =
             static_cast<uint32_t>(op.indices[idxDim].imm) * 16u +
             static_cast<uint32_t>(srcLane) * 4u;
-        if (const auto* nv = cb->FindNamedVarAt(byteOff)) {
+        uint32_t elemIdx = 0;
+        uint8_t localLane = 0;
+        if (const auto* nv = cb->FindNamedVarAt(byteOff, elemIdx, localLane)) {
           res.type = nv->type;
-          res.code = nv->name;
+          res.code = nv->arrayLen > 0
+                         ? (nv->name + "[" + std::to_string(elemIdx) + "]")
+                         : nv->name;
           if (nv->cols > 1) {
-            const uint8_t local =
-                static_cast<uint8_t>((byteOff - nv->startOffset) / 4u);
             res.code.push_back('.');
-            res.code.push_back(LaneChar(local));
+            res.code.push_back(LaneChar(localLane));
           }
           res = Coerce(res, expected, ctx);
           if (op.modifier != dxbc::OperandModifier::None) {
@@ -608,36 +610,42 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       const uint32_t rowByte =
           static_cast<uint32_t>(op.indices[idxDim].imm) * 16u;
       const analysis::NamedCBufferVar* singleVar = nullptr;
+      uint32_t firstElemIdx = 0;
       bool sameVar = true;
       std::string swiz;
       for (uint8_t c = 0; c < 4; ++c) {
         if ((dstMask & (1u << c)) == 0) continue;
         const uint8_t sl = op.SourceLane(c);
         const uint32_t byteOff = rowByte + static_cast<uint32_t>(sl) * 4u;
-        const auto* nv = cb->FindNamedVarAt(byteOff);
+        uint32_t elemIdx = 0;
+        uint8_t localLane = 0;
+        const auto* nv = cb->FindNamedVarAt(byteOff, elemIdx, localLane);
         if (!nv) {
           sameVar = false;
           break;
         }
         if (!singleVar) {
           singleVar = nv;
-        } else if (nv != singleVar) {
+          firstElemIdx = elemIdx;
+        } else if (nv != singleVar || elemIdx != firstElemIdx) {
           sameVar = false;
           break;
         }
-        const uint8_t local =
-            static_cast<uint8_t>((byteOff - nv->startOffset) / 4u);
-        swiz.push_back(LaneChar(local));
+        swiz.push_back(LaneChar(localLane));
       }
       if (sameVar && singleVar) {
         TypedExpr res;
         res.type = singleVar->type;
         res.lanes = count;
         res.isAtomic = true;
+        const std::string base =
+            singleVar->arrayLen > 0
+                ? (singleVar->name + "[" + std::to_string(firstElemIdx) + "]")
+                : singleVar->name;
         res.code = (singleVar->cols == 1 ||
                     swiz == IdentitySwizzle(singleVar->cols))
-                       ? singleVar->name
-                       : (singleVar->name + "." + swiz);
+                       ? base
+                       : (base + "." + swiz);
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);

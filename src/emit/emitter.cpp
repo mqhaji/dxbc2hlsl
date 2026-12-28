@@ -160,6 +160,58 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   const auto& pt = ctx.PhaseTypes();
   ctx.hasSubroutines = pt.hasSubroutines;
 
+  if (ctx.mode == Mode::Readable) {
+    const size_t n = phase.insts.size();
+    ctx.isElseIfHead.assign(n, 0);
+    ctx.skipEndIf.assign(n, 0);
+    std::vector<size_t> matchEnd(n, n);
+    std::vector<size_t> ifStack;
+    for (size_t k = 0; k < n; ++k) {
+      const auto op = phase.insts[k].opcode;
+      if (op == dxbc::Opcode::If || op == dxbc::Opcode::Loop ||
+          op == dxbc::Opcode::Switch) {
+        ifStack.push_back(k);
+      } else if (op == dxbc::Opcode::EndIf || op == dxbc::Opcode::EndLoop ||
+                 op == dxbc::Opcode::EndSwitch) {
+        if (!ifStack.empty()) {
+          matchEnd[ifStack.back()] = k;
+          ifStack.pop_back();
+        }
+      }
+    }
+    auto nextLive = [&](size_t idx) -> size_t {
+      while (idx < n && pt.IsDefSkipped(static_cast<uint32_t>(idx))) ++idx;
+      return idx;
+    };
+    std::vector<size_t> elseForIf(n, n);
+    std::vector<size_t> stack2;
+    for (size_t k = 0; k < n; ++k) {
+      const auto op = phase.insts[k].opcode;
+      if (op == dxbc::Opcode::If) stack2.push_back(k);
+      else if (op == dxbc::Opcode::Else && !stack2.empty()) {
+        elseForIf[stack2.back()] = k;
+      } else if (op == dxbc::Opcode::EndIf && !stack2.empty()) {
+        stack2.pop_back();
+      }
+    }
+    for (size_t outerIf = 0; outerIf < n; ++outerIf) {
+      const size_t e = elseForIf[outerIf];
+      const size_t outerEnd = matchEnd[outerIf];
+      if (e >= n || outerEnd >= n) continue;
+      const size_t innerIf = nextLive(e + 1);
+      if (innerIf >= outerEnd || phase.insts[innerIf].opcode != dxbc::Opcode::If) {
+        continue;
+      }
+      const size_t innerEnd = matchEnd[innerIf];
+      if (innerEnd >= outerEnd) continue;
+      if (nextLive(innerEnd + 1) == outerEnd) {
+        ctx.isElseIfHead[e] = 1;
+        ctx.isElseIfHead[innerIf] = 2;
+        ctx.skipEndIf[innerEnd] = 1;
+      }
+    }
+  }
+
   if (!ctx.hasSubroutines) {
     for (uint32_t i = 0; i < phase.insts.size(); ++i) {
       if (pt.IsDefSkipped(i)) continue;

@@ -67,7 +67,8 @@ Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
   }
 
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
-  const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, pcsg);
+  const auto sigs = analysis::BuildSignatureLayout(
+      shader, isgn, osgn, pcsg, options.mode, &layout);
   const auto types = analysis::AnalyzeTypes(shader, layout, sigs, options.mode);
 
   if (!emit::EmitHlsl(shader, layout, sigs, types, ifce, debugInfo, options,

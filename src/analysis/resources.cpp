@@ -204,66 +204,154 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     std::vector<NamedCBufferVar> candidates;
     std::unordered_set<std::string> localNames;
     bool ok = true;
-    for (const auto& v : cb.rdef->vars) {
-      if (!IsValidHlslIdentifier(v.name) || IsReservedGeneratedName(v.name) ||
-          usedMemberNames.count(v.name) > 0 || localNames.count(v.name) > 0) {
-        ok = false;
-        break;
+
+    auto pickName = [&](const std::string& leaf, const std::string& full) -> std::string {
+      auto usable = [&](const std::string& s) {
+        return IsValidHlslIdentifier(s) && !IsReservedGeneratedName(s) &&
+               usedMemberNames.count(s) == 0 && localNames.count(s) == 0;
+      };
+      if (usable(leaf)) return leaf;
+      if (usable(full)) return full;
+      return {};
+    };
+
+    auto mapScalarType = [](dxbc::ShaderVarType st, ValueType& out) -> bool {
+      switch (st) {
+        case dxbc::ShaderVarType::Float: out = ValueType::Float32; return true;
+        case dxbc::ShaderVarType::Int:   out = ValueType::Sint32;  return true;
+        case dxbc::ShaderVarType::Uint:  out = ValueType::Uint32;  return true;
+        case dxbc::ShaderVarType::Bool:  out = ValueType::Uint32;  return true;
+        default: return false;
       }
-      if (v.type.elements != 0 || !v.type.members.empty()) {
-        ok = false;
-        break;
+    };
+
+    auto flatten = [&](auto& self, const dxbc::ReflectionVarType& t,
+                       const std::string& leafName, const std::string& fullPath,
+                       uint32_t baseOff, int depth) -> bool {
+      if (depth > 8) return false;
+      if (!t.members.empty()) {
+        if (t.elements == 0) {
+          for (const auto& m : t.members) {
+            if (!self(self, m, m.name, fullPath + "_" + m.name,
+                      baseOff + m.offset, depth + 1)) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (t.elements > 16) return false;
+        dxbc::ReflectionVarType single = t;
+        single.elements = 0;
+        const uint32_t singleSize = dxbc::ComputeVarTypeByteSize(single);
+        const uint32_t stride = (singleSize + 15u) & ~15u;
+        for (uint16_t e = 0; e < t.elements; ++e) {
+          const std::string ep = fullPath + "_" + std::to_string(e);
+          const uint32_t eOff = baseOff + static_cast<uint32_t>(e) * stride;
+          for (const auto& m : t.members) {
+            if (!self(self, m, m.name + "_" + std::to_string(e),
+                      ep + "_" + m.name, eOff + m.offset, depth + 1)) {
+              return false;
+            }
+          }
+        }
+        return true;
       }
-      if (v.type.varClass != dxbc::ShaderVarClass::Scalar &&
-          v.type.varClass != dxbc::ShaderVarClass::Vector) {
-        ok = false;
-        break;
-      }
-      if (v.type.rows != 1 || v.type.cols < 1 || v.type.cols > 4) {
-        ok = false;
-        break;
-      }
+
       ValueType vt = ValueType::Unknown;
-      switch (v.type.varType) {
-        case dxbc::ShaderVarType::Float:
-          vt = ValueType::Float32;
-          break;
-        case dxbc::ShaderVarType::Int:
-          vt = ValueType::Sint32;
-          break;
-        case dxbc::ShaderVarType::Uint:
-          vt = ValueType::Uint32;
-          break;
-        default:
-          ok = false;
-          break;
+      if (!mapScalarType(t.varType, vt)) return false;
+
+      if (t.varClass == dxbc::ShaderVarClass::MatrixRows ||
+          t.varClass == dxbc::ShaderVarClass::MatrixColumns) {
+        if ((baseOff % 16u) != 0) return false;
+        const uint16_t regRows =
+            (t.varClass == dxbc::ShaderVarClass::MatrixRows) ? t.rows : t.cols;
+        const uint16_t vecCols =
+            (t.varClass == dxbc::ShaderVarClass::MatrixRows) ? t.cols : t.rows;
+        if (regRows < 1 || vecCols < 1 || vecCols > 4) return false;
+        const uint32_t totalRows =
+            t.elements > 0 ? (static_cast<uint32_t>(t.elements) * regRows) : regRows;
+        if (totalRows > 256u) return false;
+        const std::string chosen = pickName(leafName, fullPath);
+        if (chosen.empty()) return false;
+        NamedCBufferVar nv;
+        nv.name = chosen;
+        nv.startOffset = baseOff;
+        nv.type = vt;
+        nv.cols = static_cast<uint8_t>(vecCols);
+        nv.arrayLen = static_cast<uint16_t>(totalRows);
+        candidates.push_back(std::move(nv));
+        localNames.insert(chosen);
+        return true;
       }
-      if (!ok) break;
-      if ((v.startOffset % 4u) != 0) {
-        ok = false;
-        break;
+
+      if (t.varClass != dxbc::ShaderVarClass::Scalar &&
+          t.varClass != dxbc::ShaderVarClass::Vector) {
+        return false;
       }
-      const uint32_t endByte = v.startOffset + static_cast<uint32_t>(v.type.cols) * 4u - 1u;
-      if ((v.startOffset / 16u) != (endByte / 16u)) {
-        ok = false;
-        break;
+      if (t.rows != 1 || t.cols < 1 || t.cols > 4 || (baseOff % 4u) != 0) {
+        return false;
       }
+      if (t.elements == 0) {
+        const uint32_t endByte = baseOff + static_cast<uint32_t>(t.cols) * 4u - 1u;
+        if ((baseOff / 16u) != (endByte / 16u)) return false;
+      } else {
+        if ((baseOff % 16u) != 0 || t.elements > 256u) return false;
+      }
+      const std::string chosen = pickName(leafName, fullPath);
+      if (chosen.empty()) return false;
       NamedCBufferVar nv;
-      nv.name = v.name;
-      nv.startOffset = v.startOffset;
+      nv.name = chosen;
+      nv.startOffset = baseOff;
       nv.type = vt;
-      nv.cols = static_cast<uint8_t>(v.type.cols);
+      nv.cols = static_cast<uint8_t>(t.cols);
+      nv.arrayLen = t.elements;
       candidates.push_back(std::move(nv));
-      localNames.insert(v.name);
+      localNames.insert(chosen);
+      return true;
+    };
+
+    for (const auto& v : cb.rdef->vars) {
+      if (!flatten(flatten, v.type, v.name, v.name, v.startOffset, 0)) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok || candidates.empty()) continue;
+
+    // Sort and verify no overlapping byte ranges.
+    std::sort(candidates.begin(), candidates.end(),
+              [](const NamedCBufferVar& a, const NamedCBufferVar& b) {
+                return a.startOffset < b.startOffset;
+              });
+    for (size_t i = 1; i < candidates.size(); ++i) {
+      const auto& prev = candidates[i - 1];
+      const uint32_t prevEnd =
+          prev.arrayLen > 0
+              ? (prev.startOffset + (static_cast<uint32_t>(prev.arrayLen) - 1u) * 16u +
+                 static_cast<uint32_t>(prev.cols) * 4u)
+              : (prev.startOffset + static_cast<uint32_t>(prev.cols) * 4u);
+      if (candidates[i].startOffset < prevEnd) {
+        ok = false;
+        break;
+      }
     }
     if (!ok) continue;
 
     // Verify every static lane read of this cbuffer hits a declared var.
     auto findInCandidates = [&](uint32_t byteOff) -> bool {
       for (const auto& nv : candidates) {
-        if (byteOff >= nv.startOffset &&
-            byteOff < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
-          return true;
+        if (nv.arrayLen == 0) {
+          if (byteOff >= nv.startOffset &&
+              byteOff < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
+            return true;
+          }
+        } else if (byteOff >= nv.startOffset) {
+          const uint32_t rel = byteOff - nv.startOffset;
+          const uint32_t elem = rel / 16u;
+          const uint32_t inRow = rel % 16u;
+          if (elem < nv.arrayLen && inRow < static_cast<uint32_t>(nv.cols) * 4u) {
+            return true;
+          }
         }
       }
       return false;
@@ -386,11 +474,25 @@ bool ResolveCBufferMemberAtByteOffset(const dxbc::ReflectionCBuffer& cb,
   return false;
 }
 
-const NamedCBufferVar* CBufferLayout::FindNamedVarAt(uint32_t byteOffset) const {
+const NamedCBufferVar* CBufferLayout::FindNamedVarAt(
+    uint32_t byteOffset, uint32_t& outElemIdx, uint8_t& outLocalLane) const {
   for (const auto& nv : namedVars) {
-    if (byteOffset >= nv.startOffset &&
-        byteOffset < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
-      return &nv;
+    if (nv.arrayLen == 0) {
+      if (byteOffset >= nv.startOffset &&
+          byteOffset < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
+        outElemIdx = 0;
+        outLocalLane = static_cast<uint8_t>((byteOffset - nv.startOffset) / 4u);
+        return &nv;
+      }
+    } else if (byteOffset >= nv.startOffset) {
+      const uint32_t rel = byteOffset - nv.startOffset;
+      const uint32_t elem = rel / 16u;
+      const uint32_t inRow = rel % 16u;
+      if (elem < nv.arrayLen && inRow < static_cast<uint32_t>(nv.cols) * 4u) {
+        outElemIdx = elem;
+        outLocalLane = static_cast<uint8_t>(inRow / 4u);
+        return &nv;
+      }
     }
   }
   return nullptr;

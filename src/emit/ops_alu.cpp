@@ -31,25 +31,175 @@ std::string EmitBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
   } else {
     bCode = WrapParens(b);
   }
-  if (opStr[0] == '+' && opStr[1] == '\0' &&
-      inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
-      b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' &&
-      b.code.back() == ')') {
-    int depth = 0;
-    bool outerWrapsAll = true;
-    for (size_t i = 0; i + 1 < b.code.size(); ++i) {
-      if (b.code[i] == '(') ++depth;
-      else if (b.code[i] == ')') --depth;
-      if (depth == 0) {
-        outerWrapsAll = false;
-        break;
+  if (opStr[0] == '+' && opStr[1] == '\0') {
+    auto unwrapNegParen = [](const std::string& s, std::string& out) -> bool {
+      if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') {
+        return false;
       }
+      int depth = 0;
+      for (size_t i = 0; i + 1 < s.size(); ++i) {
+        if (s[i] == '(') ++depth;
+        else if (s[i] == ')') --depth;
+        if (depth == 0) return false;
+      }
+      out = s.substr(2, s.size() - 3);
+      return true;
+    };
+    std::string inner;
+    if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
+        unwrapNegParen(b.code, inner)) {
+      return WrapParens(a) + " - " + inner;
     }
-    if (outerWrapsAll) {
-      return WrapParens(a) + " - " + b.code.substr(2, b.code.size() - 3);
+    if (ctx.mode == Mode::Readable &&
+        inst.operands[1].modifier == dxbc::OperandModifier::Neg &&
+        inst.operands[2].modifier == dxbc::OperandModifier::None &&
+        unwrapNegParen(a.code, inner)) {
+      return WrapParens(b) + " - " + inner;
+    }
+    if (ctx.mode == Mode::Readable && b.isImmediate && b.lanes == 1 &&
+        b.code.size() > 1 && b.code[0] == '-' && b.code[1] != '(' &&
+        b.code != "-0.0") {
+      return WrapParens(a) + " - " + b.code.substr(1);
     }
   }
   return WrapParens(a) + " " + opStr + " " + bCode;
+}
+
+bool TryEmitCompoundBinary(const dxbc::Instruction& inst, uint32_t instIdx,
+                           const char* compoundOp, const char* plainOp,
+                           ValueType type, EmitContext& ctx,
+                           bool maskShift = false) {
+  if (ctx.mode != Mode::Readable || inst.saturate) return false;
+  const auto& dst = inst.operands[0];
+  const auto& srcA = inst.operands[1];
+  if (dst.type != dxbc::OperandType::Temp ||
+      srcA.type != dxbc::OperandType::Temp ||
+      dst.Reg() != srcA.Reg() ||
+      srcA.modifier != dxbc::OperandModifier::None) {
+    return false;
+  }
+  const uint8_t mask = dst.writeMask & 0xFu;
+  const uint8_t count = MaskLaneCount(mask);
+  if (count == 0) return false;
+  const auto& pt = ctx.PhaseTypes();
+  StorageBank firstBank = StorageBank::Float32;
+  bool first = true;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    if (srcA.SourceLane(c) != c) return false;
+    if (pt.GetFusedDefInst(instIdx, 1, c) >= 0) return false;
+    const StorageBank db = pt.GetDefBank(instIdx, 0, c);
+    const StorageBank ub = pt.GetUseBank(instIdx, 1, c);
+    if (db != ub) return false;
+    if (first) {
+      firstBank = db;
+      first = false;
+    } else if (db != firstBank) {
+      return false;
+    }
+  }
+  if (BankToValueType(firstBank) != type) return false;
+
+  const std::string lhs = (mask == 0xFu)
+                              ? TempName(dst.Reg(), firstBank)
+                              : (TempName(dst.Reg(), firstBank) + "." + MaskSuffix(mask));
+  const auto b = ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
+  std::string bCode;
+  if (maskShift) {
+    bool allSameImm = b.isImmediate;
+    for (uint8_t k = 1; k < b.lanes && allSameImm; ++k) {
+      if (b.immBits[k] != b.immBits[0]) allSameImm = false;
+    }
+    if (allSameImm) {
+      bCode = std::to_string(b.immBits[0] & 31u) + "u";
+    } else if (type == ValueType::Sint32) {
+      bCode = "(uint)" + WrapParens(b) + " & 31u";
+    } else {
+      bCode = WrapParens(b) + " & 31u";
+    }
+  } else {
+    bCode = b.code;
+  }
+  if (plainOp[0] == '+' && plainOp[1] == '\0') {
+    if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
+        b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' &&
+        b.code.back() == ')') {
+      int depth = 0;
+      bool wraps = true;
+      for (size_t i = 0; i + 1 < b.code.size(); ++i) {
+        if (b.code[i] == '(') ++depth;
+        else if (b.code[i] == ')') --depth;
+        if (depth == 0) { wraps = false; break; }
+      }
+      if (wraps) {
+        ctx.Line(lhs + " -= " + b.code.substr(2, b.code.size() - 3) + ";");
+        return true;
+      }
+    }
+    if (b.isImmediate && b.lanes == 1 && b.code.size() > 1 &&
+        b.code[0] == '-' && b.code[1] != '(' && b.code != "-0.0") {
+      ctx.Line(lhs + " -= " + b.code.substr(1) + ";");
+      return true;
+    }
+  }
+  ctx.Line(lhs + " " + compoundOp + " " + bCode + ";");
+  return true;
+}
+
+bool EmitMinCall(const dxbc::Instruction& inst, uint32_t instIdx,
+                 ValueType type, EmitContext& ctx) {
+  const auto& dst = inst.operands[0];
+  const uint8_t mask = dst.writeMask & 0xFu;
+  const auto a = ReadOperand(inst.operands[1], mask, type, instIdx, 1, ctx);
+  const auto b = ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
+  if (ctx.mode == Mode::Readable && type == ValueType::Float32) {
+    auto trySaturate = [](const TypedExpr& one, const TypedExpr& mx,
+                          std::string& outInner) -> bool {
+      if (!one.isImmediate || one.lanes != 1 || one.immBits[0] != 0x3F800000u) {
+        return false;
+      }
+      if (mx.code.size() < 10 || !mx.code.starts_with("max(") ||
+          mx.code.back() != ')') {
+        return false;
+      }
+      const std::string body = mx.code.substr(4, mx.code.size() - 5);
+      int depth = 0;
+      size_t comma = std::string::npos;
+      for (size_t i = 0; i < body.size(); ++i) {
+        if (body[i] == '(') ++depth;
+        else if (body[i] == ')') --depth;
+        else if (body[i] == ',' && depth == 0) {
+          comma = i;
+          break;
+        }
+      }
+      if (comma == std::string::npos) return false;
+      const std::string l = body.substr(0, comma);
+      size_t rs = comma + 1;
+      while (rs < body.size() && body[rs] == ' ') ++rs;
+      const std::string r = body.substr(rs);
+      if (r == "0.0") {
+        outInner = l;
+        return true;
+      }
+      if (l == "0.0") {
+        outInner = r;
+        return true;
+      }
+      return false;
+    };
+    std::string inner;
+    if (trySaturate(b, a, inner) || trySaturate(a, b, inner)) {
+      TypedExpr res{"saturate(" + inner + ")", type, MaskLaneCount(mask), true,
+                    false, {}, false};
+      WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      return true;
+    }
+  }
+  TypedExpr res{"min(" + a.code + ", " + b.code + ")", type,
+                MaskLaneCount(mask), true, false, {}, false};
+  WriteOperand(dst, res, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+  return true;
 }
 
 bool EmitCall1(const dxbc::Instruction& inst, uint32_t instIdx,
@@ -127,6 +277,28 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
 
   switch (inst.opcode) {
     case Op::Mov: {
+      // Skip provably no-op self-moves (r0.xy = r0.xy;) in Mode::Readable.
+      if (ctx.mode == Mode::Readable && !inst.saturate &&
+          inst.preciseMask == 0 && dst.type == dxbc::OperandType::Temp &&
+          inst.operands[1].type == dxbc::OperandType::Temp &&
+          dst.Reg() == inst.operands[1].Reg() &&
+          inst.operands[1].modifier == dxbc::OperandModifier::None &&
+          dst.minPrecision == dxbc::MinPrecision::Default &&
+          inst.operands[1].minPrecision == dxbc::MinPrecision::Default &&
+          count > 0) {
+        const auto& pt = ctx.PhaseTypes();
+        bool allNoOp = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (inst.operands[1].SourceLane(c) != c ||
+              pt.GetFusedDefInst(instIdx, 1, c) >= 0 ||
+              pt.GetDefBank(instIdx, 0, c) != pt.GetUseBank(instIdx, 1, c)) {
+            allNoOp = false;
+            break;
+          }
+        }
+        if (allNoOp) return true;
+      }
       // Handle min16 precision narrowing/widening cleanly.
       if (dst.minPrecision != dxbc::MinPrecision::Default ||
           inst.operands[1].minPrecision != dxbc::MinPrecision::Default) {
@@ -260,13 +432,19 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
 
     // Float binary / ternary ops (precision-aware for min16float)
     case Op::Add:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "+=", "+", fType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     case Op::Mul:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "*", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "*=", "*", fType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "*", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     case Op::Div:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "/", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "/=", "/", fType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "/", fType, ctx), fType, count, false, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
+      }
       return true;
     case Op::Mad: {
       const auto a = ReadOperand(inst.operands[1], mask, fType, instIdx, 1, ctx);
@@ -296,7 +474,7 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::Dp4:
       return EmitDot(inst, instIdx, 4, ctx);
     case Op::Min:
-      return EmitCall2(inst, instIdx, "min", fType, ctx);
+      return EmitMinCall(inst, instIdx, fType, ctx);
     case Op::Max:
       return EmitCall2(inst, instIdx, "max", fType, ctx);
     case Op::Rcp:
@@ -429,7 +607,9 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
 
     // Integer / bitwise ops (precision-aware for min16int/min16uint)
     case Op::IAdd:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", sType, ctx), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "+=", "+", sType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "+", sType, ctx), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
     case Op::IMad: {
       const auto a = ReadOperand(inst.operands[1], mask, sType, instIdx, 1, ctx);
@@ -461,13 +641,19 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       return true;
     }
     case Op::And:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "&", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "&=", "&", uType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "&", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
     case Op::Or:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "|", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "|=", "|", uType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "|", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
     case Op::Xor:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "^", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "^=", "^", uType, ctx)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "^", uType, ctx), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
     case Op::Not: {
       const auto a = ReadOperand(inst.operands[1], mask, uType, instIdx, 1, ctx);
@@ -475,13 +661,19 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       return true;
     }
     case Op::IShl:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "<<", uType, ctx, true), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, "<<=", "<<", uType, ctx, true)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, "<<", uType, ctx, true), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
     case Op::UShr:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", uType, ctx, true), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, ">>=", ">>", uType, ctx, true)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", uType, ctx, true), uType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
     case Op::IShr:
-      WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", sType, ctx, true), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      if (!TryEmitCompoundBinary(inst, instIdx, ">>=", ">>", sType, ctx, true)) {
+        WriteOperand(dst, {EmitBinaryOp(inst, instIdx, ">>", sType, ctx, true), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+      }
       return true;
 
     case Op::IMul:

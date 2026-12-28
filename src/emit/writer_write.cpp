@@ -66,6 +66,33 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
     } else {
       rCode = WrapParens(rhs);
     }
+    if (opStr[0] == '+' && opStr[1] == '\0') {
+      auto unwrapNeg = [](const std::string& s, std::string& out) -> bool {
+        if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') return false;
+        int d = 0;
+        for (size_t i = 0; i + 1 < s.size(); ++i) {
+          if (s[i] == '(') ++d;
+          else if (s[i] == ')') --d;
+          if (d == 0) return false;
+        }
+        out = s.substr(2, s.size() - 3);
+        return true;
+      };
+      std::string inner;
+      if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
+          unwrapNeg(rhs.code, inner)) {
+        return finish({WrapParens(lhs) + " - " + inner, t, 1, false, false, {}, false});
+      }
+      if (inst.operands[1].modifier == dxbc::OperandModifier::Neg &&
+          inst.operands[2].modifier == dxbc::OperandModifier::None &&
+          unwrapNeg(lhs.code, inner)) {
+        return finish({WrapParens(rhs) + " - " + inner, t, 1, false, false, {}, false});
+      }
+      if (rhs.isImmediate && rhs.lanes == 1 && rhs.code.size() > 1 &&
+          rhs.code[0] == '-' && rhs.code[1] != '(' && rhs.code != "-0.0") {
+        return finish({WrapParens(lhs) + " - " + rhs.code.substr(1), t, 1, false, false, {}, false});
+      }
+    }
     return finish({WrapParens(lhs) + " " + opStr + " " + rCode, t, 1, false, false, {}, false});
   };
   auto emitFn1 = [&](const char* fn, ValueType st, ValueType dt) {
@@ -88,7 +115,38 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
     case Op::Add: return emitBin("+", ValueType::Float32);
     case Op::Mul: return emitBin("*", ValueType::Float32);
     case Op::Div: return emitBin("/", ValueType::Float32);
-    case Op::Min: return emitFn2("min", ValueType::Float32);
+    case Op::Min: {
+      const auto a = ReadOperandLane(inst.operands[1], dstLane, ValueType::Float32, defInstIdx, 1, ctx);
+      const auto b = ReadOperandLane(inst.operands[2], dstLane, ValueType::Float32, defInstIdx, 2, ctx);
+      if (ctx.mode == Mode::Readable) {
+        auto trySat = [](const TypedExpr& one, const TypedExpr& mx,
+                         std::string& outInner) -> bool {
+          if (!one.isImmediate || one.immBits[0] != 0x3F800000u) return false;
+          if (mx.code.size() < 10 || !mx.code.starts_with("max(") || mx.code.back() != ')') return false;
+          const std::string body = mx.code.substr(4, mx.code.size() - 5);
+          int d = 0;
+          size_t comma = std::string::npos;
+          for (size_t i = 0; i < body.size(); ++i) {
+            if (body[i] == '(') ++d;
+            else if (body[i] == ')') --d;
+            else if (body[i] == ',' && d == 0) { comma = i; break; }
+          }
+          if (comma == std::string::npos) return false;
+          const std::string l = body.substr(0, comma);
+          size_t rs = comma + 1;
+          while (rs < body.size() && body[rs] == ' ') ++rs;
+          const std::string r = body.substr(rs);
+          if (r == "0.0") { outInner = l; return true; }
+          if (l == "0.0") { outInner = r; return true; }
+          return false;
+        };
+        std::string inner;
+        if (trySat(b, a, inner) || trySat(a, b, inner)) {
+          return finish({"saturate(" + inner + ")", ValueType::Float32, 1, true, false, {}, false});
+        }
+      }
+      return finish({"min(" + a.code + ", " + b.code + ")", ValueType::Float32, 1, true, false, {}, false});
+    }
     case Op::Max: return emitFn2("max", ValueType::Float32);
     case Op::Rcp: return emitFn1("rcp", ValueType::Float32, ValueType::Float32);
     case Op::Rsq: return emitFn1("rsqrt", ValueType::Float32, ValueType::Float32);

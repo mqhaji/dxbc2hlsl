@@ -3,6 +3,7 @@
 #include "analysis/resources.h"
 #include "dxbc/container.h"
 #include "dxbc/decoder.h"
+#include "dxbc2hlsl/dxbc2hlsl.h"
 
 #include <cstdint>
 #include <string>
@@ -50,6 +51,8 @@ SignatureLayout BuildSignatureLayout(
     const dxbc::DecodedShader& shader,
     const std::vector<dxbc::SignatureElement>& isgn,
     const std::vector<dxbc::SignatureElement>& osgn,
-    const std::vector<dxbc::SignatureElement>& pcsg);
+    const std::vector<dxbc::SignatureElement>& pcsg,
+    Mode mode = Mode::Exact,
+    const ShaderLayout* resLayout = nullptr);
 
 }  // namespace dxbc2hlsl::analysis

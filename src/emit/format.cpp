@@ -212,7 +212,21 @@ std::string TempName(uint32_t reg, StorageBank bank) {
 }
 
 std::string WrapParens(const TypedExpr& e) {
-  return e.isAtomic ? e.code : ("(" + e.code + ")");
+  if (e.isAtomic) return e.code;
+  if (e.code.size() >= 2 && e.code.front() == '(' && e.code.back() == ')') {
+    int depth = 0;
+    bool wraps = true;
+    for (size_t i = 0; i + 1 < e.code.size(); ++i) {
+      if (e.code[i] == '(') ++depth;
+      else if (e.code[i] == ')') --depth;
+      if (depth == 0) {
+        wraps = false;
+        break;
+      }
+    }
+    if (wraps) return e.code;
+  }
+  return "(" + e.code + ")";
 }
 
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,

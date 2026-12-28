@@ -100,15 +100,27 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::Nop:
       return true;
     case Op::If:
-      ctx.Line("if (" + FormatBoolCond(inst, instIdx, ctx) + ") {");
-      ctx.indent++;
+      if (instIdx < ctx.isElseIfHead.size() && ctx.isElseIfHead[instIdx] == 2) {
+        if (ctx.indent > 1) ctx.indent--;
+        ctx.Line("} else if (" + FormatBoolCond(inst, instIdx, ctx) + ") {");
+        ctx.indent++;
+      } else {
+        ctx.Line("if (" + FormatBoolCond(inst, instIdx, ctx) + ") {");
+        ctx.indent++;
+      }
       return true;
     case Op::Else:
+      if (instIdx < ctx.isElseIfHead.size() && ctx.isElseIfHead[instIdx] == 1) {
+        return true;
+      }
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("} else {");
       ctx.indent++;
       return true;
     case Op::EndIf:
+      if (instIdx < ctx.skipEndIf.size() && ctx.skipEndIf[instIdx] != 0) {
+        return true;
+      }
       if (ctx.indent > 1) ctx.indent--;
       ctx.Line("}");
       return true;

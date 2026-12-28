@@ -42,6 +42,7 @@ struct NamedCBufferVar {
   uint32_t startOffset = 0;
   ValueType type = ValueType::Float32;
   uint8_t cols = 1;
+  uint16_t arrayLen = 0;  // 0 = scalar/vector; >0 = T name[arrayLen] (16-byte stride)
 };
 
 struct CBufferLayout {
@@ -59,7 +60,9 @@ struct CBufferLayout {
   std::vector<NamedCBufferVar> namedVars;
   std::vector<uint32_t> boolOffsets;  // byte offsets of bool members (emit raw uint if read as bits)
 
-  const NamedCBufferVar* FindNamedVarAt(uint32_t byteOffset) const;
+  const NamedCBufferVar* FindNamedVarAt(uint32_t byteOffset,
+                                        uint32_t& outElemIdx,
+                                        uint8_t& outLocalLane) const;
 };
 
 struct SrvLayout {

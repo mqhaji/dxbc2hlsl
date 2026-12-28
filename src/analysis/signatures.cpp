@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <string_view>
+#include <unordered_set>
 
 namespace dxbc2hlsl::analysis {
 
@@ -220,13 +221,78 @@ const SigField* SignatureLayout::FindOutputBySysVal(
   return nullptr;
 }
 
+std::string MakeSemanticFieldName(const dxbc::SignatureElement& el,
+                                  const char* prefix, size_t fallbackIdx,
+                                  std::unordered_set<std::string>& usedNames) {
+  std::string base;
+  if (IEquals(el.semanticName, "SV_Position")) {
+    base = std::string(prefix) + "pos";
+  } else if (IEquals(el.semanticName, "SV_IsFrontFace")) {
+    base = std::string(prefix) + "frontFace";
+  } else if (IEquals(el.semanticName, "SV_Target")) {
+    base = std::string(prefix) + "target" + std::to_string(el.semanticIndex);
+  } else if (IEquals(el.semanticName, "SV_ClipDistance")) {
+    base = std::string(prefix) + "clip" + std::to_string(el.semanticIndex);
+  } else if (IEquals(el.semanticName, "SV_CullDistance")) {
+    base = std::string(prefix) + "cull" + std::to_string(el.semanticIndex);
+  } else if (IEquals(el.semanticName, "SV_VertexID")) {
+    base = std::string(prefix) + "vertexId";
+  } else if (IEquals(el.semanticName, "SV_InstanceID")) {
+    base = std::string(prefix) + "instanceId";
+  } else if (IEquals(el.semanticName, "SV_PrimitiveID")) {
+    base = std::string(prefix) + "primId";
+  } else if (IEquals(el.semanticName, "SV_SampleIndex")) {
+    base = std::string(prefix) + "sampleIdx";
+  } else if (IEquals(el.semanticName, "SV_RenderTargetArrayIndex")) {
+    base = std::string(prefix) + "rtIndex";
+  } else if (IEquals(el.semanticName, "SV_ViewportArrayIndex")) {
+    base = std::string(prefix) + "vpIndex";
+  } else if (IEquals(el.semanticName, "SV_Coverage")) {
+    base = std::string(prefix) + "coverage";
+  } else if (IEquals(el.semanticName, "SV_InnerCoverage")) {
+    base = std::string(prefix) + "innerCoverage";
+  } else {
+    base = prefix;
+    for (char ch : el.semanticName) {
+      if (base.size() >= 30) break;
+      const unsigned char uc = static_cast<unsigned char>(ch);
+      base.push_back(std::isalnum(uc) ? static_cast<char>(std::tolower(uc)) : '_');
+    }
+    if (base.size() == std::string_view(prefix).size()) {
+      base += std::to_string(fallbackIdx);
+    } else if (el.semanticIndex > 0) {
+      base += std::to_string(el.semanticIndex);
+    }
+  }
+  std::string cand = base;
+  int suffix = 1;
+  while (usedNames.count(cand) > 0) {
+    cand = base + "_" + std::to_string(suffix++);
+  }
+  usedNames.insert(cand);
+  return cand;
+}
+
 SignatureLayout BuildSignatureLayout(
     const dxbc::DecodedShader& shader,
     const std::vector<dxbc::SignatureElement>& isgn,
     const std::vector<dxbc::SignatureElement>& osgn,
-    const std::vector<dxbc::SignatureElement>& pcsg) {
+    const std::vector<dxbc::SignatureElement>& pcsg,
+    Mode mode,
+    const ShaderLayout* resLayout) {
   SignatureLayout layout;
   const bool isPs = (shader.stage == dxbc::ShaderStage::Pixel);
+  std::unordered_set<std::string> usedFieldNames;
+  if (mode == Mode::Readable && resLayout) {
+    for (const auto& c : resLayout->cbuffers) {
+      usedFieldNames.insert(c.name);
+      for (const auto& nv : c.namedVars) usedFieldNames.insert(nv.name);
+    }
+    for (const auto& s : resLayout->srvs) usedFieldNames.insert(s.name);
+    for (const auto& u : resLayout->uavs) usedFieldNames.insert(u.name);
+    for (const auto& s : resLayout->samplers) usedFieldNames.insert(s.name);
+    for (const auto& g : resLayout->tgsm) usedFieldNames.insert(g.name);
+  }
 
   // Inputs
   {
@@ -293,7 +359,9 @@ SignatureLayout BuildSignatureLayout(
             IEquals(el.semanticName, "SV_InnerCoverage");
         f.isArray1 = sep.count(i) > 0 && !f.isPostInterpSysVal;
       }
-      f.fieldName = "v" + std::to_string(i);
+      f.fieldName = (mode == Mode::Readable)
+                        ? MakeSemanticFieldName(el, "v_", i, usedFieldNames)
+                        : ("v" + std::to_string(i));
       layout.inputs.push_back(std::move(f));
     }
 
@@ -378,7 +446,9 @@ SignatureLayout BuildSignatureLayout(
         f.type = ValueType::Uint32;
         layout.hasOutputStencilRef = true;
       } else {
-        f.fieldName = "o" + std::to_string(i);
+        f.fieldName = (mode == Mode::Readable)
+                          ? MakeSemanticFieldName(el, "o_", i, usedFieldNames)
+                          : ("o" + std::to_string(i));
       }
       layout.outputs.push_back(std::move(f));
     }
