@@ -32,6 +32,19 @@ if(MSVC)
     target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus)
 endif()
 
+enable_testing()
+
+add_executable(unit_tests
+    tests/unit_tests.cpp
+)
+target_link_libraries(unit_tests PRIVATE dxbc2hlsl_lib)
+target_compile_features(unit_tests PRIVATE cxx_std_20)
+target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(unit_tests PRIVATE /W4 /permissive- /Zc:__cplusplus)
+endif()
+add_test(NAME unit_tests COMMAND unit_tests)
+
 add_executable(warp_verify
     tests/warp_verify.cpp
 )

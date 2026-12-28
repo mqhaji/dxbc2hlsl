@@ -1,0 +1,275 @@
+param(
+    [string]$Decompiler = "$PSScriptRoot\..\bin\Release\dxbc2hlsl.exe",
+    [string]$Fxc = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.28000.0\x64\fxc.exe",
+    [string]$WarpVerify = "$PSScriptRoot\..\bin\Release\warp_verify.exe",
+    [int]$Milestone = 0,
+    [string]$Filter = "",
+    [ValidateSet("both", "full", "stripped")][string]$Mode = "both",
+    [switch]$Hardware,
+    [switch]$StopOnFail
+)
+
+$ErrorActionPreference = "Continue"
+$dir = "$PSScriptRoot\..\build\verify"
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+
+function Get-ShaderSignature([string]$Listing) {
+    if (-not (Test-Path -LiteralPath $Listing)) { return "" }
+    $stage = ""
+    $rows = foreach ($line in Get-Content -LiteralPath $Listing) {
+        if ($line -match '^// (Input|Output|Patch Constant) signature:') { $stage = $Matches[1] }
+        if ($stage -and $line -match '^// \w+\s+\d+\s+[xyzw]+\s+\d+\s+\w+\s+\w+') {
+            "$stage " + (($line -split '\s+')[1..6] -join ' ')
+        }
+    }
+    ($rows | Sort-Object) -join "|"
+}
+
+# Format: @(milestone, profile, entry, kind)  kind: "hlsl" | "fixture"
+$cases = @(
+    # Milestone 1: core VS/PS/CS ALU, cbuffers, basic control flow, signatures (26 * 2 = 52)
+    @(1, "vs_4_0", "vs", "hlsl"),
+    @(1, "ps_5_0", "ps", "hlsl"),
+    @(1, "cs_5_0", "cs", "hlsl"),
+    @(1, "ps_5_0", "mask", "hlsl"),
+    @(1, "vs_5_0", "packed", "hlsl"),
+    @(1, "vs_5_0", "split", "hlsl"),
+    @(1, "ps_5_0", "colorScalePS", "hlsl"),
+    @(1, "ps_5_0", "bits", "hlsl"),
+    @(1, "ps_5_0", "packedPS", "hlsl"),
+    @(1, "cs_5_0", "wordcopy", "hlsl"),
+    @(1, "ps_5_0", "cleanBranch", "hlsl"),
+    @(1, "cs_5_0", "cleanThreadId", "hlsl"),
+    @(1, "ps_5_0", "eq_float_math", "hlsl"),
+    @(1, "cs_5_0", "eq_int_bitops", "hlsl"),
+    @(1, "cs_5_0", "eq_flow_and_splits", "hlsl"),
+    @(1, "vs_5_0", "eq_vs_packed", "hlsl"),
+    @(1, "ps_5_0", "eq_ps_mrt_depth", "hlsl"),
+    @(1, "ps_5_0", "eq_discard_live_cmp", "hlsl"),
+    @(1, "cs_5_0", "eq_word_to_float_index", "hlsl"),
+    @(1, "cs_5_0", "eq_alu_bit_and_ctrl", "hlsl"),
+    @(1, "vs_5_0", "eq_vs_clip_cull", "hlsl"),
+    @(1, "ps_5_0", "eq_ps_packed_sysval", "hlsl"),
+    @(1, "ps_5_0", "eq_ps_earlyz", "hlsl"),
+    @(1, "ps_5_0", "eq_ps_depth_ge", "hlsl"),
+    @(1, "ps_5_0", "eq_ps_uint_rt_depth_le", "hlsl"),
+    @(1, "ps_5_0", "eq_ps_uint_f16_target", "hlsl"),
+
+    # Milestone 2: textures, samplers, UAVs, TGSM, atomics, raw/structured/counter buffers (12 * 2 = 24)
+    @(2, "cs_5_0", "msadTest", "hlsl"),
+    @(2, "ps_5_0", "eq_textures_all", "hlsl"),
+    @(2, "cs_5_0", "eq_uav_tgsm_atomics", "hlsl"),
+    @(2, "ps_5_0", "eq_eval_and_fma", "hlsl"),
+    @(2, "cs_5_0", "eq_swapc_and_int_uav", "hlsl"),
+    @(2, "cs_5_0", "eq_signed_atomics", "hlsl"),
+    @(2, "cs_5_0", "eq_mixed_atomic", "hlsl"),
+    @(2, "cs_5_0", "eq_mixed_tgsm_atomic", "hlsl"),
+    @(2, "cs_5_0", "eq_imm_atomics_and_raw_tgsm", "hlsl"),
+    @(2, "cs_5_0", "eq_bufinfo_and_textures_extra", "hlsl"),
+    @(2, "cs_5_0", "eq_cs_append_consume", "hlsl"),
+    @(2, "cs_5_0", "eq_cs_nested_sb", "hlsl"),
+
+    # Milestone 3: SM 5.1 spaces/arrays/ROVs/min16/tiled/counters, indexable temps, precise (18 * 2 = 36)
+    @(3, "ps_5_1", "table", "hlsl"),
+    @(3, "cs_5_1", "minPrecisionAbs", "hlsl"),
+    @(3, "ps_5_0", "tiledStatusTest", "hlsl"),
+    @(3, "ps_5_1", "rovTest", "hlsl"),
+    @(3, "ps_5_1", "unboundedTable", "hlsl"),
+    @(3, "ps_5_0", "indexedMin", "hlsl"),
+    @(3, "ps_5_1", "eq_sm51_spaces", "hlsl"),
+    @(3, "ps_5_1", "eq_sm51_unbounded", "hlsl"),
+    @(3, "ps_5_1", "eq_sm51_rov", "hlsl"),
+    @(3, "cs_5_1", "eq_sm51_minprec", "hlsl"),
+    @(3, "ps_5_0", "eq_sm51_tiled", "hlsl"),
+    @(3, "ps_5_0", "eq_ps_deriv_sat_and_gather_po", "hlsl"),
+    @(3, "cs_5_0", "eq_cs_matrices_x0_neg_switch", "hlsl"),
+    @(3, "cs_5_1", "eq_cs_sm51_uav_arrays", "hlsl"),
+    @(3, "vs_5_1", "eq_vs51_int_and_arrays", "hlsl"),
+    @(3, "ps_5_0", "eq_ps_minprec_mix", "hlsl"),
+    @(3, "cs_5_1", "eq_cs_sm51_counter_arr", "hlsl"),
+    @(3, "cs_5_0", "eq_cs_multi_x_and_sub", "hlsl"),
+
+    # Milestone 4: doubles, GS, HS, DS, subroutines, IFCE, SM 4.0/4.1, asm_edge_ops fixtures (30 * 2 = 60)
+    @(4, "ps_4_1", "outline", "hlsl"),
+    @(4, "ps_5_0", "combinedSampler", "hlsl"),
+    @(4, "cs_5_0", "doubleTest", "hlsl"),
+    @(4, "gs_5_0", "multiStreamGS", "hlsl"),
+    @(4, "cs_5_0", "eq_double_ops", "hlsl"),
+    @(4, "gs_5_0", "eq_gs_multistream", "hlsl"),
+    @(4, "ds_5_0", "eq_ds_tri", "hlsl"),
+    @(4, "ds_5_0", "eq_ds_quad", "hlsl"),
+    @(4, "hs_5_0", "eq_hs_tri", "hlsl"),
+    @(4, "hs_5_0", "eq_hs_quad", "hlsl"),
+    @(4, "hs_5_0", "eq_hs_passthrough", "hlsl"),
+    @(4, "cs_5_0", "eq_subroutine_call", "hlsl"),
+    @(4, "cs_5_0", "eq_double_lanes", "hlsl"),
+    @(4, "gs_5_1", "eq_gs_51", "hlsl"),
+    @(4, "ds_5_1", "eq_ds_51", "hlsl"),
+    @(4, "hs_5_1", "eq_hs_51", "hlsl"),
+    @(4, "gs_5_0", "eq_gs_instanced", "hlsl"),
+    @(4, "hs_5_0", "eq_hs_isoline", "hlsl"),
+    @(4, "ds_5_0", "eq_ds_isoline", "hlsl"),
+    @(4, "ps_5_0", "eq_ps_interface", "hlsl"),
+    @(4, "ps_4_0", "eq_ps_40_deriv", "hlsl"),
+    @(4, "gs_4_0", "eq_gs_40_emit_cut", "hlsl"),
+    @(4, "ps_5_0", "eq_ps_tiled_all_and_double_absneg", "hlsl"),
+    @(4, "hs_5_0", "eq_hs_join_phase", "hlsl"),
+    @(4, "ps_5_0", "eq_ps_interface_array", "hlsl"),
+    @(4, "gs_5_0", "eq_gs_lineadj_vp_rt", "hlsl"),
+    @(4, "gs_5_0", "eq_gs_triadj_points", "hlsl"),
+    @(4, "cs_5_0", "eq_cs_doubles_adv", "hlsl"),
+    @(4, "hs_5_0", "eq_hs_int_x0", "hlsl"),
+    @(4, "cs_5_0", "asm_edge_ops", "fixture")
+)
+
+$modes = if ($Mode -eq "both") { @("full", "stripped") } else { @($Mode) }
+
+$selectedCount = 0
+$origCompileFail = 0
+$decompileFail = 0
+$fxcRecompileFail = 0
+$sigMismatch = 0
+$structuralFail = 0
+$failures = New-Object System.Collections.Generic.List[string]
+$warpPairs = New-Object System.Collections.Generic.List[string]
+
+foreach ($case in $cases) {
+    $ms, $profile, $entry, $kind = $case
+    if ($Milestone -gt 0 -and $ms -gt $Milestone) { continue }
+    foreach ($m in $modes) {
+        $id = "$entry-$profile-$m"
+        if ($Filter -and ($id -notmatch $Filter)) { continue }
+        $selectedCount++
+
+        $file = "$dir\$id.cso"
+        $origAsm = "$file.asm"
+        $hlslPath = "$dir\$id.hlsl"
+        $newCso = "$file.new.cso"
+        $newAsm = "$file.new.asm"
+        Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm -ErrorAction SilentlyContinue
+
+        if ($kind -eq "fixture") {
+            $fixture = "$PSScriptRoot\fixtures\$id.cso"
+            if (-not (Test-Path -LiteralPath $fixture)) {
+                $origCompileFail++
+                $failures.Add("FIXTURE_MISSING`t$id")
+                if ($StopOnFail) { break }
+                continue
+            }
+            Copy-Item -LiteralPath $fixture -Destination $file -Force
+            & $Fxc /nologo /dumpbin /Fc $origAsm $file 2>&1 | Out-Null
+        } else {
+            $source = if ($entry.StartsWith("eq_")) { "equivalence.hlsl" } elseif ($entry.Length -eq 2) { "roundtrip.hlsl" } else { "edgecases.hlsl" }
+            $flags = @()
+            if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
+            if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
+            if ($entry -eq "cs") { $flags += "/DCOMPUTE=1" }
+            if ($entry.StartsWith("eq_")) {
+                $flags += "/D$($entry.ToUpper())=1"
+                if ($entry -eq "eq_sm51_unbounded") { $flags += "/enable_unbounded_descriptor_tables" }
+            } else {
+                if ($profile.EndsWith("_5_1")) { $flags += "/DMODEL51=1" }
+                if ($entry -eq "doubleTest") { $flags += "/DDOUBLE_TEST=1" }
+                if ($entry -eq "tiledStatusTest") { $flags += "/DTILED_STATUS_TEST=1" }
+                if ($entry -eq "multiStreamGS") { $flags += "/DMULTISTREAM_GS=1" }
+                if ($entry -eq "rovTest") { $flags += "/DROV_TEST=1" }
+                if ($entry -eq "unboundedTable") { $flags += "/DUNBOUNDED_TABLE=1", "/enable_unbounded_descriptor_tables" }
+            }
+            & $Fxc /nologo /T $profile /E $entry @flags /Fc $origAsm /Fo $file "$PSScriptRoot\$source" 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) {
+                $origCompileFail++
+                $failures.Add("ORIG_COMPILE_FAIL`t$id")
+                if ($StopOnFail) { break }
+                continue
+            }
+        }
+
+        $decOut = & $Decompiler $file -o $hlslPath 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hlslPath)) {
+            $decompileFail++
+            $msg = ($decOut -join " ") -replace "\s+", " "
+            $failures.Add("DECOMPILE_FAIL`t$id`t$msg")
+            if ($StopOnFail) { break }
+            continue
+        }
+
+        $optFlags = @()
+        if ($entry -eq "unboundedTable" -or $entry -eq "eq_sm51_unbounded") { $optFlags += "/enable_unbounded_descriptor_tables" }
+        $fxcOut = & $Fxc /nologo /T $profile /E main /O3 @optFlags /Fc $newAsm /Fo $newCso $hlslPath 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $newCso)) {
+            $fxcRecompileFail++
+            $msg = ($fxcOut | Where-Object { $_ -match "error " } | Select-Object -First 2) -join " | "
+            $failures.Add("FXC_RECOMPILE_FAIL`t$id`t$msg")
+            if ($StopOnFail) { break }
+            continue
+        }
+
+        $sigOrig = Get-ShaderSignature $origAsm
+        $sigNew = Get-ShaderSignature $newAsm
+        if ((-not $sigOrig -and -not $profile.StartsWith("cs_")) -or ($sigOrig -ne $sigNew)) {
+            $sigMismatch++
+            $failures.Add("SIG_MISMATCH`t$id")
+        }
+
+        $newAsmText = Get-Content -LiteralPath $newAsm -Raw
+        $hlslText = Get-Content -LiteralPath $hlslPath -Raw
+        $structErr = ""
+        if ($entry -eq "eq_ps_deriv_sat_and_gather_po" -and ($newAsmText -notmatch 'dmul \[precise' -or $newAsmText -notmatch 'dadd \[precise')) {
+            $structErr = "Lost [precise] modifier on double ops"
+        } elseif (($entry -eq "eq_ps_interface" -or $entry -eq "eq_ps_interface_array") -and ($newAsmText -notmatch 'dcl_interface\b' -or $newAsmText -notmatch '\bfcall\b')) {
+            $structErr = "Lost D3D11 IFCE dynamic shader linkage instructions"
+        } elseif ($entry -eq "eq_ps_interface" -and $newAsmText -notmatch 'dcl_interface_dynamicindexed\b') {
+            $structErr = "Lost dcl_interface_dynamicindexed"
+        } elseif ($entry -eq "eq_cs_matrices_x0_neg_switch" -and ($hlslText -notmatch 'uint4 x0\[4\]' -or $newAsmText -notmatch 'mov x0\[0\]\.x, l\(1\)')) {
+            $structErr = "Integer indexable temp x0 denorm-flushed or not uint4"
+        } elseif ($entry -eq "eq_hs_join_phase" -and ($newAsmText -notmatch 'hs_join_phase' -or $newAsmText -match 'vicp\[0\]\[1\]\.y')) {
+            $structErr = "Lost hs_join_phase or folded dynamic vicp index"
+        }
+        if ($structErr) {
+            $structuralFail++
+            $failures.Add("STRUCTURAL_FAIL`t$id`t$structErr")
+        }
+
+        $warpPairs.Add("$file`t$newCso")
+    }
+    if ($StopOnFail -and $failures.Count -gt 0) { break }
+}
+
+$pairsFile = "$dir\verify_pairs.tsv"
+Set-Content -Path $pairsFile -Value $warpPairs
+
+$warpExit = 0
+$warpSummary = "WARP: skipped (0 compilable pairs)"
+$warpExact = 0
+$warpFail = 0
+$warpSkip = 0
+if ($warpPairs.Count -gt 0) {
+    $wvArgs = @("--batch", $pairsFile, "--jobs", "1", "--low-priority", "--max-ulp", "0", "--refactor-ulp", "0")
+    if ($Hardware) { $wvArgs += "--hardware" }
+    $wvOut = & $WarpVerify @wvArgs 2>&1
+    $warpExit = $LASTEXITCODE
+    foreach ($ln in $wvOut) {
+        if ($ln -match "^(FAIL|SKIP)\t") { Write-Host $ln }
+        if ($ln -match "^SUMMARY:\s+total=(\d+)\s+EXACT=(\d+)\s+EXACT_NAN=(\d+)\s+EXACT_MIN16=(\d+)\s+ULP_OK=(\d+)\s+FAIL=(\d+)\s+SKIP=(\d+)") {
+            $warpSummary = $ln
+            $warpExact = [int]$Matches[2]
+            $warpFail = [int]$Matches[6]
+            $warpSkip = [int]$Matches[7]
+        }
+    }
+}
+
+foreach ($f in $failures | Select-Object -First 30) { Write-Host $f }
+if ($failures.Count -gt 30) { Write-Host "... ($($failures.Count - 30) more failures truncated)" }
+
+$label = if ($Hardware) { "RTX5080" } else { "WARP" }
+Write-Host ("SCORECARD [{0} M={1}]: selected={2} orig_fail={3} decomp_fail={4} fxc_fail={5} sig_fail={6} struct_fail={7} warp_pairs={8} exact={9} warp_fail={10} skip={11}" -f `
+    $label, $Milestone, $selectedCount, $origCompileFail, $decompileFail, $fxcRecompileFail, $sigMismatch, $structuralFail, $warpPairs.Count, $warpExact, $warpFail, $warpSkip)
+Write-Host $warpSummary
+
+$nonRuntimeFails = $origCompileFail + $decompileFail + $fxcRecompileFail + $sigMismatch + $structuralFail
+$skipAllowed = if ($Hardware) { 4 } else { 0 }
+if ($selectedCount -eq 0 -or $nonRuntimeFails -gt 0 -or $warpFail -gt 0 -or $warpSkip -gt $skipAllowed -or $warpExit -ne 0) {
+    exit 1
+}
+exit 0
