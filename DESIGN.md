@@ -1,7 +1,7 @@
 # dxbc2hlsl Design Blueprint
 
 ## Goal
-A fast, sub-millisecond, zero-dependency C++20 **DXBC (SM 4.0–5.1) → HLSL** static library and multi-threaded CLI achieving **1:1 FXC `/O3` runtime equivalence** — verified on both **WARP** (172/172 deterministic gold oracle) and **RTX 5080**, plus real AAA game shader corpora (`DSDC`, `AFOP`, `MGSV`) — with a clean architecture that can later add an optional `Mode::Readable` pass or a DXIL frontend without rewrites.
+A fast, sub-millisecond, zero-dependency C++20 **DXBC (SM 4.0–5.1) → HLSL** static library and multi-threaded CLI achieving **strict 1:1 FXC `/O3` runtime equivalence in ALL modes** (`Mode::Exact` and `Mode::Readable`) — verified on both **WARP** (172/172 deterministic gold oracle) and **RTX 5080**, plus real AAA game shader corpora (`DSDC`, `AFOP`, `MGSV`) — while generating clean, cast-minimal HLSL.
 
 ## 4-Stage Pipeline & Module Map
 
@@ -22,7 +22,7 @@ DXBC bytes (std::span<const uint8_t>)
 ### Stage 2: `src/analysis/`
 - `resources.cpp` — Unifies reflected (`RDEF`) and stripped (`SHEX`-only) resource/cbuffer/struct layouts, including SM 5.1 register spaces and bounded/unbounded arrays.
 - `signatures.cpp` — Shared register packing solver for VS/PS/GS/HS/DS/`PCSG` (interpolation modes, multi-stream GS, HS control-point / fork / join phases).
-- `types.cpp` — Per-register, per-lane `StorageType` inference (`Float32`, `Uint32`, `Min16Float`, `Min16Int`, `Min16Uint`) across `rN.c`, `xN`, and `oN` upfront across all shader stages and phases.
+- `types.cpp` — **Live-range / def-use typed inference** (`Float32`, `Uint32`, `Sint32`, `Bool`, `Min16Float`, `Min16Int`, `Min16Uint`) per register lane across `rN.c`, `xN`, and `oN` upfront across all shader stages and phases. **Key anti-cast-spam design**: when a single DXBC register lane `rN.c` is overwritten and used as `float` in one live range and as `uint`/`int` in another, split them into **separate typed live ranges** (separate `float` vs `uint` storage) instead of forcing one global `uint` lane (`r5_u.w`) across the whole shader!
 
 ### Stage 3: `src/emit/`
 - `writer.h/.cpp` — Single pre-allocated `std::string` output buffer + the central typed operand layer:
@@ -42,8 +42,20 @@ DXBC bytes (std::span<const uint8_t>)
 
 ## Why Typed Register-Level Lowering First (No Heavy SSA Upfront)?
 - DXBC already has structured control flow (`if`/`loop`/`switch`/`call`/`label`).
-- Linear typed lowering is fastest to execute, simplest to debug, and achieves the most reliable 1:1 FXC `/O3` recompilation.
-- Once `Mode::Exact` passes 172/172 on WARP and the real-world AAA corpora, an optional `Mode::Readable` pass (expression folding, dead-temp elimination, `cmp+movc` cleanup, `SPDB` names) can be layered cleanly on top without destabilizing `Mode::Exact`.
+- Linear typed lowering with live-range lane splitting is fastest to execute, simplest to debug, avoids cast spam naturally, and achieves the most reliable **1:1** FXC `/O3` recompilation.
+- **1:1 equivalence is mandatory in every mode**: once `Mode::Exact` passes 172/172 on WARP and the real-world AAA corpora, `Mode::Readable` (expression folding, dead-temp elimination, `cmp+movc` cleanup, `SPDB` names) layers cleanly on top and MUST still pass the exact same **172/172 `EXACT`** WARP oracle (`--max-ulp 0 --refactor-ulp 0`) and RTX 5080 checks.
+
+---
+
+## Anti-Cast-Spam Rules (Solve Structurally, Not Cosmetically)
+The old fork spammed casts like `r5_u.w = asuint((float)(asfloat(r5_u.w) * ...))` and `{ float4 _w = ...; r5_u.w = asuint(_w.w); }` because it forced whole register lanes to `uint` globally and didn't track expression types. Avoid this by design:
+
+1. **Per-lane live-range splitting (`types.cpp`)**: Give `float` and `uint`/`int` live ranges that reuse the same DXBC register lane `rN.c` separate typed variables (with minimal bit-reinterpretation only on true cross-type def-use edges).
+2. **Exact `ValueType` propagation (`writer.cpp`)**: Every emitted expression carries its exact `ValueType`; `coerce(expr, from, to)` MUST be a strict no-op when `from == to` — never emit `(float)(float_expr)`, `asuint(asfloat(x))`, `asfloat(asuint(x))`, or `asuint(1)` (emit `1u` directly).
+3. **Native `uint` system values**: Emit `SV_DispatchThreadID`, `SV_GroupID`, `SV_GroupThreadID`, `SV_GroupIndex`, `SV_VertexID`, `SV_InstanceID`, etc. directly as native `uint`/`uint3` without `asfloatbits`/`asint` round-trips.
+4. **Native `bool` comparisons**: Fuse single-use comparisons (`lt`/`ge`/`eq`/`ne`/`ilt`/`uge`/etc.) directly into `bool` conditions for `if`/`movc`/`breakc`/`retc` instead of `asfloat(cmp(...) ? ~0u : 0u)` + `asuint(...) ? ...`. Only materialize a `0`/`~0u` bitmask when the mask value is actually reused as bits or across a live barrier/discard.
+5. **Minimal `asfloatbits(...)`**: Emit `asfloatbits(...)` strictly on genuine integer/subnormal-bit-into-float transfers that risk FXC `/O3` denorm-flushing.
+6. **Literal & sign cleanup**: Collapse scalar broadcast literals (`float3(0.5, 0.5, 0.5)` → `0.5`) and simplify `+ -x` → `- x`.
 
 ---
 
