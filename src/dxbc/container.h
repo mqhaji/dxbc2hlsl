@@ -18,6 +18,7 @@ struct Container {
   std::span<const uint8_t> stat;
   std::span<const uint8_t> ifce;
   std::span<const uint8_t> spdb;
+  uint32_t spdbFourCC = 0;
 
   bool isgnHasStream = false;
   bool isgnHasMinPrec = false;

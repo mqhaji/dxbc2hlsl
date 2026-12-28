@@ -253,9 +253,12 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           }
           std::string expr =
               count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
-          for (uint8_t i = 0; i < count; ++i) {
-            if (i > 0) expr += ", ";
-            const uint32_t sl = baseSlot + i;
+          bool first = true;
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            if (!first) expr += ", ";
+            first = false;
+            const uint32_t sl = baseSlot + resOp.SourceLane(c);
             const std::string f = name + ".f" + std::to_string(sl);
             expr += SlotIsSigned(g->signedDwordSlots, sl) ? ("asuint(" + f + ")") : f;
           }
@@ -266,43 +269,62 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         }
         const bool isSignedArr =
             (g && g->mode == analysis::TgsmMode::RawSintArray);
-        if (count == 1) {
-          std::string e = name + "[(" + addr.code + ") >> 2]";
-          if (isSignedArr) e = "asuint(" + e + ")";
-          WriteOperand(dst, {e, ValueType::Uint32, 1, true, false, {}, false},
-                       instIdx, 0, false, inst.preciseMask, ctx);
-        } else {
-          std::string expr = VectorTypeName(ValueType::Uint32, count) + "(";
-          for (uint8_t i = 0; i < count; ++i) {
-            if (i > 0) expr += ", ";
-            std::string e = name + "[((" + addr.code + ") >> 2) + " + std::to_string(i) + "u]";
-            expr += isSignedArr ? ("asuint(" + e + ")") : e;
-          }
-          expr += ")";
-          WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                       instIdx, 0, false, inst.preciseMask, ctx);
+        std::string expr =
+            count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (!first) expr += ", ";
+          first = false;
+          const uint32_t laneOff = resOp.SourceLane(c);
+          std::string e =
+              laneOff == 0
+                  ? (name + "[(" + addr.code + ") >> 2]")
+                  : (name + "[((" + addr.code + ") >> 2) + " +
+                     std::to_string(laneOff) + "u]");
+          expr += isSignedArr ? ("asuint(" + e + ")") : e;
         }
-      } else if (isStatus) {
-        ctx.Line("{ uint _ts = 0u;");
-        ctx.indent++;
-        const uint8_t effCount = count > 0 ? count : 1u;
-        const std::string expr =
-            name + ".Load" + LoadSuffix(effCount) + "(" + addr.code + ", _ts)";
-        if (dst.type == dxbc::OperandType::Null) {
-          ctx.Line(expr + ";");
-        } else {
-          WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                       instIdx, 0, false, inst.preciseMask, ctx);
-        }
-        WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
-                     instIdx, 1, false, inst.preciseMask, ctx);
-        ctx.indent--;
-        ctx.Line("}");
-      } else {
-        const std::string expr =
-            name + ".Load" + LoadSuffix(count) + "(" + addr.code + ")";
+        if (count > 1) expr.push_back(')');
         WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
                      instIdx, 0, false, inst.preciseMask, ctx);
+      } else {
+        uint8_t maxLane = 0;
+        std::string swiz;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          const uint8_t sl = resOp.SourceLane(c);
+          if (sl > maxLane) maxLane = sl;
+          swiz.push_back(LaneChar(sl));
+        }
+        const uint8_t loadCount =
+            count > 0 ? static_cast<uint8_t>(maxLane + 1u) : 1u;
+        const bool isIdentity =
+            (count == 0) ||
+            (loadCount == count &&
+             swiz == std::string_view("xyzw").substr(0, count));
+        if (isStatus) {
+          ctx.Line("{ uint _ts = 0u;");
+          ctx.indent++;
+          std::string expr =
+              name + ".Load" + LoadSuffix(loadCount) + "(" + addr.code + ", _ts)";
+          if (dst.type == dxbc::OperandType::Null) {
+            ctx.Line(expr + ";");
+          } else {
+            if (!isIdentity) expr += "." + swiz;
+            WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
+                         instIdx, 0, false, inst.preciseMask, ctx);
+          }
+          WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
+                       instIdx, 1, false, inst.preciseMask, ctx);
+          ctx.indent--;
+          ctx.Line("}");
+        } else {
+          std::string expr =
+              name + ".Load" + LoadSuffix(loadCount) + "(" + addr.code + ")";
+          if (!isIdentity) expr += "." + swiz;
+          WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
+                       instIdx, 0, false, inst.preciseMask, ctx);
+        }
       }
       return true;
     }
@@ -387,14 +409,20 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         }
         ctx.Line("{ uint _ts = 0u; " + elemType + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
         ctx.indent++;
-        std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
-        for (uint8_t i = 0; i < count; ++i) {
-          if (i > 0) expr += ", ";
-          expr += "_ls.d[((" + off.code + ") >> 2) + " + std::to_string(i) + "u]";
+        if (dst.type != dxbc::OperandType::Null && count > 0) {
+          std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
+          bool first = true;
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            if (!first) expr += ", ";
+            first = false;
+            const uint32_t laneOff = resOp.SourceLane(c);
+            expr += "_ls.d[((" + off.code + ") >> 2) + " + std::to_string(laneOff) + "u]";
+          }
+          if (count > 1) expr.push_back(')');
+          WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
+                       instIdx, 0, false, inst.preciseMask, ctx);
         }
-        if (count > 1) expr.push_back(')');
-        WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                     instIdx, 0, false, inst.preciseMask, ctx);
         WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
                      instIdx, 1, false, inst.preciseMask, ctx);
         ctx.indent--;
@@ -408,9 +436,12 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const uint32_t baseSlot = offOp.imm32[0] / 4u;
         std::string expr =
             count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
-        for (uint8_t i = 0; i < count; ++i) {
-          if (i > 0) expr += ", ";
-          const uint32_t sl = baseSlot + i;
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (!first) expr += ", ";
+          first = false;
+          const uint32_t sl = baseSlot + resOp.SourceLane(c);
           const std::string f = name + "[" + idx.code + "].f" + std::to_string(sl);
           expr += SlotIsSigned(*typedSlots, sl) ? ("asuint(" + f + ")") : f;
         }
@@ -419,18 +450,22 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
                      instIdx, 0, false, inst.preciseMask, ctx);
         return true;
       }
-      std::string expr;
-      if (count == 1) {
-        expr = name + "[" + idx.code + "].d[(" + off.code + ") >> 2]";
-      } else {
-        expr = VectorTypeName(ValueType::Uint32, count) + "(";
-        for (uint8_t i = 0; i < count; ++i) {
-          if (i > 0) expr += ", ";
+      std::string expr =
+          count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
+      bool first = true;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) == 0) continue;
+        if (!first) expr += ", ";
+        first = false;
+        const uint32_t laneOff = resOp.SourceLane(c);
+        if (laneOff == 0 && count == 1) {
+          expr += name + "[" + idx.code + "].d[(" + off.code + ") >> 2]";
+        } else {
           expr += name + "[" + idx.code + "].d[((" + off.code + ") >> 2) + " +
-                  std::to_string(i) + "u]";
+                  std::to_string(laneOff) + "u]";
         }
-        expr += ")";
       }
+      if (count > 1) expr.push_back(')');
       WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
                    instIdx, 0, false, inst.preciseMask, ctx);
       return true;

@@ -7,6 +7,8 @@
 #include "dxbc/decoder.h"
 #include "dxbc/ifce.h"
 #include "dxbc/rdef.h"
+#include "dxbc/spdb.h"
+#include "emit/emitter.h"
 #include "emit/writer.h"
 
 #include <array>
@@ -360,6 +362,471 @@ void TestSeparatePatchConstantsAndDoubleCmp() {
   CHECK(dxbc::ParseIfce({}, ifce, err));
 }
 
+void TestCaseInsensitiveSemantics() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Pixel;
+  shader.major = 5;
+  shader.minor = 1;
+
+  std::vector<dxbc::SignatureElement> isgn;
+  dxbc::SignatureElement pos;
+  pos.semanticName = "SV_POSITION";
+  pos.semanticIndex = 0;
+  pos.systemValue = dxbc::SystemValue::Position;
+  pos.componentType = dxbc::RegisterComponentType::Float32;
+  pos.reg = 0;
+  pos.mask = 0xF;
+  isgn.push_back(pos);
+
+  dxbc::SignatureElement ff;
+  ff.semanticName = "SV_ISFRONTFACE";
+  ff.semanticIndex = 0;
+  ff.systemValue = dxbc::SystemValue::IsFrontFace;
+  ff.componentType = dxbc::RegisterComponentType::Uint32;
+  ff.reg = 1;
+  ff.mask = 1;
+  isgn.push_back(ff);
+
+  std::vector<dxbc::SignatureElement> osgn;
+  dxbc::SignatureElement rt0;
+  rt0.semanticName = "SV_TARGET";
+  rt0.semanticIndex = 0;
+  rt0.systemValue = dxbc::SystemValue::Target;
+  rt0.componentType = dxbc::RegisterComponentType::Float32;
+  rt0.reg = 0;
+  rt0.mask = 0xF;
+  osgn.push_back(rt0);
+
+  dxbc::SignatureElement rt1 = rt0;
+  rt1.semanticIndex = 1;
+  rt1.reg = 1;
+  osgn.push_back(rt1);
+
+  dxbc::SignatureElement dep;
+  dep.semanticName = "SV_DEPTH";
+  dep.semanticIndex = 0;
+  dep.systemValue = dxbc::SystemValue::Depth;
+  dep.componentType = dxbc::RegisterComponentType::Float32;
+  dep.reg = 0xFFFFFFFFu;
+  dep.mask = 1;
+  osgn.push_back(dep);
+
+  const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, {});
+  CHECK(sigs.inputs.size() == 2);
+  CHECK(sigs.inputs[0].semantic == "SV_POSITION");
+  CHECK(sigs.inputs[1].isScalarSysVal && sigs.inputs[1].isPostInterpSysVal);
+  CHECK(sigs.outputs.size() == 3);
+  CHECK(sigs.outputs[0].semantic == "SV_TARGET0");
+  CHECK(sigs.outputs[1].semantic == "SV_TARGET1");
+  CHECK(sigs.hasOutputDepth && sigs.outputs[2].fieldName == "oDepth");
+}
+
+void TestSdbgParser() {
+  using namespace dxbc2hlsl::dxbc;
+  // Synthetic minimal valid SDBG chunk (84-byte header + ascii data section)
+  const std::string src = "shaders/test_post.hlsl\n#line 1 \"foo.hlsl\"\n";
+  const std::string comp = "Microsoft (R) HLSL Shader Compiler 9.29.952.3111";
+  const std::string entry = "ps_main";
+  const std::string prof = "ps_5_0";
+  const uint32_t compRel = static_cast<uint32_t>(src.size());
+  const uint32_t entryRel = compRel + static_cast<uint32_t>(comp.size()) + 1u;
+  const uint32_t profRel = entryRel + static_cast<uint32_t>(entry.size()) + 1u;
+  const std::string payload =
+      src + comp + std::string(1, '\0') + entry + std::string(1, '\0') + prof +
+      std::string(1, '\0');
+  std::vector<uint8_t> buf(84 + payload.size(), 0);
+  auto writeU32 = [&](size_t off, uint32_t v) {
+    buf[off] = static_cast<uint8_t>(v & 0xFFu);
+    buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+  };
+  writeU32(0, 84);
+  writeU32(1 * 4, compRel);
+  writeU32(2 * 4, entryRel);
+  writeU32(3 * 4, profRel);
+  writeU32(20 * 4, 0);  // asciiBase = headerSize + 0
+  for (size_t i = 0; i < payload.size(); ++i) {
+    buf[84 + i] = static_cast<uint8_t>(payload[i]);
+  }
+  DebugInfo info;
+  CHECK(ParseDebugInfo(buf, kFourCC_SDBG, info));
+  CHECK(info.valid);
+  CHECK(info.sourceFile == "shaders/test_post.hlsl");
+  CHECK(info.compilerInfo == comp);
+  CHECK(info.entryPoint == entry);
+  CHECK(info.profile == prof);
+
+  // Truncated / malformed SDBG fails safely without crashing.
+  std::vector<uint8_t> small(12, 0);
+  CHECK(!ParseDebugInfo(small, kFourCC_SDBG, info));
+  CHECK(!info.valid);
+}
+
+void TestReadableModeNamedCBufferAndFolding() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Compute;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 2;
+
+  dxbc::Phase phase;
+  phase.tempCount = 2;
+
+  // dcl_constantbuffer cb0[2], immediateIndexed
+  dxbc::Declaration dcb;
+  dcb.opcode = dxbc::Opcode::DclConstantBuffer;
+  dcb.cbVec4Size = 2;
+  dcb.numOperands = 1;
+  dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+  dcb.operands[0].indexDims = 2;
+  dcb.operands[0].indices[0].imm = 0;
+  dcb.operands[0].indices[1].imm = 2;
+  phase.decls.push_back(dcb);
+
+  dxbc::ReflectionInfo rdef;
+  rdef.valid = true;
+  dxbc::ReflectionCBuffer cb;
+  cb.name = "Params";
+  cb.sizeInBytes = 32;
+  dxbc::ReflectionVar v0;
+  v0.name = "g_color";
+  v0.startOffset = 0;
+  v0.size = 16;
+  v0.type.varClass = dxbc::ShaderVarClass::Vector;
+  v0.type.varType = dxbc::ShaderVarType::Float;
+  v0.type.rows = 1;
+  v0.type.cols = 4;
+  dxbc::ReflectionVar v1;
+  v1.name = "g_scale";
+  v1.startOffset = 16;
+  v1.size = 4;
+  v1.type.varClass = dxbc::ShaderVarClass::Scalar;
+  v1.type.varType = dxbc::ShaderVarType::Float;
+  v1.type.rows = 1;
+  v1.type.cols = 1;
+  cb.vars = {v0, v1};
+  rdef.cbuffers.push_back(cb);
+  dxbc::ReflectionResource rr;
+  rr.name = "Params";
+  rr.type = dxbc::ShaderInputType::CBuffer;
+  rr.bindPoint = 0;
+  rr.cbufferIndex = 0;
+  rdef.resources.push_back(rr);
+
+  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    if (isSrc) {
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    } else {
+      op.selMode = dxbc::OperandSelectionMode::Mask;
+      op.writeMask = mask;
+    }
+    return op;
+  };
+  auto makeCb = [](uint32_t row, uint8_t lane) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::ConstantBuffer;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Select1;
+    op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    op.indexDims = 2;
+    op.indices[0].imm = 0;
+    op.indices[1].imm = row;
+    return op;
+  };
+
+  // r0.x = g_color.x * g_scale (single-use -> should fold in Readable!)
+  dxbc::Instruction mul;
+  mul.opcode = dxbc::Opcode::Mul;
+  mul.numOperands = 3;
+  mul.operands[0] = makeTemp(0, 1);
+  mul.operands[1] = makeCb(0, 0);
+  mul.operands[2] = makeCb(1, 0);
+  phase.insts.push_back(mul);
+
+  // r1.x = r0.x + g_color.y
+  dxbc::Instruction add;
+  add.opcode = dxbc::Opcode::Add;
+  add.numOperands = 3;
+  add.operands[0] = makeTemp(1, 1);
+  add.operands[1] = makeTemp(0, 0, true, 0);
+  add.operands[2] = makeCb(0, 1);
+  phase.insts.push_back(add);
+
+  // Float comparison + negated if (testNonZero=false) MUST keep !(...) for NaN safety!
+  dxbc::Instruction lt;
+  lt.opcode = dxbc::Opcode::Lt;
+  lt.numOperands = 3;
+  lt.operands[0] = makeTemp(0, 2);
+  lt.operands[1] = makeTemp(1, 0, true, 0);
+  lt.operands[2] = makeCb(1, 0);
+  phase.insts.push_back(lt);
+
+  dxbc::Instruction ifn;
+  ifn.opcode = dxbc::Opcode::If;
+  ifn.testNonZero = false;
+  ifn.numOperands = 1;
+  ifn.operands[0] = makeTemp(0, 0, true, 1);
+  phase.insts.push_back(ifn);
+
+  dxbc::Instruction ei;
+  ei.opcode = dxbc::Opcode::EndIf;
+  phase.insts.push_back(ei);
+
+  shader.phases.push_back(phase);
+  const auto layout = analysis::BuildShaderLayout(shader, rdef);
+  const auto* cb0 = layout.FindCBuffer(0);
+  CHECK(cb0 != nullptr && cb0->canUseNamedMembers);
+
+  analysis::SignatureLayout sigs;
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs, Mode::Readable);
+  CHECK(types.phases[0].IsDefSkipped(0));  // single-use mul folded!
+
+  dxbc::IfceInfo ifce;
+  dxbc::DebugInfo dbg;
+  dbg.valid = true;
+  dbg.sourceFile = "test.hlsl";
+  Options opts;
+  opts.mode = Mode::Readable;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("// Source: test.hlsl") != std::string::npos);
+  CHECK(hlsl.find("packoffset(c0") != std::string::npos);
+  CHECK(hlsl.find("g_color.x * g_scale") != std::string::npos);
+  CHECK(hlsl.find("if (!(") != std::string::npos);  // NaN-safe float negation!
+}
+
+void TestBitsetReachingDefsLoop() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Compute;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 2;
+
+  dxbc::Phase phase;
+  phase.tempCount = 2;
+
+  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    if (isSrc) {
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    } else {
+      op.selMode = dxbc::OperandSelectionMode::Mask;
+      op.writeMask = mask;
+    }
+    return op;
+  };
+  auto makeImm = [](uint32_t bits) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = bits;
+    return op;
+  };
+
+  // r0.x = 1.0f (def 0, float)
+  dxbc::Instruction i0;
+  i0.opcode = dxbc::Opcode::Mov; i0.numOperands = 2;
+  i0.operands[0] = makeTemp(0, 1); i0.operands[1] = makeImm(0x3F800000u);
+  phase.insts.push_back(i0);
+  // loop
+  dxbc::Instruction lp; lp.opcode = dxbc::Opcode::Loop; phase.insts.push_back(lp);
+  // r1.x = r0.x + 1.0f (upward-exposed use of r0.x: reaches def 0 and def 1 -> Float32!)
+  dxbc::Instruction i2;
+  i2.opcode = dxbc::Opcode::Add; i2.numOperands = 3;
+  i2.operands[0] = makeTemp(1, 1);
+  i2.operands[1] = makeTemp(0, 0, true, 0);
+  i2.operands[2] = makeImm(0x3F800000u);
+  phase.insts.push_back(i2);
+  // r0.x = r1.x * 2.0f (def 1, float)
+  dxbc::Instruction i3;
+  i3.opcode = dxbc::Opcode::Mul; i3.numOperands = 3;
+  i3.operands[0] = makeTemp(0, 1);
+  i3.operands[1] = makeTemp(1, 0, true, 0);
+  i3.operands[2] = makeImm(0x40000000u);
+  phase.insts.push_back(i3);
+  // break
+  dxbc::Instruction br; br.opcode = dxbc::Opcode::Break; phase.insts.push_back(br);
+  // endloop
+  dxbc::Instruction el; el.opcode = dxbc::Opcode::EndLoop; phase.insts.push_back(el);
+  // Separate live range after loop: r0.x = 5u; r1.y = r0.x & 3u (Uint32!)
+  dxbc::Instruction i6;
+  i6.opcode = dxbc::Opcode::Mov; i6.numOperands = 2;
+  i6.operands[0] = makeTemp(0, 1); i6.operands[1] = makeImm(5u);
+  phase.insts.push_back(i6);
+  dxbc::Instruction i7;
+  i7.opcode = dxbc::Opcode::And; i7.numOperands = 3;
+  i7.operands[0] = makeTemp(1, 2);
+  i7.operands[1] = makeTemp(0, 0, true, 0);
+  i7.operands[2] = makeImm(3u);
+  phase.insts.push_back(i7);
+
+  shader.phases.push_back(phase);
+  analysis::ShaderLayout layout;
+  analysis::SignatureLayout sigs;
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
+  const auto& pt = types.phases[0];
+  CHECK(pt.GetDefBank(0, 0, 0) == analysis::StorageBank::Float32);
+  CHECK(pt.GetDefBank(3, 0, 0) == analysis::StorageBank::Float32);
+  CHECK(pt.GetUseBank(2, 1, 0) == analysis::StorageBank::Float32);
+  CHECK(pt.GetDefBank(6, 0, 0) == analysis::StorageBank::Uint32);
+  CHECK(pt.GetUseBank(7, 1, 0) == analysis::StorageBank::Uint32);
+}
+
+void TestCfgLoopBreakBeforeElse() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Compute;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 2;
+
+  dxbc::Phase phase;
+  phase.tempCount = 2;
+
+  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Temp;
+    op.numComponents = 4;
+    op.indexDims = 1;
+    op.indices[0].imm = reg;
+    if (isSrc) {
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+    } else {
+      op.selMode = dxbc::OperandSelectionMode::Mask;
+      op.writeMask = mask;
+    }
+    return op;
+  };
+  auto makeImm = [](uint32_t bits) {
+    dxbc::Operand op;
+    op.type = dxbc::OperandType::Immediate32;
+    op.numComponents = 4;
+    op.selMode = dxbc::OperandSelectionMode::Swizzle;
+    op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = bits;
+    return op;
+  };
+
+  // if (r1.x) { mov r0.x, 0; loop { mov r0.x, 1.0f; break; } } else { mov r0.x, 2u; }
+  // and r1.y, r0.x, 3u
+  dxbc::Instruction iIf;
+  iIf.opcode = dxbc::Opcode::If; iIf.testNonZero = true; iIf.numOperands = 1;
+  iIf.operands[0] = makeTemp(1, 0, true, 0);
+  phase.insts.push_back(iIf);
+  dxbc::Instruction iM0;
+  iM0.opcode = dxbc::Opcode::Mov; iM0.numOperands = 2;
+  iM0.operands[0] = makeTemp(0, 1); iM0.operands[1] = makeImm(0u);
+  phase.insts.push_back(iM0);
+  dxbc::Instruction iLp; iLp.opcode = dxbc::Opcode::Loop; phase.insts.push_back(iLp);
+  dxbc::Instruction iM1;
+  iM1.opcode = dxbc::Opcode::Mov; iM1.numOperands = 2;
+  iM1.operands[0] = makeTemp(0, 1); iM1.operands[1] = makeImm(0x3F800000u);  // def 1 (Float)
+  phase.insts.push_back(iM1);
+  dxbc::Instruction iBr; iBr.opcode = dxbc::Opcode::Break; phase.insts.push_back(iBr);
+  dxbc::Instruction iEl; iEl.opcode = dxbc::Opcode::EndLoop; phase.insts.push_back(iEl);
+  dxbc::Instruction iEs; iEs.opcode = dxbc::Opcode::Else; phase.insts.push_back(iEs);
+  dxbc::Instruction iM2;
+  iM2.opcode = dxbc::Opcode::Mov; iM2.numOperands = 2;
+  iM2.operands[0] = makeTemp(0, 1); iM2.operands[1] = makeImm(2u);  // def 2 (Uint)
+  phase.insts.push_back(iM2);
+  dxbc::Instruction iEi; iEi.opcode = dxbc::Opcode::EndIf; phase.insts.push_back(iEi);
+  dxbc::Instruction iAnd;
+  iAnd.opcode = dxbc::Opcode::And; iAnd.numOperands = 3;
+  iAnd.operands[0] = makeTemp(1, 2);
+  iAnd.operands[1] = makeTemp(0, 0, true, 0);
+  iAnd.operands[2] = makeImm(3u);
+  phase.insts.push_back(iAnd);
+
+  shader.phases.push_back(phase);
+  analysis::ShaderLayout layout;
+  analysis::SignatureLayout sigs;
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
+  const auto& pt = types.phases[0];
+  // The then-branch break def (inst 3) must reach `and` after endif and unify with Uint32!
+  CHECK(pt.GetDefBank(3, 0, 0) == analysis::StorageBank::Uint32);
+  CHECK(pt.GetDefBank(7, 0, 0) == analysis::StorageBank::Uint32);
+  CHECK(pt.GetUseBank(9, 1, 0) == analysis::StorageBank::Uint32);
+}
+
+void TestLdStructuredSwizzle() {
+  using namespace dxbc2hlsl;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Compute;
+  shader.major = 5;
+  shader.minor = 0;
+  shader.tempCount = 4;
+
+  dxbc::Phase phase;
+  phase.tempCount = 4;
+
+  dxbc::Declaration dg;
+  dg.opcode = dxbc::Opcode::DclTgsmStructured;
+  dg.stride = 16;
+  dg.elemCount = 4;
+  dg.numOperands = 1;
+  dg.operands[0].type = dxbc::OperandType::ThreadGroupSharedMemory;
+  dg.operands[0].indexDims = 1;
+  dg.operands[0].indices[0].imm = 0;
+  phase.decls.push_back(dg);
+
+  // ld_structured r3.xw, r0.y, r0.z, g0.yxxx
+  dxbc::Instruction ld;
+  ld.opcode = dxbc::Opcode::LdStructured;
+  ld.numOperands = 4;
+  ld.operands[0].type = dxbc::OperandType::Temp;
+  ld.operands[0].numComponents = 4;
+  ld.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+  ld.operands[0].writeMask = 0x9u;  // .xw
+  ld.operands[0].indexDims = 1;
+  ld.operands[0].indices[0].imm = 3;
+  ld.operands[1].type = dxbc::OperandType::Temp;
+  ld.operands[1].numComponents = 4;
+  ld.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+  ld.operands[1].swizzle[0] = 1;
+  ld.operands[1].indexDims = 1;
+  ld.operands[1].indices[0].imm = 0;
+  ld.operands[2] = ld.operands[1];
+  ld.operands[2].swizzle[0] = 2;
+  ld.operands[3] = dg.operands[0];
+  ld.operands[3].numComponents = 4;
+  ld.operands[3].selMode = dxbc::OperandSelectionMode::Swizzle;
+  ld.operands[3].swizzle[0] = 1;  // y
+  ld.operands[3].swizzle[1] = 0;  // x
+  ld.operands[3].swizzle[2] = 0;  // x
+  ld.operands[3].swizzle[3] = 0;  // x
+  phase.insts.push_back(ld);
+
+  shader.phases.push_back(phase);
+  dxbc::ReflectionInfo rdef;
+  const auto layout = analysis::BuildShaderLayout(shader, rdef);
+  analysis::SignatureLayout sigs;
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
+  dxbc::IfceInfo ifce;
+  dxbc::DebugInfo dbg;
+  Options opts;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+  const size_t p1 = hlsl.find("+ 1u]");
+  const size_t p0 = hlsl.find("+ 0u]");
+  CHECK(p1 != std::string::npos && p0 != std::string::npos && p1 < p0);
+}
+
 }  // namespace
 
 int main() {
@@ -371,6 +838,12 @@ int main() {
   TestAtomicUavAndTgsmLayout();
   TestSm51ResourceAccessAndMin16();
   TestSeparatePatchConstantsAndDoubleCmp();
+  TestCaseInsensitiveSemantics();
+  TestSdbgParser();
+  TestReadableModeNamedCBufferAndFolding();
+  TestBitsetReachingDefsLoop();
+  TestCfgLoopBreakBeforeElse();
+  TestLdStructuredSwizzle();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

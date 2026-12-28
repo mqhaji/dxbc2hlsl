@@ -2,12 +2,30 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cctype>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace dxbc2hlsl::analysis {
 
 namespace {
+
+bool IEquals(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IStartsWith(std::string_view s, std::string_view prefix) {
+  if (s.size() < prefix.size()) return false;
+  return IEquals(s.substr(0, prefix.size()), prefix);
+}
 
 uint8_t LowestBit(uint8_t mask) {
   for (uint8_t i = 0; i < 4; ++i) {
@@ -140,23 +158,18 @@ const char* InterpolationQualifier(dxbc::InterpolationMode mode) {
 }
 
 std::string FormatSemantic(const dxbc::SignatureElement& el) {
-  if (el.semanticName == "SV_Position") return "SV_Position";
-  if (el.semanticName == "SV_Target") {
-    return "SV_Target" + std::to_string(el.semanticIndex);
-  }
-  if (el.semanticName == "SV_ClipDistance" ||
-      el.semanticName == "SV_CullDistance" ||
-      el.semanticName == "SV_TessFactor" ||
-      el.semanticName == "SV_InsideTessFactor") {
+  if (IEquals(el.semanticName, "SV_Position")) return el.semanticName;
+  if (IEquals(el.semanticName, "SV_Target") ||
+      IEquals(el.semanticName, "SV_ClipDistance") ||
+      IEquals(el.semanticName, "SV_CullDistance") ||
+      IEquals(el.semanticName, "SV_TessFactor") ||
+      IEquals(el.semanticName, "SV_InsideTessFactor")) {
     return el.semanticName + std::to_string(el.semanticIndex);
   }
-  if (el.semanticName.starts_with("SV_") || el.semanticName.starts_with("sv_")) {
+  if (IStartsWith(el.semanticName, "SV_")) {
     return el.semanticName;
   }
-  if (el.semanticIndex > 0) {
-    return el.semanticName + std::to_string(el.semanticIndex);
-  }
-  return el.semanticName + "0";
+  return el.semanticName + std::to_string(el.semanticIndex);
 }
 
 ValueType ComponentTypeToValueType(dxbc::RegisterComponentType ct,
@@ -244,31 +257,31 @@ SignatureLayout BuildSignatureLayout(
       f.semantic = FormatSemantic(el);
       f.type = ComponentTypeToValueType(el.componentType, el.minPrecision);
       f.isScalarSysVal = IsScalarSysVal(el.systemValue) ||
-                         el.semanticName == "SV_Coverage" ||
-                         el.semanticName == "SV_InnerCoverage" ||
-                         el.semanticName == "SV_IsFrontFace" ||
-                         el.semanticName == "SV_SampleIndex" ||
-                         el.semanticName == "SV_PrimitiveID" ||
-                         el.semanticName == "SV_VertexID" ||
-                         el.semanticName == "SV_InstanceID";
+                         IEquals(el.semanticName, "SV_Coverage") ||
+                         IEquals(el.semanticName, "SV_InnerCoverage") ||
+                         IEquals(el.semanticName, "SV_IsFrontFace") ||
+                         IEquals(el.semanticName, "SV_SampleIndex") ||
+                         IEquals(el.semanticName, "SV_PrimitiveID") ||
+                         IEquals(el.semanticName, "SV_VertexID") ||
+                         IEquals(el.semanticName, "SV_InstanceID");
       if (el.systemValue == dxbc::SystemValue::IsFrontFace ||
-          el.semanticName == "SV_IsFrontFace") {
+          IEquals(el.semanticName, "SV_IsFrontFace")) {
         f.type = ValueType::Uint32;
       }
-      if (el.semanticName == "SV_Coverage" ||
-          el.semanticName == "SV_InnerCoverage" ||
-          el.semanticName == "SV_SampleIndex" ||
-          el.semanticName == "SV_PrimitiveID" ||
-          el.semanticName == "SV_ViewportArrayIndex" ||
-          el.semanticName == "SV_RenderTargetArrayIndex") {
+      if (IEquals(el.semanticName, "SV_Coverage") ||
+          IEquals(el.semanticName, "SV_InnerCoverage") ||
+          IEquals(el.semanticName, "SV_SampleIndex") ||
+          IEquals(el.semanticName, "SV_PrimitiveID") ||
+          IEquals(el.semanticName, "SV_ViewportArrayIndex") ||
+          IEquals(el.semanticName, "SV_RenderTargetArrayIndex")) {
         f.type = ValueType::Uint32;
-        if (el.semanticName == "SV_Coverage") {
+        if (IEquals(el.semanticName, "SV_Coverage")) {
           f.sysVal = dxbc::SystemValue::Coverage;
-        } else if (el.semanticName == "SV_InnerCoverage") {
+        } else if (IEquals(el.semanticName, "SV_InnerCoverage")) {
           f.sysVal = dxbc::SystemValue::InnerCoverage;
-        } else if (el.semanticName == "SV_ViewportArrayIndex") {
+        } else if (IEquals(el.semanticName, "SV_ViewportArrayIndex")) {
           f.sysVal = dxbc::SystemValue::ViewportArrayIndex;
-        } else if (el.semanticName == "SV_RenderTargetArrayIndex") {
+        } else if (IEquals(el.semanticName, "SV_RenderTargetArrayIndex")) {
           f.sysVal = dxbc::SystemValue::RenderTargetArrayIndex;
         }
       }
@@ -276,8 +289,8 @@ SignatureLayout BuildSignatureLayout(
         f.interp = FindInputInterp(shader, el.reg);
         f.isPostInterpSysVal =
             IsPostInterpPsSysVal(f.sysVal) ||
-            el.semanticName == "SV_Coverage" ||
-            el.semanticName == "SV_InnerCoverage";
+            IEquals(el.semanticName, "SV_Coverage") ||
+            IEquals(el.semanticName, "SV_InnerCoverage");
         f.isArray1 = sep.count(i) > 0 && !f.isPostInterpSysVal;
       }
       f.fieldName = "v" + std::to_string(i);
@@ -331,35 +344,35 @@ SignatureLayout BuildSignatureLayout(
         f.interp = dxbc::InterpolationMode::Constant;
       }
       f.isScalarSysVal = IsScalarSysVal(el.systemValue) ||
-                         el.semanticName == "SV_Depth" ||
-                         el.semanticName == "SV_DepthGreaterEqual" ||
-                         el.semanticName == "SV_DepthLessEqual" ||
-                         el.semanticName == "SV_Coverage" ||
-                         el.semanticName == "SV_StencilRef";
-      if (el.semanticName == "SV_Depth") {
+                         IEquals(el.semanticName, "SV_Depth") ||
+                         IEquals(el.semanticName, "SV_DepthGreaterEqual") ||
+                         IEquals(el.semanticName, "SV_DepthLessEqual") ||
+                         IEquals(el.semanticName, "SV_Coverage") ||
+                         IEquals(el.semanticName, "SV_StencilRef");
+      if (IEquals(el.semanticName, "SV_Depth")) {
         f.sysVal = dxbc::SystemValue::Depth;
         f.fieldName = "oDepth";
         f.type = ValueType::Float32;
         layout.hasOutputDepth = true;
         layout.outputDepthType = dxbc::OperandType::OutputDepth;
-      } else if (el.semanticName == "SV_DepthGreaterEqual") {
+      } else if (IEquals(el.semanticName, "SV_DepthGreaterEqual")) {
         f.sysVal = dxbc::SystemValue::DepthGreaterEqual;
         f.fieldName = "oDepthGE";
         f.type = ValueType::Float32;
         layout.hasOutputDepth = true;
         layout.outputDepthType = dxbc::OperandType::OutputDepthGreaterEqual;
-      } else if (el.semanticName == "SV_DepthLessEqual") {
+      } else if (IEquals(el.semanticName, "SV_DepthLessEqual")) {
         f.sysVal = dxbc::SystemValue::DepthLessEqual;
         f.fieldName = "oDepthLE";
         f.type = ValueType::Float32;
         layout.hasOutputDepth = true;
         layout.outputDepthType = dxbc::OperandType::OutputDepthLessEqual;
-      } else if (el.semanticName == "SV_Coverage") {
+      } else if (IEquals(el.semanticName, "SV_Coverage")) {
         f.sysVal = dxbc::SystemValue::Coverage;
         f.fieldName = "oMask";
         f.type = ValueType::Uint32;
         layout.hasOutputCoverage = true;
-      } else if (el.semanticName == "SV_StencilRef") {
+      } else if (IEquals(el.semanticName, "SV_StencilRef")) {
         f.sysVal = dxbc::SystemValue::StencilRef;
         f.fieldName = "oStencilRef";
         f.type = ValueType::Uint32;
@@ -382,7 +395,7 @@ SignatureLayout BuildSignatureLayout(
     std::vector<dxbc::SignatureElement> userPatches;
     for (const auto& el : sorted) {
       if (el.systemValue == dxbc::SystemValue::Undefined &&
-          !el.semanticName.starts_with("SV_")) {
+          !IStartsWith(el.semanticName, "SV_")) {
         userPatches.push_back(el);
       }
     }
@@ -420,7 +433,7 @@ SignatureLayout BuildSignatureLayout(
       f.type = ComponentTypeToValueType(el.componentType, el.minPrecision);
       f.fieldName = "pc" + std::to_string(i);
       if (el.systemValue == dxbc::SystemValue::Undefined &&
-          !el.semanticName.starts_with("SV_")) {
+          !IStartsWith(el.semanticName, "SV_")) {
         f.isArray1 = sepPC.count(userIdx) > 0;
         ++userIdx;
       }

@@ -1,0 +1,361 @@
+#include "emit/writer.h"
+
+#include <charconv>
+#include <cstdio>
+#include <cstring>
+
+namespace dxbc2hlsl::emit {
+
+namespace {
+
+std::string HexU32(uint32_t v) {
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "0x%xu", v);
+  return buf;
+}
+
+std::string FormatImmediateLane(uint32_t bits, ValueType target,
+                                EmitContext& ctx) {
+  switch (target) {
+    case ValueType::Bool:
+      return bits != 0 ? "true" : "false";
+    case ValueType::Uint32:
+      return FormatUint32(bits);
+    case ValueType::Sint32:
+      return FormatSint32(bits);
+    case ValueType::Min16Float:
+      return "(min16float)" + FormatFloat32(bits, ctx);
+    case ValueType::Min16Int:
+      return "(min16int)" + FormatSint32(bits);
+    case ValueType::Min16Uint:
+      return "(min16uint)" + FormatUint32(bits);
+    case ValueType::Float32:
+    default:
+      return FormatFloat32(bits, ctx);
+  }
+}
+
+}  // namespace
+
+std::string FormatImmediateVec(const uint32_t bits[4], uint8_t lanes,
+                               ValueType target, EmitContext& ctx) {
+  if (lanes == 1) return FormatImmediateLane(bits[0], target, ctx);
+  bool allSame = true;
+  for (uint8_t i = 1; i < lanes; ++i) {
+    if (bits[i] != bits[0]) {
+      allSame = false;
+      break;
+    }
+  }
+  if (allSame) {
+    return FormatImmediateLane(bits[0], target, ctx);
+  }
+  std::string s = VectorTypeName(target, lanes) + "(";
+  for (uint8_t i = 0; i < lanes; ++i) {
+    if (i > 0) s += ", ";
+    s += FormatImmediateLane(bits[i], target, ctx);
+  }
+  s.push_back(')');
+  return s;
+}
+
+std::string EmitContext::Indent() const {
+  return std::string(static_cast<size_t>(indent > 0 ? indent * 2 : 0), ' ');
+}
+
+void EmitContext::Line(std::string_view text) {
+  body.append(static_cast<size_t>(indent > 0 ? indent * 2 : 0), ' ');
+  body.append(text);
+  body.push_back('\n');
+}
+
+void EmitContext::RawLine(std::string_view text) {
+  body.append(text);
+  body.push_back('\n');
+}
+
+std::string FormatFloat32(uint32_t bits, EmitContext& ctx) {
+  const uint32_t exp = bits & 0x7F800000u;
+  const uint32_t mant = bits & 0x007FFFFFu;
+  if (exp == 0x7F800000u) {
+    return "asfloat(" + HexU32(bits) + ")";
+  }
+  if (exp == 0 && mant != 0) {
+    ctx.needAsFloatBits = true;
+    return "asfloatbits(" + HexU32(bits) + ")";
+  }
+  if (bits == 0x00000000u) return "0.0";
+  if (bits == 0x80000000u) return "-0.0";
+  float f = 0.0f;
+  std::memcpy(&f, &bits, sizeof(float));
+  char buf[32];
+  auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), f,
+                                 std::chars_format::general, 9);
+  if (ec != std::errc{}) {
+    return "asfloat(" + HexU32(bits) + ")";
+  }
+  std::string s(buf, static_cast<size_t>(ptr - buf));
+  if (s.find('.') == std::string::npos && s.find('e') == std::string::npos &&
+      s.find('E') == std::string::npos) {
+    s += ".0";
+  }
+  return s;
+}
+
+std::string FormatUint32(uint32_t bits) {
+  if (bits <= 999999u) return std::to_string(bits) + "u";
+  return HexU32(bits);
+}
+
+std::string FormatSint32(uint32_t bits) {
+  int32_t v = 0;
+  std::memcpy(&v, &bits, sizeof(int32_t));
+  if (v == INT32_MIN) return "(-2147483647 - 1)";
+  return std::to_string(v);
+}
+
+char LaneChar(uint8_t lane) {
+  static constexpr char kChars[4] = {'x', 'y', 'z', 'w'};
+  return kChars[lane & 3u];
+}
+
+std::string MaskSuffix(uint8_t mask) {
+  std::string s;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0) s.push_back(LaneChar(c));
+  }
+  return s;
+}
+
+uint8_t MaskLaneCount(uint8_t mask) {
+  uint8_t n = 0;
+  for (uint8_t c = 0; c < 4; ++c) {
+    n += static_cast<uint8_t>((mask >> c) & 1u);
+  }
+  return n;
+}
+
+const char* ScalarTypeName(ValueType t) {
+  switch (t) {
+    case ValueType::Uint32:
+      return "uint";
+    case ValueType::Sint32:
+      return "int";
+    case ValueType::Bool:
+      return "bool";
+    case ValueType::Double64:
+      return "double";
+    case ValueType::Min16Float:
+      return "min16float";
+    case ValueType::Min16Int:
+      return "min16int";
+    case ValueType::Min16Uint:
+      return "min16uint";
+    case ValueType::Float32:
+    default:
+      return "float";
+  }
+}
+
+std::string VectorTypeName(ValueType t, uint8_t lanes) {
+  std::string s = ScalarTypeName(t);
+  if (lanes > 1) s.push_back(static_cast<char>('0' + lanes));
+  return s;
+}
+
+ValueType BankToValueType(StorageBank b) {
+  switch (b) {
+    case StorageBank::Uint32:
+      return ValueType::Uint32;
+    case StorageBank::Sint32:
+      return ValueType::Sint32;
+    case StorageBank::Bool:
+      return ValueType::Bool;
+    case StorageBank::Min16Float:
+      return ValueType::Min16Float;
+    case StorageBank::Min16Int:
+      return ValueType::Min16Int;
+    case StorageBank::Min16Uint:
+      return ValueType::Min16Uint;
+    case StorageBank::Float32:
+    default:
+      return ValueType::Float32;
+  }
+}
+
+std::string TempName(uint32_t reg, StorageBank bank) {
+  std::string s = "r" + std::to_string(reg);
+  switch (bank) {
+    case StorageBank::Uint32:
+      s += "_u";
+      break;
+    case StorageBank::Sint32:
+      s += "_i";
+      break;
+    case StorageBank::Bool:
+      s += "_b";
+      break;
+    case StorageBank::Min16Float:
+      s += "_f16";
+      break;
+    case StorageBank::Min16Int:
+      s += "_i16";
+      break;
+    case StorageBank::Min16Uint:
+      s += "_u16";
+      break;
+    case StorageBank::Float32:
+    default:
+      break;
+  }
+  return s;
+}
+
+std::string WrapParens(const TypedExpr& e) {
+  return e.isAtomic ? e.code : ("(" + e.code + ")");
+}
+
+TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
+                 bool safeFloatBits) {
+  if (expr.type == target || target == ValueType::Unknown) {
+    return expr;
+  }
+
+  if (expr.isImmediate) {
+    TypedExpr out;
+    out.type = target;
+    out.lanes = expr.lanes;
+    out.isImmediate = true;
+    std::memcpy(out.immBits, expr.immBits, sizeof(out.immBits));
+    out.code = FormatImmediateVec(expr.immBits, expr.lanes, target, ctx);
+    out.isAtomic = (out.code.empty() || out.code[0] != '-');
+    return out;
+  }
+
+  TypedExpr out;
+  out.type = target;
+  out.lanes = expr.lanes;
+  out.isAtomic = true;
+
+  const std::string inner = expr.code;
+  if (target == ValueType::Bool) {
+    if (expr.type == ValueType::Uint32) {
+      out.code = "(" + WrapParens(expr) + " != 0u)";
+    } else if (expr.type == ValueType::Sint32) {
+      out.code = "(" + WrapParens(expr) + " != 0)";
+    } else {
+      out.code = "(asuint(" + inner + ") != 0u)";
+    }
+    out.isAtomic = false;
+    return out;
+  }
+
+  if (expr.type == ValueType::Bool) {
+    if (target == ValueType::Uint32) {
+      out.code = "(" + WrapParens(expr) + " ? 0xffffffffu : 0u)";
+    } else if (target == ValueType::Sint32) {
+      out.code = "(" + WrapParens(expr) + " ? -1 : 0)";
+    } else {
+      out.code = "(" + WrapParens(expr) + " ? asfloat(0xffffffffu) : 0.0)";
+    }
+    out.isAtomic = false;
+    return out;
+  }
+
+  auto isMin16 = [](ValueType t) {
+    return t == ValueType::Min16Float || t == ValueType::Min16Int ||
+           t == ValueType::Min16Uint;
+  };
+  if (isMin16(expr.type) || isMin16(target)) {
+    if ((expr.type == ValueType::Min16Float && target == ValueType::Float32) ||
+        (expr.type == ValueType::Float32 && target == ValueType::Min16Float) ||
+        (expr.type == ValueType::Min16Int && target == ValueType::Sint32) ||
+        (expr.type == ValueType::Sint32 && target == ValueType::Min16Int) ||
+        (expr.type == ValueType::Min16Uint && target == ValueType::Uint32) ||
+        (expr.type == ValueType::Uint32 && target == ValueType::Min16Uint) ||
+        (expr.type == ValueType::Min16Int && target == ValueType::Min16Uint) ||
+        (expr.type == ValueType::Min16Uint && target == ValueType::Min16Int)) {
+      out.code = "((" + VectorTypeName(target, expr.lanes) + ")" +
+                 WrapParens(expr) + ")";
+      out.isAtomic = false;
+      return out;
+    }
+    TypedExpr wide = expr;
+    if (expr.type == ValueType::Min16Float) {
+      wide.type = ValueType::Float32;
+      wide.code = "(" + VectorTypeName(ValueType::Float32, expr.lanes) + ")" +
+                  WrapParens(expr);
+      wide.isAtomic = false;
+    } else if (expr.type == ValueType::Min16Int) {
+      wide.type = ValueType::Sint32;
+      wide.code = "(" + VectorTypeName(ValueType::Sint32, expr.lanes) + ")" +
+                  WrapParens(expr);
+      wide.isAtomic = false;
+    } else if (expr.type == ValueType::Min16Uint) {
+      wide.type = ValueType::Uint32;
+      wide.code = "(" + VectorTypeName(ValueType::Uint32, expr.lanes) + ")" +
+                  WrapParens(expr);
+      wide.isAtomic = false;
+    }
+    const ValueType wideTarget =
+        target == ValueType::Min16Float ? ValueType::Float32
+        : target == ValueType::Min16Int ? ValueType::Sint32
+        : target == ValueType::Min16Uint ? ValueType::Uint32
+                                         : target;
+    TypedExpr bits = Coerce(wide, wideTarget, ctx, safeFloatBits);
+    if (isMin16(target)) {
+      bits.code = "((" + VectorTypeName(target, expr.lanes) + ")" +
+                  WrapParens(bits) + ")";
+      bits.type = target;
+      bits.isAtomic = false;
+    }
+    return bits;
+  }
+
+  if (target == ValueType::Float32) {
+    if (expr.type == ValueType::Uint32 || expr.type == ValueType::Sint32) {
+      if (safeFloatBits) {
+        ctx.needAsFloatBits = true;
+        out.code = "asfloatbits(" + inner + ")";
+      } else {
+        out.code = "asfloat(" + inner + ")";
+      }
+      return out;
+    }
+  } else if (target == ValueType::Uint32) {
+    if (expr.type == ValueType::Sint32 || expr.type == ValueType::Float32) {
+      out.code = "asuint(" + inner + ")";
+      return out;
+    }
+  } else if (target == ValueType::Sint32) {
+    if (expr.type == ValueType::Uint32 || expr.type == ValueType::Float32) {
+      out.code = "asint(" + inner + ")";
+      return out;
+    }
+  }
+
+  out.code = VectorTypeName(target, expr.lanes) + "(" + inner + ")";
+  return out;
+}
+
+std::string ApplyModifier(const std::string& expr, dxbc::OperandModifier mod,
+                          ValueType type, bool isAtomic) {
+  if (mod == dxbc::OperandModifier::None) return expr;
+  const std::string wrapped = isAtomic ? expr : ("(" + expr + ")");
+  if (type == ValueType::Sint32 || type == ValueType::Uint32) {
+    if (mod == dxbc::OperandModifier::Neg) return "(-" + wrapped + ")";
+    return expr;
+  }
+  switch (mod) {
+    case dxbc::OperandModifier::Neg:
+      return "(-" + wrapped + ")";
+    case dxbc::OperandModifier::Abs:
+      return "abs(" + expr + ")";
+    case dxbc::OperandModifier::AbsNeg:
+      return "(-abs(" + expr + "))";
+    default:
+      return expr;
+  }
+}
+
+}  // namespace dxbc2hlsl::emit

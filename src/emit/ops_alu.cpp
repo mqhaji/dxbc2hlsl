@@ -17,7 +17,11 @@ std::string EmitBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
   const auto b = ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
   std::string bCode;
   if (maskShift) {
-    if (b.isImmediate && b.lanes == 1) {
+    bool allSameImm = b.isImmediate;
+    for (uint8_t k = 1; k < b.lanes && allSameImm; ++k) {
+      if (b.immBits[k] != b.immBits[0]) allSameImm = false;
+    }
+    if (allSameImm) {
       bCode = std::to_string(b.immBits[0] & 31u) + "u";
     } else if (type == ValueType::Sint32) {
       bCode = "((uint)" + WrapParens(b) + " & 31u)";
@@ -26,6 +30,24 @@ std::string EmitBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
     }
   } else {
     bCode = WrapParens(b);
+  }
+  if (opStr[0] == '+' && opStr[1] == '\0' &&
+      inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
+      b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' &&
+      b.code.back() == ')') {
+    int depth = 0;
+    bool outerWrapsAll = true;
+    for (size_t i = 0; i + 1 < b.code.size(); ++i) {
+      if (b.code[i] == '(') ++depth;
+      else if (b.code[i] == ')') --depth;
+      if (depth == 0) {
+        outerWrapsAll = false;
+        break;
+      }
+    }
+    if (outerWrapsAll) {
+      return WrapParens(a) + " - " + b.code.substr(2, b.code.size() - 3);
+    }
   }
   return WrapParens(a) + " " + opStr + " " + bCode;
 }

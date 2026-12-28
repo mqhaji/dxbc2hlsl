@@ -1,6 +1,8 @@
 #include "dxbc2hlsl/dxbc2hlsl.h"
 
 #include <d3dcompiler.h>
+#include <io.h>
+#include <windows.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -19,6 +21,20 @@
 namespace {
 
 namespace fs = std::filesystem;
+
+bool IsExplorerDropLaunch() {
+  if (!_isatty(_fileno(stdout))) return false;
+  DWORD pids[2] = {};
+  return GetConsoleProcessList(pids, 2) == 1;
+}
+
+void PauseIfExplorerDrop(bool explorerDrop) {
+  if (explorerDrop) {
+    std::fputs("Press Enter to exit...", stderr);
+    std::fflush(stderr);
+    std::getchar();
+  }
+}
 
 std::vector<uint8_t> ReadFileBytes(const fs::path& path) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -69,21 +85,24 @@ bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
 
 void PrintUsage() {
   std::fprintf(stderr,
-               "Usage: dxbc2hlsl <input.cso|dir> [-o <out.hlsl|out_dir>] "
-               "[-j <1..4>] [--validate] [--mode exact|readable]\n");
+               "Usage: dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] "
+               "[-j <1..4>] [--validate] [--mode readable|exact]\n");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
+  const bool explorerDrop = IsExplorerDropLaunch();
   if (argc < 2) {
     PrintUsage();
+    PauseIfExplorerDrop(explorerDrop);
     return 2;
   }
 
-  fs::path input;
+  std::vector<fs::path> inputs;
   fs::path output;
   int jobs = 1;
+  bool jobsSpecified = false;
   bool validate = false;
   dxbc2hlsl::Options options;
 
@@ -93,6 +112,7 @@ int main(int argc, char** argv) {
       output = argv[++i];
     } else if (arg == "-j" && i + 1 < argc) {
       jobs = std::clamp(std::atoi(argv[++i]), 1, 4);
+      jobsSpecified = true;
     } else if (arg == "--validate") {
       validate = true;
     } else if (arg == "--mode" && i + 1 < argc) {
@@ -103,121 +123,152 @@ int main(int argc, char** argv) {
         options.mode = dxbc2hlsl::Mode::Readable;
       } else {
         std::fprintf(stderr, "Unknown mode: %s\n", argv[i]);
+        PauseIfExplorerDrop(explorerDrop);
         return 2;
       }
     } else if (arg == "-h" || arg == "--help") {
       PrintUsage();
       return 0;
-    } else if (input.empty()) {
-      input = argv[i];
     } else {
-      std::fprintf(stderr, "Unexpected argument: %s\n", argv[i]);
-      return 2;
+      inputs.emplace_back(argv[i]);
     }
   }
 
-  if (input.empty()) {
+  if (inputs.empty()) {
     PrintUsage();
+    PauseIfExplorerDrop(explorerDrop);
     return 2;
   }
 
+  // Single regular file mode (stdout when -o omitted in CLI; sibling .hlsl on Explorer drop).
   std::error_code ec;
-  if (fs::is_directory(input, ec)) {
-    std::vector<fs::path> files;
-    for (const auto& entry : fs::directory_iterator(input, ec)) {
-      if (entry.is_regular_file() && entry.path().extension() == ".cso") {
-        files.push_back(entry.path());
-      }
+  if (inputs.size() == 1 && !fs::is_directory(inputs[0], ec)) {
+    const fs::path& input = inputs[0];
+    fs::path outPath = output;
+    if (outPath.empty() && explorerDrop) {
+      outPath = input.parent_path() / (input.stem().string() + ".hlsl");
     }
-    std::sort(files.begin(), files.end());
-    if (files.empty()) {
-      std::fprintf(stderr, "No .cso files found in %s\n", input.string().c_str());
+
+    const auto bytes = ReadFileBytes(input);
+    if (bytes.empty()) {
+      std::fprintf(stderr, "Failed to read input: %s\n", input.string().c_str());
+      PauseIfExplorerDrop(explorerDrop);
       return 1;
     }
 
-    std::atomic<size_t> nextIdx{0};
-    std::atomic<size_t> failCount{0};
-    std::mutex errMutex;
-    const int threadCount =
-        std::min(jobs, static_cast<int>(files.size()));
+    const auto result = dxbc2hlsl::Decompile(bytes, options);
+    if (!result.ok) {
+      std::fprintf(stderr, "Decompile failed: %s\n", result.error.c_str());
+      PauseIfExplorerDrop(explorerDrop);
+      return 1;
+    }
 
-    auto worker = [&]() {
-      while (true) {
-        const size_t i = nextIdx.fetch_add(1);
-        if (i >= files.size()) break;
-        const fs::path& src = files[i];
-        const fs::path dst = output.empty()
-                                 ? src.parent_path() / (src.stem().string() + ".hlsl")
-                                 : output / (src.stem().string() + ".hlsl");
-        const auto bytes = ReadFileBytes(src);
-        if (bytes.empty()) {
-          std::lock_guard<std::mutex> lock(errMutex);
-          std::fprintf(stderr, "READ_FAIL %s\n", src.string().c_str());
-          failCount.fetch_add(1);
-          continue;
-        }
-        const auto result = dxbc2hlsl::Decompile(bytes, options);
-        if (!result.ok) {
-          std::lock_guard<std::mutex> lock(errMutex);
-          std::fprintf(stderr, "DECOMP_FAIL %s: %s\n", src.string().c_str(),
-                       result.error.c_str());
-          failCount.fetch_add(1);
-          continue;
-        }
-        if (validate) {
-          std::string vErr;
-          if (!ValidateHlsl(result, dst, vErr)) {
-            std::lock_guard<std::mutex> lock(errMutex);
-            std::fprintf(stderr, "VALIDATE_FAIL %s: %s\n", src.string().c_str(),
-                         vErr.c_str());
-            failCount.fetch_add(1);
-            continue;
-          }
-        }
-        if (!WriteFileBytes(dst, result.hlsl)) {
-          std::lock_guard<std::mutex> lock(errMutex);
-          std::fprintf(stderr, "WRITE_FAIL %s\n", dst.string().c_str());
-          failCount.fetch_add(1);
-        }
+    if (validate) {
+      std::string vErr;
+      if (!ValidateHlsl(result, outPath.empty() ? input : outPath, vErr)) {
+        std::fprintf(stderr, "Validation failed: %s\n", vErr.c_str());
+        PauseIfExplorerDrop(explorerDrop);
+        return 1;
       }
-    };
+    }
 
-    std::vector<std::thread> threads;
-    threads.reserve(static_cast<size_t>(threadCount));
-    for (int t = 0; t < threadCount; ++t) threads.emplace_back(worker);
-    for (auto& t : threads) t.join();
-    return failCount.load() == 0 ? 0 : 1;
+    if (!outPath.empty()) {
+      if (!WriteFileBytes(outPath, result.hlsl)) {
+        std::fprintf(stderr, "Failed to write output: %s\n",
+                     outPath.string().c_str());
+        PauseIfExplorerDrop(explorerDrop);
+        return 1;
+      }
+    } else {
+      std::fwrite(result.hlsl.data(), 1, result.hlsl.size(), stdout);
+    }
+    return 0;
   }
 
-  // Single file mode
-  const auto bytes = ReadFileBytes(input);
-  if (bytes.empty()) {
-    std::fprintf(stderr, "Failed to read input: %s\n", input.string().c_str());
+  // Batch mode: single directory, multiple files, or mixed files + directories.
+  std::vector<fs::path> files;
+  for (const auto& inp : inputs) {
+    ec.clear();
+    if (fs::is_directory(inp, ec)) {
+      std::vector<fs::path> dirFiles;
+      for (const auto& entry : fs::directory_iterator(inp, ec)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".cso") {
+          dirFiles.push_back(entry.path());
+        }
+      }
+      std::sort(dirFiles.begin(), dirFiles.end());
+      files.insert(files.end(), dirFiles.begin(), dirFiles.end());
+    } else {
+      files.push_back(inp);
+    }
+  }
+  if (files.empty()) {
+    std::fprintf(stderr, "No .cso files found in inputs\n");
+    PauseIfExplorerDrop(explorerDrop);
     return 1;
   }
 
-  const auto result = dxbc2hlsl::Decompile(bytes, options);
-  if (!result.ok) {
-    std::fprintf(stderr, "Decompile failed: %s\n", result.error.c_str());
-    return 1;
+  if (explorerDrop && !jobsSpecified) {
+    jobs = 4;
   }
 
-  if (validate) {
-    std::string vErr;
-    if (!ValidateHlsl(result, output.empty() ? input : output, vErr)) {
-      std::fprintf(stderr, "Validation failed: %s\n", vErr.c_str());
-      return 1;
-    }
-  }
+  std::atomic<size_t> nextIdx{0};
+  std::atomic<size_t> failCount{0};
+  std::mutex errMutex;
+  const int threadCount = std::min(jobs, static_cast<int>(files.size()));
 
-  if (!output.empty()) {
-    if (!WriteFileBytes(output, result.hlsl)) {
-      std::fprintf(stderr, "Failed to write output: %s\n",
-                   output.string().c_str());
-      return 1;
+  auto worker = [&]() {
+    while (true) {
+      const size_t i = nextIdx.fetch_add(1);
+      if (i >= files.size()) break;
+      const fs::path& src = files[i];
+      const fs::path dst =
+          output.empty()
+              ? src.parent_path() / (src.stem().string() + ".hlsl")
+              : output / (src.stem().string() + ".hlsl");
+      const auto bytes = ReadFileBytes(src);
+      if (bytes.empty()) {
+        std::lock_guard<std::mutex> lock(errMutex);
+        std::fprintf(stderr, "READ_FAIL %s\n", src.string().c_str());
+        failCount.fetch_add(1);
+        continue;
+      }
+      const auto result = dxbc2hlsl::Decompile(bytes, options);
+      if (!result.ok) {
+        std::lock_guard<std::mutex> lock(errMutex);
+        std::fprintf(stderr, "DECOMP_FAIL %s: %s\n", src.string().c_str(),
+                     result.error.c_str());
+        failCount.fetch_add(1);
+        continue;
+      }
+      if (validate) {
+        std::string vErr;
+        if (!ValidateHlsl(result, dst, vErr)) {
+          std::lock_guard<std::mutex> lock(errMutex);
+          std::fprintf(stderr, "VALIDATE_FAIL %s: %s\n", src.string().c_str(),
+                       vErr.c_str());
+          failCount.fetch_add(1);
+          continue;
+        }
+      }
+      if (!WriteFileBytes(dst, result.hlsl)) {
+        std::lock_guard<std::mutex> lock(errMutex);
+        std::fprintf(stderr, "WRITE_FAIL %s\n", dst.string().c_str());
+        failCount.fetch_add(1);
+      }
     }
-  } else {
-    std::fwrite(result.hlsl.data(), 1, result.hlsl.size(), stdout);
+  };
+
+  std::vector<std::thread> threads;
+  threads.reserve(static_cast<size_t>(threadCount));
+  for (int t = 0; t < threadCount; ++t) threads.emplace_back(worker);
+  for (auto& t : threads) t.join();
+
+  const size_t fails = failCount.load();
+  if (fails > 0 && explorerDrop) {
+    std::fprintf(stderr, "Finished with %zu error(s) out of %zu file(s).\n",
+                 fails, files.size());
+    PauseIfExplorerDrop(true);
   }
-  return 0;
+  return fails == 0 ? 0 : 1;
 }

@@ -4,10 +4,81 @@ namespace dxbc2hlsl::emit {
 
 namespace {
 
+std::string StripOuterBalancedParens(std::string s) {
+  while (s.size() >= 2 && s.front() == '(' && s.back() == ')') {
+    int depth = 0;
+    bool wraps = true;
+    for (size_t i = 0; i + 1 < s.size(); ++i) {
+      if (s[i] == '(') ++depth;
+      else if (s[i] == ')') --depth;
+      if (depth == 0) {
+        wraps = false;
+        break;
+      }
+    }
+    if (!wraps) break;
+    s = s.substr(1, s.size() - 2);
+  }
+  return s;
+}
+
 std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t instIdx,
                            EmitContext& ctx) {
+  if (ctx.mode == Mode::Readable && !inst.testNonZero &&
+      inst.operands[0].type == dxbc::OperandType::Temp) {
+    const uint8_t sl = inst.operands[0].SourceLane(0);
+    const int32_t fused = ctx.PhaseTypes().GetFusedDefInst(instIdx, 0, sl);
+    if (fused >= 0) {
+      const auto& defInst = ctx.shader.phases[ctx.phaseIdx].insts[fused];
+      // ONLY invert integer comparisons (never float comparisons, due to NaN!).
+      const char* invOp = nullptr;
+      ValueType cmpType = ValueType::Sint32;
+      switch (defInst.opcode) {
+        case dxbc::Opcode::IEq: invOp = "!="; cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::INe: invOp = "=="; cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::ILt: invOp = ">="; cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::IGe: invOp = "<";  cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::ULt: invOp = ">="; cmpType = ValueType::Uint32; break;
+        case dxbc::Opcode::UGe: invOp = "<";  cmpType = ValueType::Uint32; break;
+        default: break;
+      }
+      if (invOp) {
+        const uint8_t dstLane = static_cast<uint8_t>(
+            (defInst.operands[0].writeMask & 1) ? 0
+            : (defInst.operands[0].writeMask & 2) ? 1
+            : (defInst.operands[0].writeMask & 4) ? 2
+                                                  : 3);
+        const auto lhs =
+            ReadOperandLane(defInst.operands[1], dstLane, cmpType,
+                            static_cast<uint32_t>(fused), 1, ctx);
+        const auto rhs =
+            ReadOperandLane(defInst.operands[2], dstLane, cmpType,
+                            static_cast<uint32_t>(fused), 2, ctx);
+        return WrapParens(lhs) + " " + invOp + " " + WrapParens(rhs);
+      }
+    }
+  }
   const auto cond =
       ReadOperandLane(inst.operands[0], 0, ValueType::Bool, instIdx, 0, ctx);
+  if (ctx.mode == Mode::Readable) {
+    const std::string inner = StripOuterBalancedParens(cond.code);
+    if (inst.testNonZero) return inner;
+    // Flip simple (x != 0u) -> x == 0u or (x != 0) -> x == 0 safely.
+    const bool isSimple = (inner.find("&&") == std::string::npos &&
+                           inner.find("||") == std::string::npos &&
+                           inner.find('?') == std::string::npos);
+    if (isSimple) {
+      const size_t nePos = inner.rfind(" != 0u");
+      if (nePos != std::string::npos && nePos + 6 == inner.size()) {
+        return inner.substr(0, nePos) + " == 0u";
+      }
+      const size_t neIntPos = inner.rfind(" != 0");
+      if (neIntPos != std::string::npos && neIntPos + 5 == inner.size()) {
+        return inner.substr(0, neIntPos) + " == 0";
+      }
+    }
+    return "!(" + inner + ")";
+  }
   if (inst.testNonZero) return cond.code;
   return "!(" + WrapParens(cond) + ")";
 }

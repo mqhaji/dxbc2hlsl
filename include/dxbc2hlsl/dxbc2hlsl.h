@@ -13,7 +13,7 @@ enum class Mode {
 };
 
 struct Options {
-  Mode mode = Mode::Exact;
+  Mode mode = Mode::Readable;
   bool emitDebugNames = true;
   bool emitComments = false;
 };

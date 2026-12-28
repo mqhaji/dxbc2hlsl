@@ -118,15 +118,20 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
               const analysis::ShaderLayout& layout,
               const analysis::SignatureLayout& sigs,
               const analysis::ShaderTypeAnalysis& types,
-              const dxbc::IfceInfo& ifce, const Options& options,
-              std::string& outHlsl, std::string& error) {
-  (void)options;
+              const dxbc::IfceInfo& ifce, const dxbc::DebugInfo& debugInfo,
+              const Options& options, std::string& outHlsl,
+              std::string& error) {
   outHlsl.clear();
-  outHlsl.reserve(4096);
+  const size_t estInsts = shader.phases.empty() ? 0 : shader.phases[0].insts.size();
+  outHlsl.reserve(estInsts * 64 + 2048);
 
   EmitContext ctx{shader, layout, sigs, types};
   ctx.ifce = &ifce;
-  ctx.body.reserve(4096);
+  ctx.debugInfo = &debugInfo;
+  ctx.mode = options.mode;
+  ctx.emitDebugNames = options.emitDebugNames;
+  ctx.emitComments = options.emitComments;
+  ctx.body.reserve(estInsts * 64 + 1024);
   ctx.returnsStruct = (shader.stage != dxbc::ShaderStage::Compute &&
                        !sigs.outputs.empty());
   ctx.phaseIdx = 0;

@@ -12,11 +12,17 @@ add_library(dxbc2hlsl_lib STATIC
     src/dxbc/container.cpp
     src/dxbc/rdef.cpp
     src/dxbc/ifce.cpp
+    src/dxbc/spdb.cpp
     src/dxbc/decoder.cpp
     src/analysis/resources.cpp
+    src/analysis/atomics.cpp
     src/analysis/signatures.cpp
+    src/analysis/cfg.cpp
     src/analysis/types.cpp
+    src/analysis/types_fuse.cpp
+    src/emit/format.cpp
     src/emit/writer.cpp
+    src/emit/writer_write.cpp
     src/emit/decls.cpp
     src/emit/ops_alu.cpp
     src/emit/ops_double.cpp

@@ -5,6 +5,8 @@
 #include "analysis/types.h"
 #include "dxbc/decoder.h"
 #include "dxbc/ifce.h"
+#include "dxbc/spdb.h"
+#include "dxbc2hlsl/dxbc2hlsl.h"
 
 #include <cstdint>
 #include <string>
@@ -56,6 +58,10 @@ struct EmitContext {
   bool hullPhaseBreakOnRet = false;
   bool hullPhaseIsLoop = false;
   bool inInterfaceBody = false;
+  Mode mode = Mode::Exact;
+  bool emitDebugNames = true;
+  bool emitComments = false;
+  const dxbc::DebugInfo* debugInfo = nullptr;
   std::vector<ValueType> inputRegTypes;
   std::vector<ValueType> outputRegTypes;
   std::vector<ValueType> patchRegTypes;
@@ -76,6 +82,8 @@ struct EmitContext {
 std::string FormatFloat32(uint32_t bits, EmitContext& ctx);
 std::string FormatUint32(uint32_t bits);
 std::string FormatSint32(uint32_t bits);
+std::string FormatImmediateVec(const uint32_t bits[4], uint8_t lanes,
+                               ValueType target, EmitContext& ctx);
 char LaneChar(uint8_t lane);
 std::string MaskSuffix(uint8_t mask);
 uint8_t MaskLaneCount(uint8_t mask);
@@ -99,6 +107,11 @@ std::string FormatResourceAccess(const std::string& baseName,
                                  uint32_t upperBound, uint32_t instIdx,
                                  uint32_t opIdx, EmitContext& ctx);
 
+// Internal helper implemented in writer.cpp, used by writer_write.cpp.
+std::string ReadCBufferIndex(const dxbc::Operand& op, uint32_t dim,
+                             uint32_t instIdx, uint32_t opIdx,
+                             EmitContext& ctx);
+
 // Central typed operand lowering
 TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
                       ValueType expected, uint32_t instIdx, uint32_t opIdx,
@@ -108,6 +121,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
                           ValueType expected, uint32_t instIdx, uint32_t opIdx,
                           EmitContext& ctx);
 
+TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx);
 TypedExpr FormatFusedComparison(uint32_t defInstIdx, EmitContext& ctx);
 
 void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs,

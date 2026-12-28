@@ -154,6 +154,29 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
 void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
   const bool isSm51 = ctx.shader.IsSm51();
 
+  // 0. Optional debug metadata header from SDBG/SPDB when requested
+  if (ctx.emitDebugNames && (ctx.mode == Mode::Readable || ctx.emitComments) &&
+      ctx.debugInfo && ctx.debugInfo->valid) {
+    bool emittedHeader = false;
+    if (!ctx.debugInfo->sourceFile.empty()) {
+      out += "// Source: " + ctx.debugInfo->sourceFile + "\n";
+      emittedHeader = true;
+    }
+    if (!ctx.debugInfo->entryPoint.empty()) {
+      out += "// Entry: " + ctx.debugInfo->entryPoint;
+      if (!ctx.debugInfo->profile.empty()) {
+        out += " (" + ctx.debugInfo->profile + ")";
+      }
+      out.push_back('\n');
+      emittedHeader = true;
+    }
+    if (!ctx.debugInfo->compilerInfo.empty()) {
+      out += "// Compiler: " + ctx.debugInfo->compilerInfo + "\n";
+      emittedHeader = true;
+    }
+    if (emittedHeader) out.push_back('\n');
+  }
+
   // 1. Conditional helper macros/functions (ONLY emitted if used!)
   if (ctx.needAsFloatBits) {
     out += "#define asfloatbits(value) asfloat((asuint(value) * 3u) * 0xaaaaaaabu)\n";
@@ -251,7 +274,7 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
     }
   }
 
-  // 3. Constant buffers (raw float4 array for exact byte/vec4 addressing)
+  // 3. Constant buffers (named packoffset members in Mode::Readable when safe; raw float4 array otherwise)
   for (const auto& cb : ctx.layout.cbuffers) {
     if (isSm51 && cb.upperBound != cb.lowerBound) {
       out += "struct " + cb.name + "_t { float4 d[" +
@@ -261,6 +284,23 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
              RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
                           cb.upperBound, true) +
              ";\n";
+    } else if (ctx.mode == Mode::Readable && cb.canUseNamedMembers) {
+      out += "cbuffer " + cb.name + "_cb" +
+             RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
+                          cb.upperBound, isSm51) +
+             " {\n";
+      for (const auto& nv : cb.namedVars) {
+        const uint32_t row = nv.startOffset / 16u;
+        const uint8_t comp = static_cast<uint8_t>((nv.startOffset % 16u) / 4u);
+        out += "  " + VectorTypeName(nv.type, nv.cols) + " " + nv.name +
+               " : packoffset(c" + std::to_string(row);
+        if (comp > 0 || nv.cols < 4) {
+          out.push_back('.');
+          out.push_back(LaneChar(comp));
+        }
+        out += ");\n";
+      }
+      out += "};\n";
     } else {
       out += "cbuffer " + cb.name + "_cb" +
              RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,

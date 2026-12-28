@@ -7,6 +7,7 @@
 #include "dxbc/decoder.h"
 #include "dxbc/ifce.h"
 #include "dxbc/rdef.h"
+#include "dxbc/spdb.h"
 #include "emit/emitter.h"
 
 namespace dxbc2hlsl {
@@ -60,12 +61,17 @@ Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
     }
   }
 
+  dxbc::DebugInfo debugInfo;
+  if (options.emitDebugNames && !container.spdb.empty()) {
+    dxbc::ParseDebugInfo(container.spdb, container.spdbFourCC, debugInfo);
+  }
+
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
   const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, pcsg);
-  const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs, options.mode);
 
-  if (!emit::EmitHlsl(shader, layout, sigs, types, ifce, options, result.hlsl,
-                      result.error)) {
+  if (!emit::EmitHlsl(shader, layout, sigs, types, ifce, debugInfo, options,
+                      result.hlsl, result.error)) {
     return result;
   }
 

@@ -37,6 +37,13 @@ struct CBufferMemberRef {
   bool isMatrix = false;
 };
 
+struct NamedCBufferVar {
+  std::string name;
+  uint32_t startOffset = 0;
+  ValueType type = ValueType::Float32;
+  uint8_t cols = 1;
+};
+
 struct CBufferLayout {
   uint32_t rangeId = 0;     // register slot in SM4/5, rangeId in SM5.1
   uint32_t bindSlot = 0;    // register(bN)
@@ -47,7 +54,12 @@ struct CBufferLayout {
   std::string name;
   const dxbc::ReflectionCBuffer* rdef = nullptr;
   bool useRawArray = true;  // safe fallback for stripped / heterogeneous dynamic indexing
+  bool hasDynamicIndex = false;
+  bool canUseNamedMembers = false;
+  std::vector<NamedCBufferVar> namedVars;
   std::vector<uint32_t> boolOffsets;  // byte offsets of bool members (emit raw uint if read as bits)
+
+  const NamedCBufferVar* FindNamedVarAt(uint32_t byteOffset) const;
 };
 
 struct SrvLayout {
@@ -159,6 +171,14 @@ bool IsValidHlslIdentifier(const std::string& name);
 bool ResolveCBufferMemberAtByteOffset(const dxbc::ReflectionCBuffer& cb,
                                       uint32_t byteOffset,
                                       CBufferMemberRef& out);
+
+// Internal Stage 2 helpers defined in atomics.cpp
+void MarkShadowSamplers(const dxbc::DecodedShader& shader,
+                        ShaderLayout& layout);
+void AnalyzeUavAndTgsmAtomics(const dxbc::DecodedShader& shader,
+                              ShaderLayout& layout);
+void AnalyzeIcbAndIndexableTemps(const dxbc::DecodedShader& shader,
+                                 ShaderLayout& layout);
 
 ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
                                const dxbc::ReflectionInfo& rdef);

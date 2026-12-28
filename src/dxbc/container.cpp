@@ -100,6 +100,7 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
       case kFourCC_SPDB:
       case kFourCC_SDBG:
         out.spdb = payload;
+        out.spdbFourCC = fourcc;
         break;
       default:
         break;
