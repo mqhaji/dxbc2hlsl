@@ -280,7 +280,21 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
         "  return (x == 0 || x == -1) ? -1 : (31 - firstbithigh(x));\n"
         "}\n";
   }
-  if (ctx.need_as_float_bits || ctx.need_umul_hi || ctx.need_imul_hi || ctx.need_bfi || ctx.need_ubfe || ctx.need_ibfe || ctx.need_first_bit_hi || ctx.need_first_bit_s_hi) {
+  bool any_mad_p = false;
+  for (int k = 0; k < 4; ++k) {
+    if (!ctx.need_mad_p[k]) continue;
+    any_mad_p = true;
+    const std::string t = VectorTypeName(ValueType::FLOAT32, static_cast<uint8_t>(k + 1));
+    const std::string suffix = k == 0 ? "" : std::to_string(k + 1);
+    out += t + " dxbc_mad" + suffix + "(" + t + " a, " + t + " b, " + t +
+           " c) {\n"
+           "  precise "
+           + t +
+           " m = mad(a, b, c);\n"
+           "  return m;\n"
+           "}\n";
+  }
+  if (ctx.need_as_float_bits || ctx.need_umul_hi || ctx.need_imul_hi || ctx.need_bfi || ctx.need_ubfe || ctx.need_ibfe || ctx.need_first_bit_hi || ctx.need_first_bit_s_hi || any_mad_p) {
     out.push_back('\n');
   }
 

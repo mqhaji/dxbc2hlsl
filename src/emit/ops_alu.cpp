@@ -618,14 +618,24 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       const std::string call =
           "mad(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ", " + StripTopLevelNegParens(c.code, ctx.mode) + ")";
       if (f_type == ValueType::FLOAT32 && dst.type != dxbc::OperandType::Null && ctx.PhaseTypes().MadNeedsPrecise(inst_idx)) {
-        const std::string vt = VectorTypeName(f_type, count);
-        ctx.Line("{");
-        ctx.indent++;
-        ctx.Line("precise " + vt + " _m = " + call + ";");
-        WriteOperand(dst, {"_m", f_type, count, true, false, {}, false},
-                     inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
-        ctx.indent--;
-        ctx.Line("}");
+        if (ctx.mode == Mode::READABLE && count >= 1 && count <= 4) {
+          ctx.need_mad_p[count - 1] = true;
+          const std::string fn =
+              "dxbc_mad" + (count == 1 ? std::string() : std::to_string(count));
+          const std::string pcall =
+              fn + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ", " + StripTopLevelNegParens(c.code, ctx.mode) + ")";
+          WriteOperand(dst, {pcall, f_type, count, true, false, {}, false},
+                       inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+        } else {
+          const std::string vt = VectorTypeName(f_type, count);
+          ctx.Line("{");
+          ctx.indent++;
+          ctx.Line("precise " + vt + " _m = " + call + ";");
+          WriteOperand(dst, {"_m", f_type, count, true, false, {}, false},
+                       inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+          ctx.indent--;
+          ctx.Line("}");
+        }
       } else {
         WriteOperand(dst, {call, f_type, count, true, false, {}, false},
                      inst_idx, 0, inst.saturate, inst.precise_mask, ctx);

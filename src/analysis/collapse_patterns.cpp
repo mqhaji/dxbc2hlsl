@@ -311,21 +311,30 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
         const uint8_t n_op = swap == 0 ? 1 : 2;
         const bool t_neg = (inst.operands[t_op].modifier == dxbc::OperandModifier::NEG);
         const bool n_neg = (inst.operands[n_op].modifier == dxbc::OperandModifier::NEG);
-        if (t_neg == n_neg) continue;
         uint32_t add_idx = 0, dp_idx = 0;
         if (!SameSingleLaneProd(ctx, idx, t_op, 1, t_neg, add_idx)) continue;
         const auto& add_i = ctx.phase.insts[add_idx];
         const uint8_t add_wm = MaskForOperandWrite(add_i.operands[0]);
-        const bool is_double =
-            (add_i.opcode == dxbc::Opcode::ADD && !add_i.saturate && OperandsEqual(add_i.operands[1], add_i.operands[2], add_wm)) || (add_i.opcode == dxbc::Opcode::MUL && !add_i.saturate && (IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) || IsImmScalarBits(add_i.operands[1], add_wm, 0x40000000u)));
-        if (!is_double) continue;
+        const bool is_add_double =
+            add_i.opcode == dxbc::Opcode::ADD && !add_i.saturate && OperandsEqual(add_i.operands[1], add_i.operands[2], add_wm);
+        const bool is_add_pos =
+            is_add_double && add_i.operands[1].modifier == dxbc::OperandModifier::NONE;
+        const bool is_add_neg =
+            is_add_double && add_i.operands[1].modifier == dxbc::OperandModifier::NEG;
+        const bool is_mul_pos =
+            add_i.opcode == dxbc::Opcode::MUL && !add_i.saturate && (IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) || IsImmScalarBits(add_i.operands[1], add_wm, 0x40000000u));
+        const bool is_mul_neg =
+            add_i.opcode == dxbc::Opcode::MUL && !add_i.saturate && (IsImmScalarBits(add_i.operands[2], add_wm, 0xC0000000u) || IsImmScalarBits(add_i.operands[1], add_wm, 0xC0000000u));
+        if (!is_add_pos && !is_add_neg && !is_mul_pos && !is_mul_neg) continue;
+        const bool add_is_neg = (is_add_neg || is_mul_neg);
+        if ((t_neg ^ n_neg ^ add_is_neg) != true) continue;
         const uint8_t d_op_in_add =
-            (add_i.opcode == dxbc::Opcode::ADD)                       ? 1
-            : IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) ? 1
-                                                                      : 2;
+            (add_i.opcode == dxbc::Opcode::ADD)
+                ? 1
+                : ((IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) || IsImmScalarBits(add_i.operands[2], add_wm, 0xC0000000u)) ? 1 : 2);
         if (!SameSingleLaneProd(ctx, add_idx, d_op_in_add,
                                 add_i.opcode == dxbc::Opcode::ADD ? 2 : 1,
-                                false, dp_idx)) {
+                                is_add_neg, dp_idx)) {
           continue;
         }
         const auto& dp_i = ctx.phase.insts[dp_idx];

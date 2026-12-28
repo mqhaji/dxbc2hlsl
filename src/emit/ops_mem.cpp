@@ -41,9 +41,35 @@ std::string ResOrUavName(const dxbc::Operand& op, uint32_t inst_idx,
   return SrvName(op, inst_idx, op_idx, ctx);
 }
 
+bool IsSimpleUintStoreValue(const dxbc::Operand& val_op, uint8_t mask,
+                            uint32_t inst_idx, uint32_t val_op_idx,
+                            const EmitContext& ctx) {
+  if (ctx.mode != Mode::READABLE) return false;
+  if (val_op.type == dxbc::OperandType::IMMEDIATE32 && val_op.modifier == dxbc::OperandModifier::NONE) {
+    return true;
+  }
+  if (val_op.type != dxbc::OperandType::TEMP || val_op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  const auto& pt = ctx.PhaseTypes();
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint8_t sl = val_op.SourceLane(c);
+    if (pt.GetFusedDefInst(inst_idx, val_op_idx, sl) >= 0) return false;
+    if (pt.GetUseBank(inst_idx, val_op_idx, sl) != StorageBank::UINT32) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsConstDwordOffset(const TypedExpr& off, Mode mode) {
+  return mode == Mode::READABLE && off.is_immediate && off.lanes == 1 && (off.imm_bits[0] % 4u) == 0u;
+}
+
 std::string FormatDwordIndex(const TypedExpr& byte_off, uint32_t lane_off,
                              Mode mode) {
-  if (mode == Mode::READABLE && byte_off.is_immediate && byte_off.lanes == 1 && (byte_off.imm_bits[0] % 4u) == 0u) {
+  if (IsConstDwordOffset(byte_off, mode)) {
     return std::to_string((byte_off.imm_bits[0] >> 2) + lane_off) + "u";
   }
   const std::string base =
@@ -401,18 +427,34 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           if (addr_op.type == dxbc::OperandType::IMMEDIATE32) {
             base_slot = addr_op.imm32[0] / 4u;
           }
-          const std::string vt = VectorTypeName(ValueType::UINT32, count);
-          ctx.Line("{");
-          ctx.indent++;
-          ctx.Line(vt + " _rv = " + val.code + ";");
+          const bool simple_val =
+              IsSimpleUintStoreValue(val_op, mask, inst_idx, 2, ctx);
+          std::vector<std::string> lane_vals;
+          if (simple_val) {
+            for (uint8_t c = 0; c < 4; ++c) {
+              if ((mask & (1u << c)) == 0) continue;
+              lane_vals.push_back(
+                  ReadOperandLane(val_op, c, ValueType::UINT32, inst_idx, 2, ctx).code);
+            }
+          } else {
+            const std::string vt = VectorTypeName(ValueType::UINT32, count);
+            ctx.Line("{");
+            ctx.indent++;
+            ctx.Line(vt + " _rv = " + val.code + ";");
+          }
           for (uint8_t i = 0; i < count; ++i) {
             const uint32_t sl = base_slot + i;
-            const std::string rhs = count == 1 ? "_rv" : ("_rv." + std::string(1, LaneChar(i)));
+            const std::string rhs =
+                simple_val
+                    ? lane_vals[i]
+                    : (count == 1 ? "_rv" : ("_rv." + std::string(1, LaneChar(i))));
             const bool sg = SlotIsSigned(g->signed_dword_slots, sl);
             ctx.Line(name + ".f" + std::to_string(sl) + " = " + (sg ? ("asint(" + rhs + ")") : rhs) + ";");
           }
-          ctx.indent--;
-          ctx.Line("}");
+          if (!simple_val) {
+            ctx.indent--;
+            ctx.Line("}");
+          }
           return true;
         }
         const bool is_signed_arr =
@@ -420,17 +462,41 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (count == 1) {
           ctx.Line(name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "] = " + (is_signed_arr ? ("asint(" + val.code + ")") : val.code) + ";");
         } else {
-          const std::string vt = VectorTypeName(ValueType::UINT32, count);
-          ctx.Line("{");
-          ctx.indent++;
-          ctx.Line(vt + " _rv = " + val.code + ";");
-          ctx.Line("uint _ra = " + FormatDwordIndex(addr, 0, ctx.mode) + ";");
-          for (uint8_t i = 0; i < count; ++i) {
-            const std::string rhs = std::string("_rv.") + LaneChar(i);
-            ctx.Line(name + "[_ra + " + std::to_string(i) + "u] = " + (is_signed_arr ? ("asint(" + rhs + ")") : rhs) + ";");
+          const bool simple_val =
+              IsSimpleUintStoreValue(val_op, mask, inst_idx, 2, ctx);
+          const bool simple_addr = IsConstDwordOffset(addr, ctx.mode);
+          const bool need_block = (!simple_val || !simple_addr);
+          std::vector<std::string> lane_vals;
+          if (simple_val) {
+            for (uint8_t c = 0; c < 4; ++c) {
+              if ((mask & (1u << c)) == 0) continue;
+              lane_vals.push_back(
+                  ReadOperandLane(val_op, c, ValueType::UINT32, inst_idx, 2, ctx).code);
+            }
           }
-          ctx.indent--;
-          ctx.Line("}");
+          if (need_block) {
+            ctx.Line("{");
+            ctx.indent++;
+          }
+          if (!simple_val) {
+            const std::string vt = VectorTypeName(ValueType::UINT32, count);
+            ctx.Line(vt + " _rv = " + val.code + ";");
+          }
+          if (!simple_addr) {
+            ctx.Line("uint _ra = " + FormatDwordIndex(addr, 0, ctx.mode) + ";");
+          }
+          for (uint8_t i = 0; i < count; ++i) {
+            const std::string rhs =
+                simple_val ? lane_vals[i] : (std::string("_rv.") + LaneChar(i));
+            const std::string dst_idx =
+                simple_addr ? FormatDwordIndex(addr, i, ctx.mode)
+                            : ("_ra + " + std::to_string(i) + "u");
+            ctx.Line(name + "[" + dst_idx + "] = " + (is_signed_arr ? ("asint(" + rhs + ")") : rhs) + ";");
+          }
+          if (need_block) {
+            ctx.indent--;
+            ctx.Line("}");
+          }
         }
       } else {
         ctx.Line(name + ".Store" + LoadSuffix(count) + "(" + addr.code + ", " + val.code + ");");
@@ -541,36 +607,88 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       bool raw_mixed = false;
       if (IsTypedFieldStruct(dst_op, ctx, typed_slots, raw_mixed) && !raw_mixed && off_op.type == dxbc::OperandType::IMMEDIATE32) {
         const uint32_t base_slot = off_op.imm32[0] / 4u;
-        const std::string vt = VectorTypeName(ValueType::UINT32, count);
-        ctx.Line("{");
-        ctx.indent++;
-        ctx.Line(vt + " _sv = " + val.code + ";");
-        ctx.Line("uint _si = " + idx.code + ";");
+        const bool simple_val =
+            IsSimpleUintStoreValue(val_op, mask, inst_idx, 3, ctx);
+        const bool simple_idx = (ctx.mode == Mode::READABLE && idx.is_atomic);
+        const bool need_block = (!simple_val || !simple_idx);
+        std::vector<std::string> lane_vals;
+        if (simple_val) {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            lane_vals.push_back(
+                ReadOperandLane(val_op, c, ValueType::UINT32, inst_idx, 3, ctx).code);
+          }
+        }
+        if (need_block) {
+          ctx.Line("{");
+          ctx.indent++;
+        }
+        if (!simple_val) {
+          const std::string vt = VectorTypeName(ValueType::UINT32, count);
+          ctx.Line(vt + " _sv = " + val.code + ";");
+        }
+        if (!simple_idx) {
+          ctx.Line("uint _si = " + idx.code + ";");
+        }
+        const std::string idx_expr = simple_idx ? idx.code : "_si";
         for (uint8_t i = 0; i < count; ++i) {
           const uint32_t sl = base_slot + i;
           const std::string rhs =
-              count == 1 ? "_sv" : ("_sv." + std::string(1, LaneChar(i)));
+              simple_val
+                  ? lane_vals[i]
+                  : (count == 1 ? "_sv" : ("_sv." + std::string(1, LaneChar(i))));
           const bool sg = SlotIsSigned(*typed_slots, sl);
-          ctx.Line(name + "[_si].f" + std::to_string(sl) + " = " + (sg ? ("asint(" + rhs + ")") : rhs) + ";");
+          ctx.Line(name + "[" + idx_expr + "].f" + std::to_string(sl) + " = " + (sg ? ("asint(" + rhs + ")") : rhs) + ";");
         }
-        ctx.indent--;
-        ctx.Line("}");
+        if (need_block) {
+          ctx.indent--;
+          ctx.Line("}");
+        }
         return true;
       }
       if (count == 1) {
         ctx.Line(name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "] = " + val.code + ";");
       } else {
-        const std::string vt = VectorTypeName(ValueType::UINT32, count);
-        ctx.Line("{");
-        ctx.indent++;
-        ctx.Line(vt + " _sv = " + val.code + ";");
-        ctx.Line("uint _si = " + idx.code + ";");
-        ctx.Line("uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
-        for (uint8_t i = 0; i < count; ++i) {
-          ctx.Line(name + "[_si].d[_so + " + std::to_string(i) + "u] = _sv." + LaneChar(i) + ";");
+        const bool simple_val =
+            IsSimpleUintStoreValue(val_op, mask, inst_idx, 3, ctx);
+        const bool simple_idx = (ctx.mode == Mode::READABLE && idx.is_atomic);
+        const bool simple_off = IsConstDwordOffset(off, ctx.mode);
+        const bool need_block = (!simple_val || !simple_idx || !simple_off);
+        std::vector<std::string> lane_vals;
+        if (simple_val) {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            lane_vals.push_back(
+                ReadOperandLane(val_op, c, ValueType::UINT32, inst_idx, 3, ctx).code);
+          }
         }
-        ctx.indent--;
-        ctx.Line("}");
+        if (need_block) {
+          ctx.Line("{");
+          ctx.indent++;
+        }
+        if (!simple_val) {
+          const std::string vt = VectorTypeName(ValueType::UINT32, count);
+          ctx.Line(vt + " _sv = " + val.code + ";");
+        }
+        if (!simple_idx) {
+          ctx.Line("uint _si = " + idx.code + ";");
+        }
+        if (!simple_off) {
+          ctx.Line("uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
+        }
+        const std::string idx_expr = simple_idx ? idx.code : "_si";
+        for (uint8_t i = 0; i < count; ++i) {
+          const std::string rhs =
+              simple_val ? lane_vals[i] : (std::string("_sv.") + LaneChar(i));
+          const std::string off_expr =
+              simple_off ? FormatDwordIndex(off, i, ctx.mode)
+                         : ("_so + " + std::to_string(i) + "u");
+          ctx.Line(name + "[" + idx_expr + "].d[" + off_expr + "] = " + rhs + ";");
+        }
+        if (need_block) {
+          ctx.indent--;
+          ctx.Line("}");
+        }
       }
       return true;
     }

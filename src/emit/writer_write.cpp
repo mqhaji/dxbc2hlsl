@@ -57,7 +57,7 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
 
   auto finish = [&](TypedExpr res) {
     if (inst.saturate && res.type == ValueType::FLOAT32) {
-      res.code = "saturate(" + res.code + ")";
+      res.code = "saturate(" + StripTopLevelNegParens(res.code, ctx.mode) + ")";
       res.is_atomic = true;
     }
     return res;
@@ -547,7 +547,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
 
   TypedExpr rhs = rhs_in;
   if (saturate && rhs.type == ValueType::FLOAT32) {
-    rhs.code = "saturate(" + rhs.code + ")";
+    rhs.code = "saturate(" + StripTopLevelNegParens(rhs.code, ctx.mode) + ")";
     rhs.is_atomic = true;
   }
 
@@ -624,7 +624,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
         lane.is_atomic = true;
         lane.code = count == 1 ? tmp_name : (tmp_name + "." + LaneChar(sub));
         const bool safe_bits = (target_type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
-        ctx.Line(TempLaneExpr(dst.Reg(), b, c) + " = " + Coerce(lane, target_type, ctx, safe_bits).code + ";");
+        ctx.Line(TempLaneExpr(dst.Reg(), b, c) + " = " + StripOuterBalancedParens(StripTopLevelNegParens(Coerce(lane, target_type, ctx, safe_bits).code, ctx.mode), ctx.mode) + ";");
         ++sub;
       }
       ctx.indent--;
@@ -700,7 +700,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
           lane.is_atomic = true;
           lane.code = count == 1 ? tmp_name : (tmp_name + "." + LaneChar(sub));
           const bool safe_bits = (f->type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
-          ctx.Line(ReadSigFieldLane(*f, c, ctx.returns_struct) + " = " + Coerce(lane, f->type, ctx, safe_bits).code + ";");
+          ctx.Line(ReadSigFieldLane(*f, c, ctx.returns_struct) + " = " + StripOuterBalancedParens(StripTopLevelNegParens(Coerce(lane, f->type, ctx, safe_bits).code, ctx.mode), ctx.mode) + ";");
         }
         ++sub;
       }

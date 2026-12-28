@@ -614,7 +614,9 @@ void TestWave2MadPreciseAndWhileLoop() {
   std::string hlsl, err;
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
   CHECK(hlsl.find("v_pos.xy - 0.5") != std::string::npos);
-  CHECK(hlsl.find("precise float _m = mad(") != std::string::npos);
+  CHECK(hlsl.find("float dxbc_mad(float a, float b, float c) {") != std::string::npos);
+  CHECK(hlsl.find("dxbc_mad(") != std::string::npos);
+  CHECK(hlsl.find("precise float _m = mad(") == std::string::npos);
   CHECK(hlsl.find("[loop]\n  for (r3_i.x = 0; r3_i.x < 10; r3_i.x++) {") != std::string::npos);
   CHECK(hlsl.find("[loop]\n  while (!(r1.x < 1.0))") != std::string::npos);
   CHECK(hlsl.find("while (true)") == std::string::npos);

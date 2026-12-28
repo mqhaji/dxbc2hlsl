@@ -840,7 +840,7 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       md.operands[3] = make_temp(0, 0, true);
       const auto h = emit_ps({ml, md});
       CHECK(h.find("cb0[0].x * cb0[1].xyz") != std::string::npos);
-      CHECK(h.find("mad(cb0[2].y, cb0[3].xyz, r0.xyz)") != std::string::npos);
+      CHECK(h.find("dxbc_mad3(cb0[2].y, cb0[3].xyz, r0.xyz)") != std::string::npos);
     }
 
     // #3: lt + sqrt + and -> SelectZero with Float32 web promotion
@@ -1516,6 +1516,134 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       std::string hlsl, err;
       CHECK(emit::EmitHlsl(ps, lay, sigs, ty, ifce, dbg, opts, hlsl, err));
       CHECK(hlsl.find("float4(r2.xyz,") != std::string::npos);
+    }
+
+    // #17: reflect variant with negated `add -d, -d` feeding `mad dst, n, t2, i`
+    {
+      dxbc::Instruction dp;
+      dp.opcode = dxbc::Opcode::DP3;
+      dp.num_operands = 3;
+      dp.operands[0] = make_temp(0, 8);
+      dp.operands[1] = make_cb(0, 0, 1, 2, 0);  // i
+      dp.operands[2] = make_cb(1, 0, 1, 2, 0);  // n
+      dxbc::Instruction dbl;
+      dbl.opcode = dxbc::Opcode::ADD;
+      dbl.num_operands = 3;
+      dbl.operands[0] = make_temp(0, 8);
+      dbl.operands[1] = make_temp_s1(0, 3);
+      dbl.operands[1].modifier = dxbc::OperandModifier::NEG;
+      dbl.operands[2] = make_temp_s1(0, 3);
+      dbl.operands[2].modifier = dxbc::OperandModifier::NEG;
+      dxbc::Instruction md;
+      md.opcode = dxbc::Opcode::MAD;
+      md.num_operands = 4;
+      md.operands[0] = make_out(0, 7);
+      md.operands[1] = make_cb(1, 0, 1, 2, 0);
+      md.operands[2] = make_temp_s1(0, 3);
+      md.operands[3] = make_cb(0, 0, 1, 2, 0);
+      const auto h = emit_ps({dp, dbl, md});
+      CHECK(h.find("reflect(cb0[0].xyz, cb0[1].xyz)") != std::string::npos);
+    }
+
+    // #18: groupshared STORE_STRUCTURED omits _sv/_si/_so when simple, keeps _sv for mixed/fused
+    {
+      dxbc::DecodedShader cs;
+      cs.stage = dxbc::ShaderStage::COMPUTE;
+      cs.major = 5;
+      cs.minor = 0;
+      cs.temp_count = 2;
+      cs.thread_group_size[0] = cs.thread_group_size[1] = cs.thread_group_size[2] = 1;
+      dxbc::Phase ph;
+      ph.temp_count = 2;
+      dxbc::Declaration dg;
+      dg.opcode = dxbc::Opcode::DCL_TGSM_STRUCTURED;
+      dg.num_operands = 1;
+      dg.operands[0].type = dxbc::OperandType::THREAD_GROUP_SHARED_MEMORY;
+      dg.operands[0].index_dims = 1;
+      dg.operands[0].indices[0].imm = 0;
+      dg.stride = 16;
+      dg.elem_count = 8;
+      ph.decls.push_back(dg);
+
+      dxbc::Instruction ld;
+      ld.opcode = dxbc::Opcode::I_ADD;
+      ld.num_operands = 3;
+      ld.operands[0] = make_temp(0, 15);
+      ld.operands[1] = make_imm(1u);
+      ld.operands[2] = make_imm(2u);
+
+      dxbc::Instruction st;
+      st.opcode = dxbc::Opcode::STORE_STRUCTURED;
+      st.num_operands = 4;
+      st.operands[0].type = dxbc::OperandType::THREAD_GROUP_SHARED_MEMORY;
+      st.operands[0].num_components = 4;
+      st.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+      st.operands[0].write_mask = 15;
+      st.operands[0].index_dims = 1;
+      st.operands[0].indices[0].imm = 0;
+      st.operands[1].type = dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP;
+      st.operands[1].num_components = 4;
+      st.operands[1].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+      st.operands[1].swizzle[0] = 0;
+      st.operands[2] = make_imm(0u);
+      st.operands[3] = make_temp(0, 0, true, 0, 1, 2, 3);
+
+      // Force a second store with a non-temp operand (cb0) so _sv is kept.
+      dxbc::Instruction st_f = st;
+      st_f.operands[3] = make_cb(0, 0, 1, 2, 3);
+
+      ph.insts = {ld, st, st_f};
+      cs.phases.push_back(ph);
+      dxbc::ReflectionInfo empty_rdef;
+      const auto lay = analysis::BuildShaderLayout(cs, empty_rdef);
+      analysis::SignatureLayout sigs;
+      const auto ty = analysis::AnalyzeTypes(cs, lay, sigs, Mode::READABLE);
+      dxbc::IfceInfo ifce;
+      dxbc::DebugInfo dbg;
+      Options opts;
+      opts.mode = Mode::READABLE;
+      std::string hlsl, err;
+      CHECK(emit::EmitHlsl(cs, lay, sigs, ty, ifce, dbg, opts, hlsl, err));
+      CHECK(hlsl.find("g0[vThreadIDInGroup.x].d[0u] = r0_u.x;") != std::string::npos);
+      CHECK(hlsl.find("uint _si =") == std::string::npos);
+      CHECK(hlsl.find("uint _so =") == std::string::npos);
+      CHECK(hlsl.find("uint4 _sv =") != std::string::npos);
+    }
+
+    // #19: saturate((-x)) -> saturate(-x) and split-bank _w ternary without outer parens
+    {
+      dxbc::Instruction mv_sat;
+      mv_sat.opcode = dxbc::Opcode::MOV;
+      mv_sat.saturate = true;
+      mv_sat.num_operands = 2;
+      mv_sat.operands[0] = make_out(0, 1);
+      mv_sat.operands[1] = make_cb(0, 0, 0, 0, 0);
+      mv_sat.operands[1].modifier = dxbc::OperandModifier::NEG;
+      const auto hs = emit_ps({mv_sat});
+      CHECK(hs.find("saturate(-cb0[0].x)") != std::string::npos);
+
+      dxbc::Instruction cmp;
+      cmp.opcode = dxbc::Opcode::GE;
+      cmp.num_operands = 3;
+      cmp.operands[0] = make_temp(0, 3);
+      cmp.operands[1] = make_cb(0, 0, 1, 0, 0);
+      cmp.operands[2] = make_imm(0u);
+      dxbc::Instruction use_b;
+      use_b.opcode = dxbc::Opcode::IF;
+      use_b.test_non_zero = true;
+      use_b.num_operands = 1;
+      use_b.operands[0] = make_temp_s1(0, 0);
+      dxbc::Instruction ei;
+      ei.opcode = dxbc::Opcode::END_IF;
+      dxbc::Instruction use_u;
+      use_u.opcode = dxbc::Opcode::I_ADD;
+      use_u.num_operands = 3;
+      use_u.operands[0] = make_temp(1, 1);
+      use_u.operands[1] = make_temp_s1(0, 1);
+      use_u.operands[2] = make_imm(1u);
+      const auto hw = emit_ps({cmp, use_b, ei, use_u});
+      CHECK(hw.find("= (_w.y ?") == std::string::npos);
+      CHECK(hw.find("= _w.y ?") != std::string::npos);
     }
   }
 }
