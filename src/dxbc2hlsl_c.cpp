@@ -9,6 +9,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -18,6 +19,18 @@ char* DupString(const std::string& s) {
   if (!s.empty()) std::memcpy(buf, s.data(), s.size());
   buf[s.size()] = '\0';
   return buf;
+}
+
+char** DupStringArray(const std::vector<std::string>& src, size_t& out_count) {
+  out_count = 0;
+  if (src.empty()) return nullptr;
+  char** arr = static_cast<char**>(std::calloc(src.size(), sizeof(char*)));
+  if (!arr) return nullptr;
+  for (size_t i = 0; i < src.size(); ++i) {
+    arr[i] = DupString(src[i]);
+  }
+  out_count = src.size();
+  return arr;
 }
 
 }  // namespace
@@ -79,6 +92,100 @@ void dxbc2hlsl_free_result(dxbc2hlsl_result_t* result) {  // NOLINT(readability-
   std::free(result->target_profile);
   std::free(result->error);
   std::memset(result, 0, sizeof(*result));
+}
+
+int dxbc2hlsl_inspect(const uint8_t* data, size_t size,  // NOLINT(readability-identifier-naming)
+                      dxbc2hlsl_inspect_info_t* out_info) {
+  if (!out_info) return 0;
+  std::memset(out_info, 0, sizeof(*out_info));
+  if (!data || size == 0) {
+    out_info->error = DupString("Null or empty DXBC buffer");
+    return 0;
+  }
+
+  try {
+    const dxbc2hlsl::InspectInfo info =
+        dxbc2hlsl::Inspect(std::span<const uint8_t>(data, size));
+    out_info->ok = info.ok ? 1 : 0;
+    out_info->target_profile = DupString(info.target_profile);
+    out_info->stage = DupString(info.stage);
+    out_info->has_rdef = info.has_rdef ? 1 : 0;
+    out_info->has_debug_info = info.has_debug_info ? 1 : 0;
+    out_info->source_file = DupString(info.source_file);
+    out_info->entry_point = DupString(info.entry_point);
+    out_info->compiler_info = DupString(info.compiler_info);
+    out_info->debug_source_file_count = info.debug_source_file_count;
+    out_info->instruction_count = info.instruction_count;
+    out_info->temp_count = info.temp_count;
+    out_info->input_count = info.input_count;
+    out_info->output_count = info.output_count;
+    out_info->cbuffer_count = info.cbuffer_count;
+    out_info->srv_count = info.srv_count;
+    out_info->uav_count = info.uav_count;
+    out_info->sampler_count = info.sampler_count;
+    out_info->tgsm_count = info.tgsm_count;
+    out_info->input_semantics =
+        DupStringArray(info.input_semantics, out_info->input_semantic_count);
+    out_info->output_semantics =
+        DupStringArray(info.output_semantics, out_info->output_semantic_count);
+    if (!info.resources.empty()) {
+      auto* res_arr = static_cast<dxbc2hlsl_resource_t*>(
+          std::calloc(info.resources.size(), sizeof(dxbc2hlsl_resource_t)));
+      if (res_arr) {
+        for (size_t i = 0; i < info.resources.size(); ++i) {
+          res_arr[i].bind_slot = info.resources[i].bind_slot;
+          res_arr[i].space = info.resources[i].space;
+          res_arr[i].range_id = info.resources[i].range_id;
+          res_arr[i].name = DupString(info.resources[i].name);
+          res_arr[i].kind = DupString(info.resources[i].kind);
+        }
+        out_info->resources = res_arr;
+        out_info->resource_count = info.resources.size();
+      }
+    }
+    if (!info.error.empty()) {
+      out_info->error = DupString(info.error);
+    }
+    return out_info->ok;
+  } catch (const std::exception& e) {
+    dxbc2hlsl_free_inspect_info(out_info);
+    out_info->error = DupString(e.what());
+    return 0;
+  } catch (...) {
+    dxbc2hlsl_free_inspect_info(out_info);
+    out_info->error = DupString("Unhandled exception in dxbc2hlsl_inspect");
+    return 0;
+  }
+}
+
+void dxbc2hlsl_free_inspect_info(dxbc2hlsl_inspect_info_t* info) {  // NOLINT(readability-identifier-naming)
+  if (!info) return;
+  std::free(info->target_profile);
+  std::free(info->stage);
+  std::free(info->source_file);
+  std::free(info->entry_point);
+  std::free(info->compiler_info);
+  if (info->input_semantics) {
+    for (size_t i = 0; i < info->input_semantic_count; ++i) {
+      std::free(info->input_semantics[i]);
+    }
+    std::free(info->input_semantics);
+  }
+  if (info->output_semantics) {
+    for (size_t i = 0; i < info->output_semantic_count; ++i) {
+      std::free(info->output_semantics[i]);
+    }
+    std::free(info->output_semantics);
+  }
+  if (info->resources) {
+    for (size_t i = 0; i < info->resource_count; ++i) {
+      std::free(info->resources[i].name);
+      std::free(info->resources[i].kind);
+    }
+    std::free(info->resources);
+  }
+  std::free(info->error);
+  std::memset(info, 0, sizeof(*info));
 }
 
 char* dxbc2hlsl_extract_source(const uint8_t* data, size_t size,  // NOLINT(readability-identifier-naming)

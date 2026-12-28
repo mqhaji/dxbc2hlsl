@@ -28,16 +28,16 @@ jobs:
       SCCACHE_CACHE_SIZE: 500M
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup MSVC x64 + Ninja
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Restore sccache cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.sccache
           key: sccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**', 'tests/**/*.cpp', 'tests/**/*.h') }}
@@ -107,9 +107,12 @@ jobs:
           int main(void) {
             dxbc2hlsl_options_t opts = dxbc2hlsl_default_options();
             dxbc2hlsl_result_t res = {0};
+            dxbc2hlsl_inspect_info_t info = {0};
             int ok = dxbc2hlsl_decompile(NULL, 0, &opts, &res);
+            int iok = dxbc2hlsl_inspect(NULL, 0, &info);
             dxbc2hlsl_free_result(&res);
-            return ok ? 1 : 0;
+            dxbc2hlsl_free_inspect_info(&info);
+            return (ok || iok) ? 1 : 0;
           }
           '@ | Set-Content -Path build\consumer_smoke\main.c -Encoding ASCII
           $prefix = (Resolve-Path build\install_smoke).Path
@@ -153,7 +156,7 @@ jobs:
           "$hash  dxbc2hlsl-win64.zip" | Set-Content -Path build\SHA256SUMS.txt -Encoding ASCII
 
       - name: Upload win64 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dxbc2hlsl-win64
           retention-days: 30
@@ -184,7 +187,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install ninja-build and clang-format
         run: |
@@ -233,9 +236,12 @@ jobs:
           int main(void) {
             dxbc2hlsl_options_t opts = dxbc2hlsl_default_options();
             dxbc2hlsl_result_t res = {0};
+            dxbc2hlsl_inspect_info_t info = {0};
             int ok = dxbc2hlsl_decompile(NULL, 0, &opts, &res);
+            int iok = dxbc2hlsl_inspect(NULL, 0, &info);
             dxbc2hlsl_free_result(&res);
-            return ok ? 1 : 0;
+            dxbc2hlsl_free_inspect_info(&info);
+            return (ok || iok) ? 1 : 0;
           }
           EOF
           cmake -S build/consumer_smoke -B build/consumer_smoke/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/install_smoke"

@@ -44,6 +44,10 @@ void ExerciseAllApis(const std::vector<uint8_t>& buf) {
   dxbc2hlsl_result_t cres{};
   (void)dxbc2hlsl_decompile(buf.data(), buf.size(), &copts, &cres);
   dxbc2hlsl_free_result(&cres);
+
+  dxbc2hlsl_inspect_info_t cinfo{};
+  (void)dxbc2hlsl_inspect(buf.data(), buf.size(), &cinfo);
+  dxbc2hlsl_free_inspect_info(&cinfo);
 }
 
 std::vector<uint8_t> MakeMinimalDxbc(uint32_t fourcc,

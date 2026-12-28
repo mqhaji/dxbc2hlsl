@@ -10,9 +10,9 @@ C++20 decompiler for Direct3D DXBC bytecode (Shader Model 4.0 to 5.1) to HLSL, b
 - Zero third-party runtime dependencies in `dxbc2hlsl_lib` (`d3dcompiler.lib` is only linked into the CLI for `--validate`).
 - 1:1 (0-ULP) FXC `/O3` runtime equivalence in both `readable` (default) and `exact` modes (`172/172` on WARP).
 - Per-lane live-range splitting, exact expression type propagation, native `uint` system values, and `bool` comparison fusion to avoid unnecessary bitcasts.
-- Reflection-driven `cbuffer` structs, `packoffset`, and `// RDEF layout:` comments on raw indexed buffers, plus `SDBG` debug metadata and embedded source extraction.
-- Stage-accurate output structs (`VSOut`, `DSOut`, `PSOut`), `else if` / `if (a && b)` merging, `[loop] for` and `[loop] while` recovery, compound assignments, and folded immediate dword offsets.
-- Bit-exact intrinsic collapses in `readable` mode: `saturate`, `clamp`, `pow`, `lerp`, `length`, `distance`, `normalize`, `step`, `smoothstep`, `reflect`, `sign`, `exp`, `log`, and `faceforward`.
+- Reflection-driven `cbuffer` structs, `packoffset`, and `// RDEF layout:` comments on raw indexed buffers, plus `SDBG` debug metadata, inline function scope comments, and embedded source extraction.
+- Stage-accurate output structs (`VSOut`, `DSOut`, `PSOut`), selective zero-initialization (omitting `= 0` on definitely-initialized temps/outputs in `readable` mode), `else if` / `if (a && b)` merging, `[loop] for` and `[loop] while` recovery, compound assignments, and folded immediate dword offsets.
+- Bit-exact intrinsic collapses in `readable` mode: `saturate`, `clamp`, `pow`, `lerp`, `length`, `distance`, `normalize`, `step`, `smoothstep`, `reflect`, `sign`, `exp`, `log`, `faceforward`, `any`, and `all`.
 
 ## Usage
 
@@ -33,7 +33,7 @@ dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] [-j <1..N>]
 | `-r`, `--recursive` | Recurse into directories and preserve relative layout under `-o`. |
 | `--stage <csv>` | Filter inputs by shader stage (e.g. `--stage ps` or `--stage vs,ps`). |
 | `--mode readable\|exact` | Output style (default `readable`). Both modes preserve 1:1 runtime equivalence. |
-| `--no-debug-names` | Omit `SDBG`/`SPDB` debug metadata from emitted HLSL. |
+| `--no-debug-names` | Omit `SDBG`/`SPDB` debug metadata and inline function scope comments from emitted HLSL. |
 | `--comments` | Emit diagnostic comments in generated HLSL. |
 | `--validate` | Recompile output HLSL with FXC (`/O3`, Windows only). |
 | `--info [--json]` | Print shader metadata, counts, semantics, and resource bindings. |
@@ -102,6 +102,8 @@ if (dxbc2hlsl_decompile(data, size, &opts, &res)) {
 }
 dxbc2hlsl_free_result(&res);
 ```
+
+`dxbc2hlsl_inspect()` and `dxbc2hlsl_extract_source()` are also declared in `<dxbc2hlsl/dxbc2hlsl_c.h>`.
 
 ## Building & Testing
 

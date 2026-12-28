@@ -313,6 +313,26 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   dxbc2hlsl_free_result(&cres);
   CHECK(cres.hlsl == nullptr);
 
+  dxbc2hlsl_inspect_info_t cinfo{};
+  CHECK(dxbc2hlsl_inspect(bytes.data(), bytes.size(), &cinfo) == 1);
+  CHECK(cinfo.ok == 1);
+  CHECK(cinfo.stage != nullptr && std::string(cinfo.stage) == "cs");
+  CHECK(cinfo.target_profile != nullptr && std::string(cinfo.target_profile) == "cs_5_0");
+  CHECK(cinfo.has_rdef == 1);
+  CHECK(cinfo.instruction_count == info.instruction_count);
+  CHECK(cinfo.resource_count == info.resources.size());
+  if (cinfo.resource_count > 0) {
+    CHECK(cinfo.resources != nullptr);
+    CHECK(cinfo.resources[0].name != nullptr && cinfo.resources[0].kind != nullptr);
+  }
+  dxbc2hlsl_free_inspect_info(&cinfo);
+  CHECK(cinfo.ok == 0 && cinfo.target_profile == nullptr && cinfo.resources == nullptr && cinfo.resource_count == 0);
+
+  CHECK(dxbc2hlsl_inspect(nullptr, 0, &cinfo) == 0);
+  CHECK(cinfo.ok == 0 && cinfo.error != nullptr);
+  dxbc2hlsl_free_inspect_info(&cinfo);
+  dxbc2hlsl_free_inspect_info(nullptr);
+
   size_t slen = 99;
   char* sfn = nullptr;
   char* ssrc = dxbc2hlsl_extract_source(bytes.data(), bytes.size(), &slen, &sfn);
@@ -338,22 +358,28 @@ void TestSharedLibraryDllExports() {
   using FnDefaultOpts = dxbc2hlsl_options_t (*)();
   using FnDecompile = int (*)(const uint8_t*, size_t, const dxbc2hlsl_options_t*, dxbc2hlsl_result_t*);
   using FnFreeResult = void (*)(dxbc2hlsl_result_t*);
+  using FnInspect = int (*)(const uint8_t*, size_t, dxbc2hlsl_inspect_info_t*);
+  using FnFreeInspect = void (*)(dxbc2hlsl_inspect_info_t*);
   using FnExtract = char* (*)(const uint8_t*, size_t, size_t*, char**);
   using FnFreeStr = void (*)(char*);
 
   auto fn_default = reinterpret_cast<FnDefaultOpts>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_default_options")));
   auto fn_decomp = reinterpret_cast<FnDecompile>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_decompile")));
   auto fn_free_res = reinterpret_cast<FnFreeResult>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_result")));
+  auto fn_inspect = reinterpret_cast<FnInspect>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_inspect")));
+  auto fn_free_inspect = reinterpret_cast<FnFreeInspect>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_inspect_info")));
   auto fn_extract = reinterpret_cast<FnExtract>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_extract_source")));
   auto fn_free_str = reinterpret_cast<FnFreeStr>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_string")));
 
   CHECK(fn_default != nullptr);
   CHECK(fn_decomp != nullptr);
   CHECK(fn_free_res != nullptr);
+  CHECK(fn_inspect != nullptr);
+  CHECK(fn_free_inspect != nullptr);
   CHECK(fn_extract != nullptr);
   CHECK(fn_free_str != nullptr);
 
-  if (fn_default && fn_decomp && fn_free_res) {
+  if (fn_default && fn_decomp && fn_free_res && fn_inspect && fn_free_inspect) {
     const auto bytes = ReadFile("tests/fixtures/asm_edge_ops-cs_5_0-full.cso");
     CHECK(!bytes.empty());
     dxbc2hlsl_options_t opts = fn_default();
@@ -361,6 +387,11 @@ void TestSharedLibraryDllExports() {
     CHECK(fn_decomp(bytes.data(), bytes.size(), &opts, &res) == 1);
     CHECK(res.ok == 1 && res.hlsl != nullptr && res.hlsl_len > 0);
     fn_free_res(&res);
+
+    dxbc2hlsl_inspect_info_t info{};
+    CHECK(fn_inspect(bytes.data(), bytes.size(), &info) == 1);
+    CHECK(info.ok == 1 && info.target_profile != nullptr && std::string(info.target_profile) == "cs_5_0");
+    fn_free_inspect(&info);
   }
   FreeLibrary(dll);
 #endif
