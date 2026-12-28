@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
+
+project(dxbc2hlsl LANGUAGES CXX)
+
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/lib")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+add_library(dxbc2hlsl_lib STATIC
+    src/dxbc2hlsl.cpp
+)
+target_include_directories(dxbc2hlsl_lib
+    PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include"
+    PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src"
+)
+target_compile_features(dxbc2hlsl_lib PUBLIC cxx_std_20)
+target_compile_definitions(dxbc2hlsl_lib PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(dxbc2hlsl_lib PRIVATE /W4 /permissive- /Zc:__cplusplus)
+else()
+    target_compile_options(dxbc2hlsl_lib PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(dxbc2hlsl
+    src/cli/main.cpp
+)
+target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib d3dcompiler.lib)
+target_compile_features(dxbc2hlsl PRIVATE cxx_std_20)
+target_compile_definitions(dxbc2hlsl PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus)
+endif()
+
+add_executable(warp_verify
+    tests/warp_verify.cpp
+)
+target_link_libraries(warp_verify PRIVATE d3d12.lib d3d11.lib dxgi.lib d3dcompiler.lib)
+set_target_properties(warp_verify PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)

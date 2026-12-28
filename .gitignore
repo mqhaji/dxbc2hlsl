@@ -1,0 +1,12 @@
+build/
+bin/
+lib/
+out/
+.vs/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.tlog
+compile_commands.json
