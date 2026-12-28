@@ -9,6 +9,19 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_library(dxbc2hlsl_lib STATIC
     src/dxbc2hlsl.cpp
+    src/dxbc/container.cpp
+    src/dxbc/rdef.cpp
+    src/dxbc/decoder.cpp
+    src/analysis/resources.cpp
+    src/analysis/signatures.cpp
+    src/analysis/types.cpp
+    src/emit/writer.cpp
+    src/emit/decls.cpp
+    src/emit/ops_alu.cpp
+    src/emit/ops_flow.cpp
+    src/emit/ops_tex.cpp
+    src/emit/ops_mem.cpp
+    src/emit/emitter.cpp
 )
 target_include_directories(dxbc2hlsl_lib
     PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include"
@@ -38,6 +51,7 @@ add_executable(unit_tests
     tests/unit_tests.cpp
 )
 target_link_libraries(unit_tests PRIVATE dxbc2hlsl_lib)
+target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
 target_compile_features(unit_tests PRIVATE cxx_std_20)
 target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)

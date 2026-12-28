@@ -1,12 +1,65 @@
 #include "dxbc2hlsl/dxbc2hlsl.h"
 
+#include "analysis/resources.h"
+#include "analysis/signatures.h"
+#include "analysis/types.h"
+#include "dxbc/container.h"
+#include "dxbc/decoder.h"
+#include "dxbc/rdef.h"
+#include "emit/emitter.h"
+
 namespace dxbc2hlsl {
 
-Result Decompile(std::span<const uint8_t> dxbc, const Options& options) {
-  (void)dxbc;
-  (void)options;
+Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
   Result result;
-  result.error = "Not implemented yet (Milestone 1 pending)";
+
+  dxbc::Container container;
+  if (!dxbc::ParseContainer(dxbcBytes, container, result.error)) {
+    return result;
+  }
+
+  dxbc::DecodedShader shader;
+  if (!dxbc::DecodeShader(container.shdr, shader, result.error)) {
+    return result;
+  }
+  result.targetProfile = shader.ProfileString();
+
+  dxbc::ReflectionInfo rdef;
+  if (!container.rdef.empty()) {
+    std::string rdefErr;
+    if (!dxbc::ParseRdef(container.rdef, rdef, rdefErr)) {
+      result.warnings.push_back("RDEF parse warning: " + rdefErr);
+      rdef = {};
+    }
+  }
+
+  std::vector<dxbc::SignatureElement> isgn, osgn, pcsg;
+  if (!dxbc::ParseSignatureChunk(container.isgn, container.isgnHasStream,
+                                 container.isgnHasMinPrec, isgn,
+                                 result.error)) {
+    return result;
+  }
+  if (!dxbc::ParseSignatureChunk(container.osgn, container.osgnHasStream,
+                                 container.osgnHasMinPrec, osgn,
+                                 result.error)) {
+    return result;
+  }
+  if (!dxbc::ParseSignatureChunk(container.pcsg, container.pcsgHasStream,
+                                 container.pcsgHasMinPrec, pcsg,
+                                 result.error)) {
+    return result;
+  }
+
+  const auto layout = analysis::BuildShaderLayout(shader, rdef);
+  const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, pcsg);
+  const auto types = analysis::AnalyzeTypes(shader, layout, sigs);
+
+  if (!emit::EmitHlsl(shader, layout, sigs, types, options, result.hlsl,
+                      result.error)) {
+    return result;
+  }
+
+  result.ok = true;
   return result;
 }
 

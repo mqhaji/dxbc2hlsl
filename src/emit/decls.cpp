@@ -1,0 +1,405 @@
+#include "emit/writer.h"
+
+#include <sstream>
+
+namespace dxbc2hlsl::emit {
+
+namespace {
+
+std::string RegisterDecl(char prefix, uint32_t slot, uint32_t space,
+                         uint32_t lower, uint32_t upper, bool isSm51) {
+  std::string s = " : register(";
+  s.push_back(prefix);
+  s += std::to_string(isSm51 ? lower : slot);
+  if (isSm51 && space > 0) {
+    s += ", space" + std::to_string(space);
+  }
+  s.push_back(')');
+  (void)upper;
+  return s;
+}
+
+std::string ArraySuffix(uint32_t lower, uint32_t upper, bool isSm51) {
+  if (!isSm51 || upper == lower) return "";
+  if (upper == 0xFFFFFFFFu) return "[]";
+  return "[" + std::to_string(upper - lower + 1u) + "]";
+}
+
+std::string TextureElemType(dxbc::ReturnType rt) {
+  switch (rt) {
+    case dxbc::ReturnType::Uint:
+      return "uint4";
+    case dxbc::ReturnType::Sint:
+      return "int4";
+    default:
+      return "float4";
+  }
+}
+
+std::string SrvTypeName(const analysis::SrvLayout& s) {
+  if (s.isRaw) return "ByteAddressBuffer";
+  if (s.isStructured) return "StructuredBuffer<" + s.elemTypeName + ">";
+  const std::string elem = TextureElemType(s.returnType);
+  switch (s.dim) {
+    case dxbc::ResourceDim::Buffer:
+      return "Buffer<" + elem + ">";
+    case dxbc::ResourceDim::Texture1D:
+      return "Texture1D<" + elem + ">";
+    case dxbc::ResourceDim::Texture1DArray:
+      return "Texture1DArray<" + elem + ">";
+    case dxbc::ResourceDim::Texture2D:
+      return "Texture2D<" + elem + ">";
+    case dxbc::ResourceDim::Texture2DArray:
+      return "Texture2DArray<" + elem + ">";
+    case dxbc::ResourceDim::Texture2DMS:
+      return "Texture2DMS<" + elem + ", " +
+             std::to_string(s.sampleCount ? s.sampleCount : 4u) + ">";
+    case dxbc::ResourceDim::Texture2DMSArray:
+      return "Texture2DMSArray<" + elem + ", " +
+             std::to_string(s.sampleCount ? s.sampleCount : 4u) + ">";
+    case dxbc::ResourceDim::Texture3D:
+      return "Texture3D<" + elem + ">";
+    case dxbc::ResourceDim::TextureCube:
+      return "TextureCube<" + elem + ">";
+    case dxbc::ResourceDim::TextureCubeArray:
+      return "TextureCubeArray<" + elem + ">";
+    default:
+      return "Texture2D<" + elem + ">";
+  }
+}
+
+std::string UavTypeName(const analysis::UavLayout& u) {
+  const std::string prefix = u.isRov ? "RasterizerOrdered" : "RW";
+  if (u.isRaw) return prefix + "ByteAddressBuffer";
+  if (u.isAppend) return "AppendStructuredBuffer<" + u.elemTypeName + ">";
+  if (u.isConsume) return "ConsumeStructuredBuffer<" + u.elemTypeName + ">";
+  if (u.isStructured) return prefix + "StructuredBuffer<" + u.elemTypeName + ">";
+  const std::string elem = TextureElemType(u.returnType);
+  switch (u.dim) {
+    case dxbc::ResourceDim::Buffer:
+      return prefix + "Buffer<" + elem + ">";
+    case dxbc::ResourceDim::Texture1D:
+      return prefix + "Texture1D<" + elem + ">";
+    case dxbc::ResourceDim::Texture1DArray:
+      return prefix + "Texture1DArray<" + elem + ">";
+    case dxbc::ResourceDim::Texture2D:
+      return prefix + "Texture2D<" + elem + ">";
+    case dxbc::ResourceDim::Texture2DArray:
+      return prefix + "Texture2DArray<" + elem + ">";
+    case dxbc::ResourceDim::Texture3D:
+      return prefix + "Texture3D<" + elem + ">";
+    default:
+      return prefix + "Texture2D<" + elem + ">";
+  }
+}
+
+std::string FormatSigType(const analysis::SigField& f) {
+  if (f.sysVal == dxbc::SystemValue::IsFrontFace) return "bool";
+  if (f.isScalarSysVal || f.laneCount == 1) return ScalarTypeName(f.type);
+  return VectorTypeName(f.type, f.laneCount);
+}
+
+bool HasSysValInput(const dxbc::DecodedShader& shader, dxbc::OperandType t) {
+  for (const auto& phase : shader.phases) {
+    for (const auto& d : phase.decls) {
+      if (d.numOperands > 0 && d.operands[0].type == t) return true;
+    }
+  }
+  return false;
+}
+
+std::string HexU32(uint32_t v) {
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "0x%xu", v);
+  return buf;
+}
+
+}  // namespace
+
+void EmitDecls(EmitContext& ctx, std::string& out) {
+  const bool isSm51 = ctx.shader.IsSm51();
+
+  // 1. Conditional helper macros/functions (ONLY emitted if used!)
+  if (ctx.needAsFloatBits) {
+    out += "#define asfloatbits(value) asfloat((asuint(value) * 3u) * 0xaaaaaaabu)\n";
+  }
+  if (ctx.needUmulHi) {
+    out +=
+        "uint dxbc_umul_hi(uint a, uint b) {\n"
+        "  uint a0 = a & 0xffffu, a1 = a >> 16;\n"
+        "  uint b0 = b & 0xffffu, b1 = b >> 16;\n"
+        "  uint t = a1 * b0 + ((a0 * b0) >> 16);\n"
+        "  return a1 * b1 + (t >> 16) + (((a0 * b1) + (t & 0xffffu)) >> 16);\n"
+        "}\n";
+  }
+  if (ctx.needImulHi) {
+    out +=
+        "int dxbc_imul_hi(int a, int b) {\n"
+        "  uint a0 = (uint)a & 0xffffu, a1 = (uint)a >> 16;\n"
+        "  uint b0 = (uint)b & 0xffffu, b1 = (uint)b >> 16;\n"
+        "  uint t = a1 * b0 + ((a0 * b0) >> 16);\n"
+        "  uint hi = a1 * b1 + (t >> 16) + (((a0 * b1) + (t & 0xffffu)) >> 16);\n"
+        "  if (a < 0) hi -= (uint)b;\n"
+        "  if (b < 0) hi -= (uint)a;\n"
+        "  return (int)hi;\n"
+        "}\n";
+  }
+  if (ctx.needBfi) {
+    out +=
+        "uint dxbc_bfi(uint w, uint o, uint src, uint dst) {\n"
+        "  uint wm = w & 31u;\n"
+        "  uint om = o & 31u;\n"
+        "  uint mask = wm == 0u ? 0u : ((0xffffffffu >> (32u - wm)) << om);\n"
+        "  return ((src << om) & mask) | (dst & ~mask);\n"
+        "}\n";
+  }
+  if (ctx.needUbfe) {
+    out +=
+        "uint dxbc_ubfe(uint w, uint o, uint src) {\n"
+        "  uint wm = w & 31u;\n"
+        "  uint om = o & 31u;\n"
+        "  if (wm == 0u) return 0u;\n"
+        "  uint r = src << (32u - wm - om);\n"
+        "  return r >> (32u - wm);\n"
+        "}\n";
+  }
+  if (ctx.needIbfe) {
+    out +=
+        "int dxbc_ibfe(uint w, uint o, int src) {\n"
+        "  uint wm = w & 31u;\n"
+        "  uint om = o & 31u;\n"
+        "  if (wm == 0u) return 0;\n"
+        "  int r = src << (32u - wm - om);\n"
+        "  return r >> (32u - wm);\n"
+        "}\n";
+  }
+  if (ctx.needFirstBitHi) {
+    out +=
+        "int dxbc_firstbit_hi(uint x) {\n"
+        "  return x == 0u ? -1 : (31 - firstbithigh(x));\n"
+        "}\n";
+  }
+  if (ctx.needFirstBitSHi) {
+    out +=
+        "int dxbc_firstbit_shi(int x) {\n"
+        "  return (x == 0 || x == -1) ? -1 : (31 - firstbithigh(x));\n"
+        "}\n";
+  }
+  if (ctx.needAsFloatBits || ctx.needUmulHi || ctx.needImulHi || ctx.needBfi ||
+      ctx.needUbfe || ctx.needIbfe || ctx.needFirstBitHi ||
+      ctx.needFirstBitSHi) {
+    out.push_back('\n');
+  }
+
+  // 2. Structured buffer element structs
+  for (const auto& s : ctx.layout.srvs) {
+    if (!s.isStructured) continue;
+    const uint32_t dwords = std::max(1u, (s.stride + 3u) / 4u);
+    out += "struct " + s.elemTypeName + " { uint d[" + std::to_string(dwords) +
+           "]; };\n";
+  }
+  for (const auto& u : ctx.layout.uavs) {
+    if (!u.isStructured) continue;
+    const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
+    out += "struct " + u.elemTypeName + " { uint d[" + std::to_string(dwords) +
+           "]; };\n";
+  }
+
+  // 3. Constant buffers (raw float4 array for exact byte/vec4 addressing)
+  for (const auto& cb : ctx.layout.cbuffers) {
+    if (isSm51 && cb.upperBound != cb.lowerBound) {
+      out += "struct " + cb.name + "_t { float4 d[" +
+             std::to_string(cb.vec4Size) + "]; };\n";
+      out += "ConstantBuffer<" + cb.name + "_t> " + cb.name +
+             ArraySuffix(cb.lowerBound, cb.upperBound, true) +
+             RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
+                          cb.upperBound, true) +
+             ";\n";
+    } else {
+      out += "cbuffer " + cb.name + "_cb" +
+             RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
+                          cb.upperBound, isSm51) +
+             " {\n  float4 " + cb.name + "[" + std::to_string(cb.vec4Size) +
+             "];\n};\n";
+    }
+  }
+
+  // 4. Immediate constant buffer
+  if (!ctx.shader.icb.empty()) {
+    const std::string t =
+        ctx.layout.icbStorageType == ValueType::Uint32 ? "uint4" : "float4";
+    out += "static const " + t + " icb[" +
+           std::to_string(ctx.shader.icb.size()) + "] = {\n";
+    for (size_t i = 0; i < ctx.shader.icb.size(); ++i) {
+      const auto& v = ctx.shader.icb[i];
+      out += "  " + t + "(";
+      for (int c = 0; c < 4; ++c) {
+        if (c > 0) out += ", ";
+        if (ctx.layout.icbStorageType == ValueType::Uint32) {
+          out += HexU32(v[c]);
+        } else {
+          out += FormatFloat32(v[c], ctx);
+        }
+      }
+      out += ")";
+      if (i + 1 < ctx.shader.icb.size()) out += ",";
+      out += "\n";
+    }
+    out += "};\n";
+  }
+
+  // 5. SRVs, Samplers, UAVs
+  for (const auto& s : ctx.layout.srvs) {
+    out += SrvTypeName(s) + " " + s.name +
+           ArraySuffix(s.bindSlot, s.upperBound, isSm51) +
+           RegisterDecl('t', s.bindSlot, s.space, s.bindSlot, s.upperBound,
+                        isSm51) +
+           ";\n";
+  }
+  for (const auto& s : ctx.layout.samplers) {
+    const char* st = (s.mode == dxbc::SamplerMode::Comparison)
+                         ? "SamplerComparisonState"
+                         : "SamplerState";
+    out += std::string(st) + " " + s.name +
+           ArraySuffix(s.bindSlot, s.upperBound, isSm51) +
+           RegisterDecl('s', s.bindSlot, s.space, s.bindSlot, s.upperBound,
+                        isSm51) +
+           ";\n";
+  }
+  for (const auto& u : ctx.layout.uavs) {
+    if (u.globallyCoherent) out += "globallycoherent ";
+    out += UavTypeName(u) + " " + u.name +
+           ArraySuffix(u.bindSlot, u.upperBound, isSm51) +
+           RegisterDecl('u', u.bindSlot, u.space, u.bindSlot, u.upperBound,
+                        isSm51) +
+           ";\n";
+  }
+
+  // 6. TGSM (groupshared)
+  for (const auto& g : ctx.layout.tgsm) {
+    if (g.isStructured) {
+      const uint32_t dwords = std::max(1u, (g.stride + 3u) / 4u);
+      out += "struct " + g.name + "_t { uint d[" + std::to_string(dwords) +
+             "]; };\n";
+      out += "groupshared " + g.name + "_t " + g.name + "[" +
+             std::to_string(g.count) + "];\n";
+    } else {
+      const uint32_t dwords = std::max(1u, (g.stride * g.count + 3u) / 4u);
+      out += "groupshared uint " + g.name + "[" + std::to_string(dwords) +
+             "];\n";
+    }
+  }
+
+  out.push_back('\n');
+
+  // 7. Entry point output struct (for VS/PS/DS/etc.)
+  const bool isCs = (ctx.shader.stage == dxbc::ShaderStage::Compute);
+  if (!isCs && !ctx.sigs.outputs.empty()) {
+    out += "struct PSOut {\n";
+    for (const auto& f : ctx.sigs.outputs) {
+      out += std::string("  ") +
+             (f.interp == dxbc::InterpolationMode::Constant ? "nointerpolation " : "") +
+             FormatSigType(f) + " " + f.fieldName +
+             (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
+    }
+    out += "};\n\n";
+  }
+
+  // 8. Entry point attributes & signature
+  if (isCs) {
+    out += "[numthreads(" + std::to_string(ctx.shader.threadGroupSize[0]) +
+           ", " + std::to_string(ctx.shader.threadGroupSize[1]) + ", " +
+           std::to_string(ctx.shader.threadGroupSize[2]) + ")]\n";
+  }
+  if ((ctx.shader.globalFlags & dxbc::GlobalFlags::kForceEarlyDepthStencil) != 0) {
+    out += "[earlydepthstencil]\n";
+  }
+
+  if (ctx.returnsStruct) {
+    out += "PSOut main(";
+  } else {
+    out += "void main(";
+  }
+
+  bool firstParam = true;
+  auto addParam = [&](const std::string& p) {
+    if (!firstParam) out += ",\n          ";
+    firstParam = false;
+    out += p;
+  };
+
+  if (!isCs) {
+    for (const auto& f : ctx.sigs.inputs) {
+      std::string p;
+      if (ctx.shader.stage == dxbc::ShaderStage::Pixel &&
+          !f.isPostInterpSysVal) {
+        p += analysis::InterpolationQualifier(f.interp);
+      }
+      p += FormatSigType(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") +
+           " : " + f.semantic;
+      addParam(p);
+    }
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputPrimitiveId) &&
+        !ctx.sigs.FindInput(0xFFFFFFFFu, 0)) {
+      bool already = false;
+      for (const auto& f : ctx.sigs.inputs) {
+        if (f.sysVal == dxbc::SystemValue::PrimitiveId) already = true;
+      }
+      if (!already) addParam("uint vPrim : SV_PrimitiveID");
+    }
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputCoverageMask)) {
+      bool already = false;
+      for (const auto& f : ctx.sigs.inputs) {
+        if (f.sysVal == dxbc::SystemValue::Coverage) already = true;
+      }
+      if (!already) addParam("uint vCoverage : SV_Coverage");
+    }
+  } else {
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadId)) {
+      addParam("uint3 vThreadID : SV_DispatchThreadID");
+    }
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadGroupId)) {
+      addParam("uint3 vThreadGroupID : SV_GroupID");
+    }
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadIdInGroup)) {
+      addParam("uint3 vThreadIDInGroup : SV_GroupThreadID");
+    }
+    if (HasSysValInput(ctx.shader,
+                       dxbc::OperandType::InputThreadIdInGroupFlattened)) {
+      addParam("uint vThreadIDInGroupFlattened : SV_GroupIndex");
+    }
+  }
+  out += ") {\n";
+
+  if (ctx.returnsStruct) {
+    out += "  PSOut o = (PSOut)0;\n";
+  }
+
+  // 9. Local typed temp declarations (ONLY declare banks actually used!)
+  const auto& pt = ctx.PhaseTypes();
+  for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
+    const StorageBank banks[4] = {StorageBank::Float32, StorageBank::Uint32,
+                                  StorageBank::Sint32, StorageBank::Bool};
+    for (StorageBank b : banks) {
+      if (!pt.IsTempBankUsed(r, b)) continue;
+      std::string decl = "  ";
+      if (pt.IsTempBankPrecise(r, b) && b == StorageBank::Float32) {
+        decl += "precise ";
+      }
+      decl += VectorTypeName(BankToValueType(b), 4) + " " + TempName(r, b) +
+              " = (" + VectorTypeName(BankToValueType(b), 4) + ")0;\n";
+      out += decl;
+    }
+  }
+
+  // 10. Indexable temps (xN)
+  for (const auto& xt : ctx.layout.indexableTemps) {
+    const std::string t =
+        VectorTypeName(xt.storageType, static_cast<uint8_t>(xt.components));
+    out += "  " + t + " x" + std::to_string(xt.reg) + "[" +
+           std::to_string(xt.count) + "] = (" + t + "[" +
+           std::to_string(xt.count) + "])0;\n";
+  }
+}
+
+}  // namespace dxbc2hlsl::emit

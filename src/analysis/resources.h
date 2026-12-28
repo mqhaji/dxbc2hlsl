@@ -1,0 +1,142 @@
+#pragma once
+
+#include "dxbc/decoder.h"
+#include "dxbc/rdef.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace dxbc2hlsl::analysis {
+
+enum class ValueType : uint8_t {
+  Unknown = 0,
+  Float32,
+  Uint32,
+  Sint32,
+  Bool,
+  Double64,
+  Min16Float,
+  Min16Int,
+  Min16Uint,
+};
+
+struct CBufferMemberRef {
+  const dxbc::ReflectionVar* var = nullptr;
+  const dxbc::ReflectionVarType* type = nullptr;
+  std::string expr;  // e.g. "scale", "transforms[0]", "bFlag"
+  uint32_t byteOffset = 0;
+  ValueType baseType = ValueType::Float32;
+  uint16_t rows = 1;
+  uint16_t cols = 1;
+  uint16_t elements = 0;
+  bool isRowMajor = false;
+  bool isColMajor = false;
+  bool isBool = false;
+  bool isMatrix = false;
+};
+
+struct CBufferLayout {
+  uint32_t rangeId = 0;     // register slot in SM4/5, rangeId in SM5.1
+  uint32_t bindSlot = 0;    // register(bN)
+  uint32_t space = 0;       // spaceN
+  uint32_t lowerBound = 0;
+  uint32_t upperBound = 0;
+  uint32_t vec4Size = 0;
+  std::string name;
+  const dxbc::ReflectionCBuffer* rdef = nullptr;
+  bool useRawArray = true;  // safe fallback for stripped / heterogeneous dynamic indexing
+  std::vector<uint32_t> boolOffsets;  // byte offsets of bool members (emit raw uint if read as bits)
+};
+
+struct SrvLayout {
+  uint32_t rangeId = 0;
+  uint32_t bindSlot = 0;
+  uint32_t space = 0;
+  uint32_t upperBound = 0;
+  std::string name;
+  dxbc::ResourceDim dim = dxbc::ResourceDim::Unknown;
+  dxbc::ReturnType returnType = dxbc::ReturnType::Float;
+  uint32_t sampleCount = 0;
+  uint32_t stride = 0;
+  bool isStructured = false;
+  bool isRaw = false;
+  bool isShadow = false;
+  std::string elemTypeName;
+  const dxbc::ReflectionCBuffer* rdefStruct = nullptr;
+};
+
+struct UavLayout {
+  uint32_t rangeId = 0;
+  uint32_t bindSlot = 0;
+  uint32_t space = 0;
+  uint32_t upperBound = 0;
+  std::string name;
+  dxbc::ResourceDim dim = dxbc::ResourceDim::Unknown;
+  dxbc::ReturnType returnType = dxbc::ReturnType::Float;
+  uint32_t stride = 0;
+  bool isStructured = false;
+  bool isRaw = false;
+  bool hasCounter = false;
+  bool isAppend = false;
+  bool isConsume = false;
+  bool globallyCoherent = false;
+  bool isRov = false;
+  std::string elemTypeName;
+  const dxbc::ReflectionCBuffer* rdefStruct = nullptr;
+};
+
+struct SamplerLayout {
+  uint32_t rangeId = 0;
+  uint32_t bindSlot = 0;
+  uint32_t space = 0;
+  uint32_t upperBound = 0;
+  std::string name;
+  dxbc::SamplerMode mode = dxbc::SamplerMode::Default;
+};
+
+struct TgsmLayout {
+  uint32_t reg = 0;
+  std::string name;
+  bool isStructured = false;
+  uint32_t stride = 4;
+  uint32_t count = 1;
+};
+
+struct IndexableTempLayout {
+  uint32_t reg = 0;
+  uint32_t count = 0;
+  uint32_t components = 4;
+  ValueType storageType = ValueType::Float32;
+};
+
+struct ShaderLayout {
+  std::vector<CBufferLayout> cbuffers;
+  std::vector<SrvLayout> srvs;
+  std::vector<UavLayout> uavs;
+  std::vector<SamplerLayout> samplers;
+  std::vector<TgsmLayout> tgsm;
+  std::vector<IndexableTempLayout> indexableTemps;
+  ValueType icbStorageType = ValueType::Float32;
+
+  const CBufferLayout* FindCBuffer(uint32_t rangeId) const;
+  const SrvLayout* FindSrv(uint32_t rangeId) const;
+  const UavLayout* FindUav(uint32_t rangeId) const;
+  const SamplerLayout* FindSampler(uint32_t rangeId) const;
+  const TgsmLayout* FindTgsm(uint32_t reg) const;
+  const IndexableTempLayout* FindIndexableTemp(uint32_t reg) const;
+};
+
+std::string StructTypeNameForResource(bool isUav, uint32_t rangeId);
+ValueType ReflectionScalarToValueType(dxbc::ShaderVarType t);
+bool IsValidHlslIdentifier(const std::string& name);
+
+// Looks up a reflected struct/cbuffer member covering byteOffset (for static indexing).
+bool ResolveCBufferMemberAtByteOffset(const dxbc::ReflectionCBuffer& cb,
+                                      uint32_t byteOffset,
+                                      CBufferMemberRef& out);
+
+ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
+                               const dxbc::ReflectionInfo& rdef);
+
+}  // namespace dxbc2hlsl::analysis

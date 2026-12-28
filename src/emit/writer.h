@@ -1,0 +1,111 @@
+#pragma once
+
+#include "analysis/resources.h"
+#include "analysis/signatures.h"
+#include "analysis/types.h"
+#include "dxbc/decoder.h"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace dxbc2hlsl::emit {
+
+using analysis::StorageBank;
+using analysis::ValueType;
+
+struct TypedExpr {
+  std::string code;
+  ValueType type = ValueType::Float32;
+  uint8_t lanes = 1;
+  bool isAtomic = false;  // doesn't need parens in binary expressions
+  bool isImmediate = false;
+  uint32_t immBits[4] = {};
+  bool isBroadcastImm = false;
+};
+
+struct EmitContext {
+  const dxbc::DecodedShader& shader;
+  const analysis::ShaderLayout& layout;
+  const analysis::SignatureLayout& sigs;
+  const analysis::ShaderTypeAnalysis& types;
+  size_t phaseIdx = 0;
+
+  std::string body;
+  int indent = 1;
+
+  // Conditional helper flags (emitted at top only if actually used!)
+  bool needAsFloatBits = false;
+  bool needBfi = false;
+  bool needUbfe = false;
+  bool needIbfe = false;
+  bool needUmulHi = false;
+  bool needImulHi = false;
+  bool needFirstBitHi = false;
+  bool needFirstBitSHi = false;
+  bool needFirstBitLo = false;
+  bool returnsStruct = false;
+  bool isMainEntry = true;
+
+  std::string Indent() const;
+  void Line(std::string_view text);
+  void RawLine(std::string_view text);
+
+  const analysis::PhaseTypeInfo& PhaseTypes() const {
+    return types.phases[phaseIdx];
+  }
+};
+
+// Exact formatting helpers
+std::string FormatFloat32(uint32_t bits, EmitContext& ctx);
+std::string FormatUint32(uint32_t bits);
+std::string FormatSint32(uint32_t bits);
+char LaneChar(uint8_t lane);
+std::string MaskSuffix(uint8_t mask);
+uint8_t MaskLaneCount(uint8_t mask);
+const char* ScalarTypeName(ValueType t);
+std::string VectorTypeName(ValueType t, uint8_t lanes);
+ValueType BankToValueType(StorageBank b);
+std::string TempName(uint32_t reg, StorageBank bank);
+std::string WrapParens(const TypedExpr& e);
+
+// Central typed coercion — STRICT NO-OP when expr.type == target!
+TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
+                 bool safeFloatBits = false);
+
+// Numeric (value-converting) cast only when needed (e.g. float <-> int).
+std::string ApplyModifier(const std::string& expr, dxbc::OperandModifier mod,
+                          ValueType type, bool isAtomic);
+
+// Central typed operand lowering
+TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
+                      ValueType expected, uint32_t instIdx, uint32_t opIdx,
+                      EmitContext& ctx, bool isScalarRead = false);
+
+TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
+                          ValueType expected, uint32_t instIdx, uint32_t opIdx,
+                          EmitContext& ctx);
+
+TypedExpr FormatFusedComparison(uint32_t defInstIdx, EmitContext& ctx);
+
+void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs,
+                  uint32_t instIdx, uint32_t dstSlot, bool saturate,
+                  uint8_t preciseMask, EmitContext& ctx);
+
+void WriteOperandVectorSplitSafe(const dxbc::Operand& dst,
+                                 const TypedExpr& rhs, uint32_t instIdx,
+                                 uint32_t dstSlot, bool saturate,
+                                 uint8_t preciseMask, EmitContext& ctx);
+
+// Instruction emitters (declared here, defined in ops_*.cpp)
+void EmitDecls(EmitContext& ctx, std::string& out);
+bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
+                 EmitContext& ctx);
+bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
+                  EmitContext& ctx);
+bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
+                 EmitContext& ctx);
+bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
+                 EmitContext& ctx);
+
+}  // namespace dxbc2hlsl::emit
