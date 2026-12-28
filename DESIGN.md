@@ -1,6 +1,6 @@
 # Architecture
 
-`dxbc2hlsl` is a C++20 DXBC (SM 4.0 to 5.1) to HLSL decompiler designed for strict 1:1 runtime equivalence with FXC `/O3` in both `Mode::Readable` (default) and `Mode::Exact`.
+`dxbc2hlsl` is a C++20 DXBC (SM 4.0 to 5.1) to HLSL decompiler designed for strict 1:1 runtime equivalence with FXC `/O3` in both `Mode::READABLE` (default) and `Mode::EXACT`.
 
 ## Pipeline
 
@@ -37,7 +37,7 @@ DXBC bytes (std::span<const uint8_t>)
 - `cfg.h/.cpp`: basic-block CFG and per-opcode storage-type hints.
 - `ir_utils.h`: shared flat-table slot indexers, keys, lane masks, and clobber checks.
 - `types.h`, `types_internal.h`, `types.cpp`, `types_dataflow.cpp`, `types_fuse.cpp`: per-lane live-range storage-bank inference (`Float32`, `Uint32`, `Sint32`, `Bool`, `Min16Float`, `Min16Int`, `Min16Uint`) and single-use fusion guarded against intervening clobbers and FP reassociation/contraction.
-- `collapse.h`, `collapse_internal.h`, `collapse.cpp`, `collapse_patterns.cpp`: bit-exact multi-instruction intrinsic collapse patterns for `Mode::Readable`.
+- `collapse.h`, `collapse_internal.h`, `collapse.cpp`, `collapse_patterns.cpp`: bit-exact multi-instruction intrinsic collapse patterns for `Mode::READABLE`.
 
 ### Stage 3: `src/emit/`
 

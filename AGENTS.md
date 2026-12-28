@@ -8,7 +8,7 @@ Clean-slate **DXBC (SM 4.0–5.1) -> HLSL** decompiler in C++20.
 - Out of scope: DX9 (`vs_1_1`–`ps_3_0`), shader assemblers, and DXIL (SM 6.0+).
 
 ## Core Rules
-- **1:1 runtime equivalence (0-ULP) is non-negotiable in all modes.** Both `Mode::Readable` and `Mode::Exact` must preserve exact observable behavior and precision.
+- **1:1 runtime equivalence (0-ULP) is non-negotiable in all modes.** Both `Mode::READABLE` and `Mode::EXACT` must preserve exact observable behavior and precision.
 - **Decode directly from binary DXBC** (`std::span<const uint8_t>`). Never call `D3DDisassemble` or parse disassembly text.
 - **No post-hoc HLSL string-rewriting passes.** Resolve all storage types, casts, collapses, and formatting during analysis and typed emission.
 - **Cast-minimal, cleanly formatted HLSL.** Use typed live-range splitting per register lane, keep `Coerce` a no-op when types match, preserve exact `packoffset` layouts, and follow the repository `.clang-format` / RenoDX `slangd` style (2-space Google style, `ColumnLimit: 0`, parameter semantics without space before `:`, `[loop]`/`[unroll]` on their own line, one statement per line, Google `switch`/`case` indentation).
@@ -17,7 +17,7 @@ Clean-slate **DXBC (SM 4.0–5.1) -> HLSL** decompiler in C++20.
 - Read `DESIGN.md` before changing pipeline stages.
 
 ## CLI Contract
-`dxbc2hlsl <input.cso|dir> [<input2> ...] [-o <out.hlsl|out_dir>] [-j <1..N>] [--validate] [--mode readable|exact]`
+`dxbc2hlsl <input.cso|dir> [<input2> ...] [-o <out.hlsl|out_dir>] [-j <1..N>] [-r|--recursive] [--stage <vs,ps,...>] [--validate] [--mode readable|exact] [--no-debug-names] [--comments] [--info [--json]] [--extract-source] [-V|--version]`
 - Default mode is `readable`.
 - Supports multiple file or directory inputs (including dragging files onto `dxbc2hlsl.exe`).
 - Single input with `-o <path>`: writes HLSL to `<path>`.

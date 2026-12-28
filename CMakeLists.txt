@@ -60,6 +60,7 @@ add_library(dxbc2hlsl_lib STATIC
     src/dxbc2hlsl_c.cpp
 )
 add_library(dxbc2hlsl::lib ALIAS dxbc2hlsl_lib)
+set_target_properties(dxbc2hlsl_lib PROPERTIES EXPORT_NAME lib)
 target_include_directories(dxbc2hlsl_lib
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>
@@ -81,6 +82,7 @@ add_library(dxbc2hlsl_shared SHARED
 )
 add_library(dxbc2hlsl::shared ALIAS dxbc2hlsl_shared)
 set_target_properties(dxbc2hlsl_shared PROPERTIES
+    EXPORT_NAME shared
     OUTPUT_NAME "dxbc2hlsl"
     PDB_NAME "dxbc2hlsl_dll"
 )
@@ -92,7 +94,10 @@ target_include_directories(dxbc2hlsl_shared
         $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>
 )
 target_compile_features(dxbc2hlsl_shared PUBLIC cxx_std_20)
-target_compile_definitions(dxbc2hlsl_shared PRIVATE DXBC2HLSL_BUILD_DLL NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(dxbc2hlsl_shared
+    INTERFACE $<$<PLATFORM_ID:Windows>:DXBC2HLSL_USE_DLL>
+    PRIVATE DXBC2HLSL_BUILD_DLL NOMINMAX WIN32_LEAN_AND_MEAN
+)
 if(MSVC)
     target_compile_options(dxbc2hlsl_shared PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
     target_link_options(dxbc2hlsl_shared PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
@@ -103,12 +108,32 @@ endif()
 add_executable(dxbc2hlsl
     src/cli/main.cpp
 )
-target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib d3dcompiler.lib)
 target_compile_features(dxbc2hlsl PRIVATE cxx_std_20)
-target_compile_definitions(dxbc2hlsl PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(dxbc2hlsl PRIVATE DXBC2HLSL_VERSION="${PROJECT_VERSION}" NOMINMAX WIN32_LEAN_AND_MEAN)
+if(WIN32)
+    target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib d3dcompiler.lib)
+    set(DXBC2HLSL_RC_FILETYPE "VFT_DLL")
+    set(DXBC2HLSL_RC_DESCRIPTION "dxbc2hlsl C ABI shared library")
+    set(DXBC2HLSL_RC_INTERNAL_NAME "dxbc2hlsl")
+    set(DXBC2HLSL_RC_ORIGINAL_FILENAME "dxbc2hlsl.dll")
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/cmake/version.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlsl_dll.rc" @ONLY)
+    target_sources(dxbc2hlsl_shared PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlsl_dll.rc")
+
+    set(DXBC2HLSL_RC_FILETYPE "VFT_APP")
+    set(DXBC2HLSL_RC_DESCRIPTION "dxbc2hlsl DXBC to HLSL decompiler")
+    set(DXBC2HLSL_RC_INTERNAL_NAME "dxbc2hlsl")
+    set(DXBC2HLSL_RC_ORIGINAL_FILENAME "dxbc2hlsl.exe")
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/cmake/version.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlsl_exe.rc" @ONLY)
+    target_sources(dxbc2hlsl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/dxbc2hlsl_exe.rc")
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib Threads::Threads)
+endif()
 if(MSVC)
     target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
     target_link_options(dxbc2hlsl PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
+else()
+    target_compile_options(dxbc2hlsl PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 install(TARGETS dxbc2hlsl_lib dxbc2hlsl_shared dxbc2hlsl
@@ -156,18 +181,22 @@ target_compile_features(unit_tests PRIVATE cxx_std_20)
 target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
     target_compile_options(unit_tests PRIVATE /W4 /permissive- /Zc:__cplusplus)
+else()
+    target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 add_test(NAME unit_tests COMMAND unit_tests WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
 
-add_executable(warp_verify
-    tests/warp/warp_meta.cpp
-    tests/warp/warp_d3d.cpp
-    tests/warp/warp_run.cpp
-    tests/warp/warp_main.cpp
-)
-target_include_directories(warp_verify PRIVATE "${CMAKE_CURRENT_LIST_DIR}/tests/warp")
-target_link_libraries(warp_verify PRIVATE d3d12.lib d3d11.lib dxgi.lib d3dcompiler.lib)
-set_target_properties(warp_verify PROPERTIES
-    CXX_STANDARD 20
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF)
+if(WIN32)
+    add_executable(warp_verify
+        tests/warp/warp_meta.cpp
+        tests/warp/warp_d3d.cpp
+        tests/warp/warp_run.cpp
+        tests/warp/warp_main.cpp
+    )
+    target_include_directories(warp_verify PRIVATE "${CMAKE_CURRENT_LIST_DIR}/tests/warp")
+    target_link_libraries(warp_verify PRIVATE d3d12.lib d3d11.lib dxgi.lib d3dcompiler.lib)
+    set_target_properties(warp_verify PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF)
+endif()

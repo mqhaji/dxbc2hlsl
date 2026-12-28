@@ -19,22 +19,26 @@ C++20 decompiler for Direct3D DXBC bytecode (Shader Model 4.0 to 5.1) to HLSL, b
 Prebuilt Windows x64 binaries (`dxbc2hlsl-win64.zip` and `SHA256SUMS.txt`) are updated on every push to `main` at the rolling [latest release](https://github.com/mqhaji/dxbc2hlsl/releases/latest).
 
 ```text
-dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] [-j <1..4>]
+dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] [-j <1..N>]
           [-r|--recursive] [--stage <vs,ps,cs,gs,hs,ds>]
-          [--validate] [--mode readable|exact] [--info [--json]]
-          [--extract-source]
+          [--validate] [--mode readable|exact] [--no-debug-names]
+          [--comments] [--info [--json]] [--extract-source]
+          [-V|--version]
 ```
 
 | Flag | Description |
 | --- | --- |
 | `-o <path>` | Output file (single input) or directory (batch). If omitted, prints single-file HLSL to `stdout` or writes sibling `.hlsl` files in batch mode. |
-| `-j <1..4>` | Worker threads for batch runs (default `1`; `4` on Explorer drop). |
+| `-j <1..N>` | Worker threads for batch runs (default `min(4, cores)`; max hardware threads). |
 | `-r`, `--recursive` | Recurse into directories and preserve relative layout under `-o`. |
 | `--stage <csv>` | Filter inputs by shader stage (e.g. `--stage ps` or `--stage vs,ps`). |
 | `--mode readable\|exact` | Output style (default `readable`). Both modes preserve 1:1 runtime equivalence. |
-| `--validate` | Recompile output HLSL with FXC (`/O3`). |
+| `--no-debug-names` | Omit `SDBG`/`SPDB` debug metadata from emitted HLSL. |
+| `--comments` | Emit diagnostic comments in generated HLSL. |
+| `--validate` | Recompile output HLSL with FXC (`/O3`, Windows only). |
 | `--info [--json]` | Print shader metadata, counts, semantics, and resource bindings. |
 | `--extract-source` | Extract embedded HLSL source from `SDBG` chunks (`stdout`, `-o`, or `<stem>.orig.hlsl`). |
+| `-V`, `--version` | Print version and exit. |
 
 ### Drag-and-Drop & Explorer SendTo
 
@@ -74,14 +78,14 @@ target_link_libraries(your_target PRIVATE dxbc2hlsl::lib) # or dxbc2hlsl::shared
 #include <dxbc2hlsl/dxbc2hlsl.h>
 
 dxbc2hlsl::Options opts;
-opts.mode = dxbc2hlsl::Mode::Readable;
-dxbc2hlsl::Result res = dxbc2hlsl::Decompile(dxbcBytes, opts);
+opts.mode = dxbc2hlsl::Mode::READABLE;
+dxbc2hlsl::Result res = dxbc2hlsl::Decompile(dxbc_bytes, opts);
 if (res.ok) {
     // res.hlsl, res.target_profile, res.entry_point
 }
 ```
 
-`Inspect(dxbcBytes)` and `ExtractDebugSources(dxbcBytes)` are also declared in `<dxbc2hlsl/dxbc2hlsl.h>`.
+`Inspect(dxbc_bytes)` and `ExtractDebugSources(dxbc_bytes)` are also declared in `<dxbc2hlsl/dxbc2hlsl.h>`.
 
 ### C ABI
 
@@ -130,7 +134,7 @@ Release builds write PDBs to `bin\Release\dxbc2hlsl.pdb` and `bin\Release\dxbc2h
 
 \* Excluded shaders on synthetic WARP inputs fail or hang identically on `orig vs orig` (3 QB BVH traversal shaders, 2 MEC infinite-loop shaders, and 9 MEC multi-threaded atomic shaders whose output depends on thread scheduling order).
 
-Every push and pull request to `main` builds Release x64 with `Ninja` + `sccache`, verifies both PDBs, runs `ctest` and the 172-test WARP suite in both modes, and uploads `dxbc2hlsl-win64.zip` with `SHA256SUMS.txt` (published to the rolling [latest release](https://github.com/mqhaji/dxbc2hlsl/releases/latest) on pushes to `main` and as a workflow artifact on pull requests; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+Every push and pull request to `main` builds Release x64 with `Ninja` + `sccache`, verifies both PDBs, runs `ctest`, `--version`, `cmake --install`/`find_package` smoke tests, and the 172-test WARP suite in both modes, plus a parallel Ubuntu job running `clang-format --dry-run --Werror`, Linux build, `ctest`, and `find_package` smoke tests. Windows builds upload `dxbc2hlsl-win64.zip` with `SHA256SUMS.txt` (published to the rolling [latest release](https://github.com/mqhaji/dxbc2hlsl/releases/latest) on pushes to `main` and as a workflow artifact on pull requests; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## License
 

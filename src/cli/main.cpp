@@ -3,14 +3,17 @@
 
 #include "dxbc2hlsl/dxbc2hlsl.h"
 
+#ifdef _WIN32
 #include <d3dcompiler.h>
 #include <io.h>
 #include <windows.h>
 #include <wrl/client.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,14 +26,22 @@
 #include <unordered_set>
 #include <vector>
 
+#ifndef DXBC2HLSL_VERSION
+#define DXBC2HLSL_VERSION "1.0.0"
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
 
 bool IsExplorerDropLaunch() {
+#ifdef _WIN32
   if (!_isatty(_fileno(stdout))) return false;
   DWORD pids[2] = {};
   return GetConsoleProcessList(pids, 2) == 1;
+#else
+  return false;
+#endif
 }
 
 void PauseIfExplorerDrop(bool explorer_drop) {
@@ -132,6 +143,7 @@ std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,
 
 bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
                   std::string& error) {
+#ifdef _WIN32
   UINT flags = D3DCOMPILE_OPTIMIZATION_LEVEL3;
   if (result.target_profile.ends_with("_5_1")) {
     flags |= D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES;
@@ -153,6 +165,12 @@ bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
     return false;
   }
   return true;
+#else
+  (void)result;
+  (void)label;
+  error = "--validate is only supported on Windows (requires d3dcompiler)";
+  return false;
+#endif
 }
 
 std::string JsonEscape(std::string_view s) {
@@ -221,8 +239,9 @@ void PrintUsage() {
   std::fprintf(stderr,
                "Usage: dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] "
                "[-j <1..N>] [-r|--recursive] [--stage <vs,ps,...>] "
-               "[--validate] [--mode readable|exact] [--info [--json]] "
-               "[--extract-source]\n");
+               "[--validate] [--mode readable|exact] [--no-debug-names] "
+               "[--comments] [--info [--json]] [--extract-source] "
+               "[-V|--version]\n");
 }
 
 struct InputItem {
@@ -254,26 +273,66 @@ int main(int argc, char** argv) {
   std::unordered_set<std::string> stage_filter;
   dxbc2hlsl::Options options;
 
+  bool end_of_opts = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
-    if (arg == "-o" && i + 1 < argc) {
+    if (end_of_opts) {
+      inputs.emplace_back(argv[i]);
+      continue;
+    }
+    if (arg == "--") {
+      end_of_opts = true;
+    } else if (arg == "-o") {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for %s\n", argv[i]);
+        PauseIfExplorerDrop(explorer_drop);
+        return 2;
+      }
       output = argv[++i];
-    } else if (arg == "-j" && i + 1 < argc) {
-      jobs = std::clamp(std::atoi(argv[++i]), 1, max_jobs);
+    } else if (arg == "-j") {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for %s\n", argv[i]);
+        PauseIfExplorerDrop(explorer_drop);
+        return 2;
+      }
+      const char* val = argv[++i];
+      char* end = nullptr;
+      errno = 0;
+      const long parsed = std::strtol(val, &end, 10);
+      if (end == val || *end != '\0' || errno == ERANGE || parsed <= 0) {
+        std::fprintf(stderr, "Invalid thread count: %s\n", val);
+        PauseIfExplorerDrop(explorer_drop);
+        return 2;
+      }
+      jobs = static_cast<int>(std::min<long>(parsed, max_jobs));
       jobs_specified = true;
     } else if (arg == "-r" || arg == "--recursive") {
       recursive = true;
-    } else if (arg == "--stage" && i + 1 < argc) {
+    } else if (arg == "--stage") {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for %s\n", argv[i]);
+        PauseIfExplorerDrop(explorer_drop);
+        return 2;
+      }
       stage_filter = ParseStageFilter(argv[++i]);
     } else if (arg == "--validate") {
       validate = true;
+    } else if (arg == "--no-debug-names") {
+      options.emit_debug_names = false;
+    } else if (arg == "--comments") {
+      options.emit_comments = true;
     } else if (arg == "--info") {
       info_mode = true;
     } else if (arg == "--json") {
       json_mode = true;
     } else if (arg == "--extract-source") {
       extract_source = true;
-    } else if (arg == "--mode" && i + 1 < argc) {
+    } else if (arg == "--mode") {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "Missing value for %s\n", argv[i]);
+        PauseIfExplorerDrop(explorer_drop);
+        return 2;
+      }
       const std::string_view mode = argv[++i];
       if (mode == "exact") {
         options.mode = dxbc2hlsl::Mode::EXACT;
@@ -284,13 +343,28 @@ int main(int argc, char** argv) {
         PauseIfExplorerDrop(explorer_drop);
         return 2;
       }
+    } else if (arg == "-V" || arg == "--version") {
+      std::printf("dxbc2hlsl %s\n", DXBC2HLSL_VERSION);
+      return 0;
     } else if (arg == "-h" || arg == "--help") {
       PrintUsage();
       return 0;
+    } else if (arg.size() > 1 && arg[0] == '-') {
+      std::fprintf(stderr, "Unknown option: %s\n", argv[i]);
+      PrintUsage();
+      PauseIfExplorerDrop(explorer_drop);
+      return 2;
     } else {
       inputs.emplace_back(argv[i]);
     }
   }
+
+#ifndef _WIN32
+  if (validate) {
+    std::fprintf(stderr, "--validate is only supported on Windows\n");
+    return 2;
+  }
+#endif
 
   if (inputs.empty()) {
     PrintUsage();

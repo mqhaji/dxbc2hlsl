@@ -69,6 +69,60 @@ jobs:
       - name: Run unit_tests via CTest
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Smoke-test CLI --version
+        shell: pwsh
+        run: |
+          $ver = & .\bin\Release\dxbc2hlsl.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Version output: $ver"
+          if ($ver -notmatch '^dxbc2hlsl 1\.0\.0$') {
+            Write-Error "Unexpected --version output: $ver"
+            exit 1
+          }
+
+      - name: Smoke-test cmake --install and find_package
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix build\install_smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force build\consumer_smoke | Out-Null
+          @'
+          cmake_minimum_required(VERSION 3.20)
+          project(consumer_smoke LANGUAGES C CXX)
+          find_package(dxbc2hlsl CONFIG REQUIRED)
+          add_executable(consumer_cpp main.cpp)
+          target_link_libraries(consumer_cpp PRIVATE dxbc2hlsl::lib)
+          add_executable(consumer_c main.c)
+          target_link_libraries(consumer_c PRIVATE dxbc2hlsl::shared)
+          '@ | Set-Content -Path build\consumer_smoke\CMakeLists.txt -Encoding ASCII
+          @'
+          #include <dxbc2hlsl/dxbc2hlsl.h>
+          int main() {
+            auto res = dxbc2hlsl::Decompile({});
+            return res.ok ? 1 : 0;
+          }
+          '@ | Set-Content -Path build\consumer_smoke\main.cpp -Encoding ASCII
+          @'
+          #include <dxbc2hlsl/dxbc2hlsl_c.h>
+          int main(void) {
+            dxbc2hlsl_options_t opts = dxbc2hlsl_default_options();
+            dxbc2hlsl_result_t res = {0};
+            int ok = dxbc2hlsl_decompile(NULL, 0, &opts, &res);
+            dxbc2hlsl_free_result(&res);
+            return ok ? 1 : 0;
+          }
+          '@ | Set-Content -Path build\consumer_smoke\main.c -Encoding ASCII
+          $prefix = (Resolve-Path build\install_smoke).Path
+          cmake -S build\consumer_smoke -B build\consumer_smoke\build -G "Ninja Multi-Config" -DCMAKE_CONFIGURATION_TYPES=Release "-DCMAKE_PREFIX_PATH=$prefix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build\consumer_smoke\build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build\consumer_smoke\build\Release\consumer_cpp.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$prefix\bin\dxbc2hlsl.dll" build\consumer_smoke\build\Release\
+          & build\consumer_smoke\build\Release\consumer_c.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Verify 172/172 EXACT on WARP (both modes)
         shell: pwsh
         run: |
@@ -125,3 +179,66 @@ jobs:
           } else {
             gh release create latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --title "Latest" --notes $notes --latest
           }
+
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install ninja-build and clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang-format
+
+      - name: Check formatting with clang-format
+        run: |
+          clang-format --version
+          git ls-files '*.h' '*.cpp' | xargs -r clang-format --dry-run --Werror
+
+      - name: Configure and build Release
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Run unit_tests and --version
+        run: |
+          ctest --test-dir build --output-on-failure
+          ver="$(./bin/dxbc2hlsl --version)"
+          echo "Version output: $ver"
+          test "$ver" = "dxbc2hlsl 1.0.0"
+
+      - name: Smoke-test cmake --install and find_package
+        run: |
+          cmake --install build --prefix build/install_smoke
+          mkdir -p build/consumer_smoke
+          cat <<'EOF' > build/consumer_smoke/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.20)
+          project(consumer_smoke LANGUAGES C CXX)
+          find_package(dxbc2hlsl CONFIG REQUIRED)
+          add_executable(consumer_cpp main.cpp)
+          target_link_libraries(consumer_cpp PRIVATE dxbc2hlsl::lib)
+          add_executable(consumer_c main.c)
+          target_link_libraries(consumer_c PRIVATE dxbc2hlsl::shared)
+          EOF
+          cat <<'EOF' > build/consumer_smoke/main.cpp
+          #include <dxbc2hlsl/dxbc2hlsl.h>
+          int main() {
+            auto res = dxbc2hlsl::Decompile({});
+            return res.ok ? 1 : 0;
+          }
+          EOF
+          cat <<'EOF' > build/consumer_smoke/main.c
+          #include <dxbc2hlsl/dxbc2hlsl_c.h>
+          int main(void) {
+            dxbc2hlsl_options_t opts = dxbc2hlsl_default_options();
+            dxbc2hlsl_result_t res = {0};
+            int ok = dxbc2hlsl_decompile(NULL, 0, &opts, &res);
+            dxbc2hlsl_free_result(&res);
+            return ok ? 1 : 0;
+          }
+          EOF
+          cmake -S build/consumer_smoke -B build/consumer_smoke/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/install_smoke"
+          cmake --build build/consumer_smoke/build
+          ./build/consumer_smoke/build/consumer_cpp
+          LD_LIBRARY_PATH="$PWD/build/install_smoke/lib" ./build/consumer_smoke/build/consumer_c
