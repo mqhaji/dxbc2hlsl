@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -A x64
+
+      - name: Build Release
+        run: cmake --build build --config Release -- /m:4
+
+      - name: Check Release PDB
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .\bin\Release\dxbc2hlsl.pdb)) {
+            Write-Error "Missing bin\Release\dxbc2hlsl.pdb"
+            exit 1
+          }
+
+      - name: Run unit_tests
+        run: .\bin\Release\unit_tests.exe
+
+      - name: Locate fxc.exe and verify 172/172 EXACT on WARP
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter fxc.exe |
+            Where-Object { $_.FullName -match '\\x64\\fxc\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $fxc) { Write-Error "fxc.exe not found"; exit 1 }
+          Write-Host "Using FXC: $fxc"
+          New-Item -ItemType Directory -Force build\verify | Out-Null
+          Set-Content -Path build\verify\dxbc2hlsl_exact.cmd -Value '@"%~dp0..\..\bin\Release\dxbc2hlsl.exe" --mode exact %*' -Encoding ASCII
+          powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Fxc $fxc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

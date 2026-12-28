@@ -71,6 +71,21 @@ bool EmitCollapsedInst(uint32_t instIdx, EmitContext& ctx) {
     case CK::Smoothstep:
       code = "smoothstep(" + readArg(0) + ", " + readArg(1) + ", " + readArg(2) + ")";
       break;
+    case CK::Reflect:
+      code = "reflect(" + readArg(0) + ", " + readArg(1) + ")";
+      break;
+    case CK::Sign:
+      code = "sign(" + readArg(0) + ")";
+      break;
+    case CK::Exp:
+      code = "exp(" + readArg(0) + ")";
+      break;
+    case CK::Log:
+      code = "log(" + readArg(0) + ")";
+      break;
+    case CK::Faceforward:
+      code = "faceforward(" + readArg(0) + ", " + readArg(1) + ", " + readArg(2) + ")";
+      break;
     default:
       return false;
   }

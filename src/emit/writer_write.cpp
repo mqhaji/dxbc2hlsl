@@ -293,6 +293,21 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
         ctx.Line(lhs + " = " + StripTopLevelNegParens(val.code, ctx.mode) + ";");
         return;
       }
+      if (rhs.isImmediate && !saturate) {
+        uint8_t sub = 0;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          const StorageBank b = pt.GetDefBank(instIdx, dstSlot, c);
+          const ValueType targetType = BankToValueType(b);
+          const uint32_t laneBits = rhs.immBits[count == 1 ? 0 : sub];
+          const std::string lit =
+              FormatImmediateVec(&laneBits, 1, targetType, ctx);
+          ctx.Line(TempLaneExpr(dst.Reg(), b, c) + " = " +
+                   StripTopLevelNegParens(lit, ctx.mode) + ";");
+          ++sub;
+        }
+        return;
+      }
       const std::string tmpName = "_w";
       ctx.Line("{ " + VectorTypeName(rhs.type, count) + " " + tmpName + " = " +
                rhs.code + ";");

@@ -61,6 +61,18 @@ if(MSVC)
     target_link_options(dxbc2hlsl PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
 endif()
 
+add_library(dxbc2hlsl_shared SHARED
+    src/dxbc2hlsl_c.cpp
+)
+set_target_properties(dxbc2hlsl_shared PROPERTIES OUTPUT_NAME "dxbc2hlsl")
+target_link_libraries(dxbc2hlsl_shared PRIVATE dxbc2hlsl_lib)
+target_include_directories(dxbc2hlsl_shared PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
+target_compile_features(dxbc2hlsl_shared PUBLIC cxx_std_20)
+target_compile_definitions(dxbc2hlsl_shared PRIVATE DXBC2HLSL_BUILD_DLL NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MSVC)
+    target_compile_options(dxbc2hlsl_shared PRIVATE /W4 /permissive- /Zc:__cplusplus)
+endif()
+
 enable_testing()
 
 add_executable(unit_tests

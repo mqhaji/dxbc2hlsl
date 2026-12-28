@@ -317,6 +317,7 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
         return true;
       }
       ValueType readType = ValueType::Unknown;
+      bool mixedTempBanks = false;
       if (dst.type == dxbc::OperandType::Temp && count > 0) {
         const auto& pt = ctx.PhaseTypes();
         StorageBank firstBank = StorageBank::Float32;
@@ -329,6 +330,7 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
           else if (b != firstBank) same = false;
         }
         if (same) readType = BankToValueType(firstBank);
+        else mixedTempBanks = true;
       } else if (dst.type == dxbc::OperandType::Output) {
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) != 0) {
@@ -352,6 +354,22 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       if (inst.operands[1].modifier == dxbc::OperandModifier::Abs ||
           inst.operands[1].modifier == dxbc::OperandModifier::AbsNeg) {
         readType = ValueType::Float32;
+      }
+      if (mixedTempBanks && !inst.saturate &&
+          inst.operands[1].type == dxbc::OperandType::Immediate32 &&
+          inst.operands[1].modifier == dxbc::OperandModifier::None) {
+        const auto& pt = ctx.PhaseTypes();
+        const auto& srcOp = inst.operands[1];
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          const StorageBank b = pt.GetDefBank(instIdx, 0, c);
+          const ValueType laneT = BankToValueType(b);
+          const uint32_t laneBits = srcOp.imm32[srcOp.SourceLane(c)];
+          const std::string lit = FormatImmediateVec(&laneBits, 1, laneT, ctx);
+          ctx.Line(TempName(dst.Reg(), b) + "." + LaneChar(c) + " = " +
+                   StripTopLevelNegParens(lit, ctx.mode) + ";");
+        }
+        return true;
       }
       const auto src = ReadOperand(inst.operands[1], mask, readType, instIdx, 1, ctx);
       WriteOperand(dst, src, instIdx, 0, inst.saturate, inst.preciseMask, ctx);

@@ -213,6 +213,34 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     }
     ctx.loopHeaderBreak.assign(n, -1);
     ctx.skipInst.assign(n, 0);
+    ctx.mergedIfConds.clear();
+    for (size_t outerIf = 0; outerIf < n; ++outerIf) {
+      if (phase.insts[outerIf].opcode != dxbc::Opcode::If) continue;
+      if (ctx.skipInst[outerIf] != 0) continue;
+      if (elseForIf[outerIf] < n) continue;
+      const size_t outerEnd = matchEnd[outerIf];
+      if (outerEnd >= n) continue;
+      size_t curIf = outerIf;
+      size_t curEnd = outerEnd;
+      std::vector<uint32_t> chain;
+      while (true) {
+        const size_t inner = nextLive(curIf + 1);
+        if (inner >= curEnd || phase.insts[inner].opcode != dxbc::Opcode::If) {
+          break;
+        }
+        if (elseForIf[inner] < n) break;
+        const size_t innerEnd = matchEnd[inner];
+        if (innerEnd >= curEnd || nextLive(innerEnd + 1) != curEnd) break;
+        chain.push_back(static_cast<uint32_t>(inner));
+        ctx.skipInst[inner] = 1;
+        ctx.skipEndIf[innerEnd] = 1;
+        curIf = inner;
+        curEnd = innerEnd;
+      }
+      if (!chain.empty()) {
+        ctx.mergedIfConds[static_cast<uint32_t>(outerIf)] = std::move(chain);
+      }
+    }
     for (size_t lp = 0; lp < n; ++lp) {
       if (phase.insts[lp].opcode != dxbc::Opcode::Loop) continue;
       const size_t endLp = matchEnd[lp];

@@ -127,6 +127,19 @@ bool HasInterveningClobber(const dxbc::Phase& phase,
   return false;
 }
 
+bool WouldReassociateOrContractFp(dxbc::Opcode defOp, dxbc::Opcode useOp) {
+  using Op = dxbc::Opcode;
+  const bool defAddMul = (defOp == Op::Add || defOp == Op::Mul);
+  const bool useAddMulMad =
+      (useOp == Op::Add || useOp == Op::Mul || useOp == Op::Mad);
+  if (defAddMul && useAddMulMad) return true;
+  if ((defOp == Op::Div || defOp == Op::Rcp) &&
+      (useOp == Op::Div || useOp == Op::Mul || useOp == Op::Mad)) {
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
@@ -170,6 +183,7 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
         }
       }
       if (anyMinPrec) continue;
+      if (WouldReassociateOrContractFp(defInst.opcode, useInst.opcode)) continue;
       if (CountLaneReadsInInst(useInst, shader, u.reg, u.lane) != 1) continue;
       if (foldDepth[dr.instIdx] >= 2) continue;
       const StorageBank uBank = info.GetUseBank(u.instIdx, u.opIdx, u.lane);

@@ -305,6 +305,35 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
       }
       out += "};\n";
     } else {
+      if (ctx.mode == Mode::Readable && cb.rdef && !cb.rdef->vars.empty()) {
+        int emitted = 0;
+        std::string comment = "// RDEF layout (" + cb.name + "):\n";
+        auto emitVar = [&](auto& self, const dxbc::ReflectionVarType& t,
+                           const std::string& path, uint32_t off, int depth) -> void {
+          if (emitted >= 24 || depth > 4) return;
+          if (!t.members.empty() && t.elements == 0) {
+            for (const auto& m : t.members) {
+              self(self, m, path.empty() ? m.name : (path + "." + m.name),
+                   off + m.offset, depth + 1);
+            }
+            return;
+          }
+          comment += "//   c" + std::to_string(off / 16u);
+          const uint32_t comp = (off % 16u) / 4u;
+          if (comp > 0) {
+            comment.push_back('.');
+            comment.push_back(LaneChar(static_cast<uint8_t>(comp)));
+          }
+          comment += ": " + path;
+          if (t.elements > 0) comment += "[" + std::to_string(t.elements) + "]";
+          comment.push_back('\n');
+          ++emitted;
+        };
+        for (const auto& v : cb.rdef->vars) {
+          emitVar(emitVar, v.type, v.name, v.startOffset, 0);
+        }
+        if (emitted > 0) out += comment;
+      }
       out += "cbuffer " + cb.name + "_cb" +
              RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
                           cb.upperBound, isSm51) +

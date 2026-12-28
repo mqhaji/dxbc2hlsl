@@ -162,11 +162,83 @@ bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
   return true;
 }
 
+std::string JsonEscape(std::string_view s) {
+  std::string out;
+  out.reserve(s.size() + 4);
+  for (unsigned char c : s) {
+    switch (c) {
+      case '"':  out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  return out;
+}
+
+std::string FormatInspectJson(const dxbc2hlsl::InspectInfo& info,
+                              const fs::path& path) {
+  std::string out = "{\n";
+  out += "  \"file\": \"" + JsonEscape(path.string()) + "\",\n";
+  out += "  \"profile\": \"" + JsonEscape(info.targetProfile) + "\",\n";
+  out += "  \"stage\": \"" + JsonEscape(info.stage) + "\",\n";
+  out += "  \"hasRdef\": " + std::string(info.hasRdef ? "true" : "false") + ",\n";
+  out += "  \"hasDebugInfo\": " + std::string(info.hasDebugInfo ? "true" : "false") + ",\n";
+  out += "  \"debugSourceFileCount\": " + std::to_string(info.debugSourceFileCount) + ",\n";
+  out += "  \"sourceFile\": \"" + JsonEscape(info.sourceFile) + "\",\n";
+  out += "  \"entryPoint\": \"" + JsonEscape(info.entryPoint) + "\",\n";
+  out += "  \"compilerInfo\": \"" + JsonEscape(info.compilerInfo) + "\",\n";
+  out += "  \"instructionCount\": " + std::to_string(info.instructionCount) + ",\n";
+  out += "  \"tempCount\": " + std::to_string(info.tempCount) + ",\n";
+  out += "  \"counts\": { \"in\": " + std::to_string(info.inputCount) +
+         ", \"out\": " + std::to_string(info.outputCount) +
+         ", \"cb\": " + std::to_string(info.cbufferCount) +
+         ", \"srv\": " + std::to_string(info.srvCount) +
+         ", \"uav\": " + std::to_string(info.uavCount) +
+         ", \"smp\": " + std::to_string(info.samplerCount) +
+         ", \"tgsm\": " + std::to_string(info.tgsmCount) + " },\n";
+  auto writeStrArr = [&](const char* key, const std::vector<std::string>& arr) {
+    out += std::string("  \"") + key + "\": [";
+    for (size_t i = 0; i < arr.size(); ++i) {
+      if (i > 0) out += ", ";
+      out += "\"" + JsonEscape(arr[i]) + "\"";
+    }
+    out += "],\n";
+  };
+  writeStrArr("inputSemantics", info.inputSemantics);
+  writeStrArr("outputSemantics", info.outputSemantics);
+  out += "  \"resources\": [";
+  for (size_t i = 0; i < info.resources.size(); ++i) {
+    const auto& r = info.resources[i];
+    if (i > 0) out += ",";
+    out += "\n    { \"kind\": \"" + JsonEscape(r.kind) +
+           "\", \"name\": \"" + JsonEscape(r.name) +
+           "\", \"slot\": " + std::to_string(r.bindSlot) +
+           ", \"space\": " + std::to_string(r.space) +
+           ", \"rangeId\": " + std::to_string(r.rangeId) + " }";
+  }
+  if (!info.resources.empty()) out += "\n  ";
+  out += "]\n}\n";
+  return out;
+}
+
 void PrintUsage() {
   std::fprintf(stderr,
                "Usage: dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] "
                "[-j <1..4>] [-r|--recursive] [--stage <vs,ps,...>] "
-               "[--validate] [--mode readable|exact] [--info] "
+               "[--validate] [--mode readable|exact] [--info [--json]] "
                "[--extract-source]\n");
 }
 
@@ -192,6 +264,7 @@ int main(int argc, char** argv) {
   bool recursive = false;
   bool validate = false;
   bool infoMode = false;
+  bool jsonMode = false;
   bool extractSource = false;
   std::unordered_set<std::string> stageFilter;
   dxbc2hlsl::Options options;
@@ -211,6 +284,8 @@ int main(int argc, char** argv) {
       validate = true;
     } else if (arg == "--info") {
       infoMode = true;
+    } else if (arg == "--json") {
+      jsonMode = true;
     } else if (arg == "--extract-source") {
       extractSource = true;
     } else if (arg == "--mode" && i + 1 < argc) {
@@ -260,7 +335,9 @@ int main(int argc, char** argv) {
         PauseIfExplorerDrop(explorerDrop);
         return 1;
       }
-      const std::string text = FormatInspectInfo(info, input);
+      const std::string text =
+          jsonMode ? FormatInspectJson(info, input)
+                   : FormatInspectInfo(info, input);
       if (!output.empty()) {
         if (!WriteFileBytes(output, text)) {
           std::fprintf(stderr, "Failed to write output: %s\n",
@@ -374,7 +451,8 @@ int main(int argc, char** argv) {
 
   if (infoMode) {
     size_t failCount = 0;
-    std::string combined;
+    size_t emitted = 0;
+    std::string combined = jsonMode ? "[\n" : "";
     for (const auto& item : files) {
       const auto bytes = ReadFileBytes(item.src);
       if (bytes.empty()) {
@@ -390,15 +468,32 @@ int main(int argc, char** argv) {
         ++failCount;
         continue;
       }
-      const std::string text = FormatInspectInfo(info, item.src);
-      if (!output.empty()) {
+      const std::string text =
+          jsonMode ? FormatInspectJson(info, item.src)
+                   : FormatInspectInfo(info, item.src);
+      if (jsonMode) {
+        if (emitted > 0) combined += ",\n";
+        combined += text;
+        ++emitted;
+      } else if (!output.empty()) {
         combined += text + "\n";
       } else {
         std::fwrite(text.data(), 1, text.size(), stdout);
         std::fputc('\n', stdout);
       }
     }
-    if (!output.empty() && !WriteFileBytes(output, combined)) {
+    if (jsonMode) {
+      combined += "]\n";
+      if (!output.empty()) {
+        if (!WriteFileBytes(output, combined)) {
+          std::fprintf(stderr, "Failed to write output: %s\n",
+                       output.string().c_str());
+          return 1;
+        }
+      } else {
+        std::fwrite(combined.data(), 1, combined.size(), stdout);
+      }
+    } else if (!output.empty() && !WriteFileBytes(output, combined)) {
       std::fprintf(stderr, "Failed to write output: %s\n",
                    output.string().c_str());
       return 1;

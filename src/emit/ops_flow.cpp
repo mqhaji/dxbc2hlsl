@@ -105,6 +105,23 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t instIdx,
         if (ctx.indent > 1) ctx.indent--;
         ctx.Line("} else if (" + FormatBoolCond(inst, instIdx, ctx) + ") {");
         ctx.indent++;
+      } else if (auto mit = ctx.mergedIfConds.find(instIdx);
+                 mit != ctx.mergedIfConds.end()) {
+        auto wrapIfNeeded = [](const std::string& c) -> std::string {
+          if (c.find("||") != std::string::npos ||
+              c.find('?') != std::string::npos) {
+            return "(" + c + ")";
+          }
+          return c;
+        };
+        std::string cond = wrapIfNeeded(FormatBoolCond(inst, instIdx, ctx));
+        const auto& insts = ctx.shader.phases[ctx.phaseIdx].insts;
+        for (uint32_t subIdx : mit->second) {
+          cond += " && " +
+                  wrapIfNeeded(FormatBoolCond(insts[subIdx], subIdx, ctx));
+        }
+        ctx.Line("if (" + cond + ") {");
+        ctx.indent++;
       } else {
         ctx.Line("if (" + FormatBoolCond(inst, instIdx, ctx) + ") {");
         ctx.indent++;
