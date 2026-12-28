@@ -445,7 +445,7 @@ if ($warpPairs.Count -gt 0) {
 foreach ($f in $failures | Select-Object -First 30) { Write-Host $f }
 if ($failures.Count -gt 30) { Write-Host "... ($($failures.Count - 30) more failures truncated)" }
 
-$label = if ($Hardware) { "RTX5080" } else { "WARP" }
+$label = if ($Hardware) { "HW" } else { "WARP" }
 Write-Host ("SCORECARD [{0} M={1}]: selected={2} orig_fail={3} decomp_fail={4} fxc_fail={5} sig_fail={6} struct_fail={7} warp_pairs={8} exact={9} warp_fail={10} skip={11}" -f `
     $label, $Milestone, $selectedCount, $origCompileFail, $decompileFail, $fxcRecompileFail, $sigMismatch, $structuralFail, $warpPairs.Count, $warpExact, $warpFail, $warpSkip)
 Write-Host $warpSummary

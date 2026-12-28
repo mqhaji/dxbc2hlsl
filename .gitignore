@@ -19,3 +19,10 @@ CMakeUserPresets.json
 Thumbs.db
 .DS_Store
 compile_commands.json
+CLAUDE.md
+.claude/
+.codex/
+.cursor/
+.gemini/
+.windsurf/
+.aider*

@@ -97,12 +97,18 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
       std::string inner;
       if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
           unwrapNeg(rhs.code, inner)) {
+        if (rhs.prec >= ExprPrec::MulDiv) {
+          inner = StripOuterBalancedParens(inner, ctx.mode);
+        }
         return finish({WrapForPrec(lhs, ExprPrec::MulDiv, ctx.mode) + " - " + inner,
                        t, 1, false, false, {}, false, ExprPrec::AddSub});
       }
       if (inst.operands[1].modifier == dxbc::OperandModifier::Neg &&
           inst.operands[2].modifier == dxbc::OperandModifier::None &&
           unwrapNeg(lhs.code, inner)) {
+        if (lhs.prec >= ExprPrec::MulDiv) {
+          inner = StripOuterBalancedParens(inner, ctx.mode);
+        }
         return finish({WrapForPrec(rhs, ExprPrec::MulDiv, ctx.mode) + " - " + inner,
                        t, 1, false, false, {}, false, ExprPrec::AddSub});
       }
@@ -180,7 +186,14 @@ TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
     case Op::RoundNi: return emitFn1("floor", ValueType::Float32, ValueType::Float32);
     case Op::RoundPi: return emitFn1("ceil", ValueType::Float32, ValueType::Float32);
     case Op::RoundZ: return emitFn1("trunc", ValueType::Float32, ValueType::Float32);
-    case Op::IAdd: return emitBin("+", ValueType::Sint32);
+    case Op::IAdd: {
+      const ValueType addT =
+          ShouldUseUnsignedIntArith(inst, defInstIdx, 0, 1, 2,
+                                    static_cast<uint8_t>(1u << dstLane), ctx)
+              ? ValueType::Uint32
+              : ValueType::Sint32;
+      return emitBin("+", addT);
+    }
     case Op::INeg: {
       const auto a = ReadOperandLane(inst.operands[1], dstLane, ValueType::Sint32, defInstIdx, 1, ctx);
       return finish({"-" + WrapParens(a), ValueType::Sint32, 1, false, false, {}, false});

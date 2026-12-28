@@ -584,8 +584,62 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
   std::vector<uint8_t> collapseClaimed;
   if (!info.hasSubroutines) {
-    RunCollapsePass(phase, cfg, defIdTable, defs, uses, mode, info,
-                    collapseClaimed);
+    std::vector<StorageBank> defBanks(defs.size(), StorageBank::Float32);
+    for (uint32_t d = 0; d < defs.size(); ++d) {
+      defBanks[d] = webBank[uf.Find(d)];
+    }
+    RunCollapsePass(shader, phase, cfg, defIdTable, defs, uses, defBanks, mode,
+                    info, collapseClaimed);
+
+    // Promote Uint32 webs whose every non-skipped def is a Float32 collapse
+    // sink (e.g. SelectZero / Step) and whose every live use is pure float.
+    if (!info.collapsedOps.empty()) {
+      std::vector<uint8_t> webHasDef(defs.size(), 0);
+      std::vector<uint8_t> webAllFloatCollapse(defs.size(), 1);
+      std::vector<uint8_t> webAllFloatUse(defs.size(), 1);
+      for (uint32_t d = 0; d < defs.size(); ++d) {
+        if (info.fusedDefSkip[defs[d].instIdx]) continue;
+        const uint32_t root = uf.Find(d);
+        if (webBank[root] != StorageBank::Uint32) continue;
+        webHasDef[root] = 1;
+        const auto cit = info.collapsedOps.find(defs[d].instIdx);
+        if (cit == info.collapsedOps.end() ||
+            cit->second.valueType != static_cast<uint8_t>(ValueType::Float32)) {
+          webAllFloatCollapse[root] = 0;
+        }
+      }
+      for (const auto& u : uses) {
+        if (u.reachingDefs.empty()) continue;
+        if (info.fusedDefSkip[u.instIdx] && u.instIdx < collapseClaimed.size() &&
+            collapseClaimed[u.instIdx]) {
+          continue;
+        }
+        const uint32_t root = uf.Find(u.reachingDefs[0]);
+        if (!webHasDef[root]) continue;
+        if (u.isRelIndex || u.wantsRawBits || u.flags != kF) {
+          webAllFloatUse[root] = 0;
+        }
+      }
+      bool promotedAny = false;
+      for (uint32_t r = 0; r < defs.size(); ++r) {
+        if (webHasDef[r] && webAllFloatCollapse[r] && webAllFloatUse[r]) {
+          webBank[r] = StorageBank::Float32;
+          promotedAny = true;
+        }
+      }
+      if (promotedAny) {
+        for (uint32_t d = 0; d < defs.size(); ++d) {
+          const StorageBank bank = webBank[uf.Find(d)];
+          info.defBank[DefSlotIdx(defs[d].instIdx, defs[d].dstSlot,
+                                  defs[d].lane)] = bank;
+        }
+        for (const auto& u : uses) {
+          if (u.isRelIndex || u.reachingDefs.empty()) continue;
+          const StorageBank bank = webBank[uf.Find(u.reachingDefs[0])];
+          info.useBank[UseSlotIdx(u.instIdx, u.opIdx, u.lane)] = bank;
+        }
+      }
+    }
 
     std::vector<FusionDefInfo> fDefs;
     fDefs.reserve(defs.size());

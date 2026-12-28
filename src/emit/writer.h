@@ -119,6 +119,13 @@ std::string WrapForPrec(const TypedExpr& e, ExprPrec minPrec, Mode mode);
 std::string StripOuterBalancedParens(std::string s, Mode mode);
 std::string StripTopLevelNegParens(const std::string& s, Mode mode);
 std::string ForceVectorCode(const TypedExpr& e, uint8_t lanes);
+uint8_t FirstMaskLane(uint8_t mask);
+bool IsSplattedScalarOperand(const dxbc::Operand& op, uint8_t mask,
+                             uint8_t& outLane);
+bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t instIdx,
+                               uint32_t dstSlot, uint32_t srcAIdx,
+                               uint32_t srcBIdx, uint8_t mask,
+                               EmitContext& ctx);
 
 // Central typed coercion — STRICT NO-OP when expr.type == target!
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,

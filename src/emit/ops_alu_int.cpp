@@ -15,11 +15,16 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
   const ValueType uType = MinPrecToValueType(dst.minPrecision, ValueType::Uint32);
 
   switch (inst.opcode) {
-    case Op::IAdd:
-      if (!TryEmitAluCompoundBinary(inst, instIdx, "+=", "+", sType, ctx)) {
-        WriteOperand(dst, {EmitAluBinaryOp(inst, instIdx, "+", sType, ctx), sType, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
+    case Op::IAdd: {
+      const ValueType addT =
+          ShouldUseUnsignedIntArith(inst, instIdx, 0, 1, 2, mask, ctx)
+              ? ValueType::Uint32
+              : sType;
+      if (!TryEmitAluCompoundBinary(inst, instIdx, "+=", "+", addT, ctx)) {
+        WriteOperand(dst, {EmitAluBinaryOp(inst, instIdx, "+", addT, ctx), addT, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       }
       return true;
+    }
     case Op::IMad: {
       const auto a = ReadOperand(inst.operands[1], mask, sType, instIdx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, sType, instIdx, 2, ctx);
@@ -116,7 +121,16 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
         ctx.indent--;
         ctx.Line("}");
       } else if (dLo.type != dxbc::OperandType::Null) {
-        WriteOperand(dLo, {WrapParens(a) + " * " + WrapParens(b), t, cnt, false, false, {}, false}, instIdx, 1, false, inst.preciseMask, ctx);
+        const ValueType mulT =
+            (isSigned && ShouldUseUnsignedIntArith(inst, instIdx, 1, 2, 3, m, ctx))
+                ? ValueType::Uint32
+                : t;
+        const auto ma = (mulT != t) ? ReadOperand(inst.operands[2], m, mulT, instIdx, 2, ctx) : a;
+        const auto mb = (mulT != t) ? ReadOperand(inst.operands[3], m, mulT, instIdx, 3, ctx) : b;
+        WriteOperand(dLo, {WrapForPrec(ma, ExprPrec::Unary, ctx.mode) + " * " +
+                               WrapForPrec(mb, ExprPrec::Unary, ctx.mode),
+                           mulT, cnt, false, false, {}, false},
+                     instIdx, 1, false, inst.preciseMask, ctx);
       } else if (dHi.type != dxbc::OperandType::Null) {
         if (isSigned) ctx.needImulHi = true; else ctx.needUmulHi = true;
         std::string hiExpr = std::string(isSigned ? "dxbc_imul_hi(" : "dxbc_umul_hi(") +

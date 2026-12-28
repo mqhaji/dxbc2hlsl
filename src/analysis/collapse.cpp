@@ -9,7 +9,30 @@ namespace dxbc2hlsl::analysis {
 
 namespace {
 constexpr uint32_t kInvalidId = std::numeric_limits<uint32_t>::max();
+
+bool RelIndexEqual(const dxbc::OperandIndex& a, const dxbc::OperandIndex& b,
+                   const std::vector<dxbc::Operand>* relOps) {
+  if (a.rep != b.rep) return false;
+  if (a.rep == dxbc::IndexRep::Imm32 || a.rep == dxbc::IndexRep::Imm64) {
+    return a.imm == b.imm;
+  }
+  if (!relOps || a.imm != b.imm) return false;
+  if (a.rep != dxbc::IndexRep::Relative &&
+      a.rep != dxbc::IndexRep::Imm32PlusRelative) {
+    return false;
+  }
+  if (a.relOperandIdx < 0 || b.relOperandIdx < 0 ||
+      static_cast<size_t>(a.relOperandIdx) >= relOps->size() ||
+      static_cast<size_t>(b.relOperandIdx) >= relOps->size()) {
+    return false;
+  }
+  const auto& ra = (*relOps)[a.relOperandIdx];
+  const auto& rb = (*relOps)[b.relOperandIdx];
+  return ra.type == dxbc::OperandType::Temp &&
+         rb.type == dxbc::OperandType::Temp &&
+         ra.Reg() == rb.Reg() && ra.SourceLane(0) == rb.SourceLane(0);
 }
+}  // namespace
 
 void CollapseCtx::Commit(uint32_t sinkIdx, CollapsedOp cop) const {
   claimed[sinkIdx] = 1;
@@ -46,7 +69,8 @@ bool IsImmScalarBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
 }
 
 bool OperandsSameBase(const dxbc::Operand& a, const dxbc::Operand& b,
-                      uint8_t mask) {
+                      uint8_t mask,
+                      const std::vector<dxbc::Operand>* relOps) {
   if (a.type != b.type || a.indexDims != b.indexDims ||
       a.nonUniform != b.nonUniform || a.minPrecision != b.minPrecision) {
     return false;
@@ -57,10 +81,7 @@ bool OperandsSameBase(const dxbc::Operand& a, const dxbc::Operand& b,
     return false;
   }
   for (uint8_t d = 0; d < a.indexDims && d < 3; ++d) {
-    if (a.indices[d].rep != b.indices[d].rep ||
-        a.indices[d].rep == dxbc::IndexRep::Relative ||
-        a.indices[d].rep == dxbc::IndexRep::Imm32PlusRelative ||
-        a.indices[d].imm != b.indices[d].imm) {
+    if (!RelIndexEqual(a.indices[d], b.indices[d], relOps)) {
       return false;
     }
   }
@@ -73,7 +94,8 @@ bool OperandsSameBase(const dxbc::Operand& a, const dxbc::Operand& b,
 }
 
 bool OperandsEqual(const dxbc::Operand& a, const dxbc::Operand& b,
-                   uint8_t mask) {
+                   uint8_t mask,
+                   const std::vector<dxbc::Operand>* relOps) {
   if (a.type == dxbc::OperandType::Immediate32 &&
       b.type == dxbc::OperandType::Immediate32) {
     if (a.modifier != b.modifier) return false;
@@ -85,11 +107,12 @@ bool OperandsEqual(const dxbc::Operand& a, const dxbc::Operand& b,
     }
     return true;
   }
-  return a.modifier == b.modifier && OperandsSameBase(a, b, mask);
+  return a.modifier == b.modifier && OperandsSameBase(a, b, mask, relOps);
 }
 
 bool OperandsOppositeSign(const dxbc::Operand& a, const dxbc::Operand& b,
-                          uint8_t mask) {
+                          uint8_t mask,
+                          const std::vector<dxbc::Operand>* relOps) {
   if (a.type == dxbc::OperandType::Immediate32 &&
       b.type == dxbc::OperandType::Immediate32) {
     if (a.modifier != b.modifier) return false;
@@ -102,7 +125,7 @@ bool OperandsOppositeSign(const dxbc::Operand& a, const dxbc::Operand& b,
     }
     return true;
   }
-  if (!OperandsSameBase(a, b, mask)) return false;
+  if (!OperandsSameBase(a, b, mask, relOps)) return false;
   using M = dxbc::OperandModifier;
   return (a.modifier == M::Neg && b.modifier == M::None) ||
          (a.modifier == M::None && b.modifier == M::Neg) ||
@@ -117,15 +140,23 @@ bool IsNegMod(dxbc::OperandModifier m) {
 bool HasClobberBetween(const dxbc::Phase& phase, uint32_t startInst,
                        uint32_t endInst, const dxbc::Instruction& srcInst,
                        uint32_t opIdx, const uint32_t* skipIds,
-                       uint8_t skipCount) {
+                       uint8_t skipCount,
+                       const std::vector<dxbc::Operand>* relOps) {
   if (opIdx >= srcInst.numOperands) return true;
   const auto& op = srcInst.operands[opIdx];
-  if (op.type != dxbc::OperandType::Temp &&
-      op.type != dxbc::OperandType::Output &&
-      op.type != dxbc::OperandType::IndexableTemp) {
-    return false;
+  const bool checkSelf = (op.type == dxbc::OperandType::Temp ||
+                          op.type == dxbc::OperandType::Output ||
+                          op.type == dxbc::OperandType::IndexableTemp);
+  const uint8_t rm = checkSelf ? ReadLaneMaskForOperand(op, 0xFu, false) : 0u;
+  bool hasRelTemp = false;
+  for (uint8_t d = 0; d < op.indexDims && d < 3; ++d) {
+    const int32_t ri = op.indices[d].relOperandIdx;
+    if (relOps && ri >= 0 && static_cast<size_t>(ri) < relOps->size() &&
+        (*relOps)[ri].type == dxbc::OperandType::Temp) {
+      hasRelTemp = true;
+    }
   }
-  const uint8_t rm = ReadLaneMaskForOperand(op, 0xFu, false);
+  if (!checkSelf && !hasRelTemp) return false;
   for (uint32_t k = startInst + 1; k < endInst; ++k) {
     bool skipped = false;
     for (uint8_t si = 0; si < skipCount; ++si) {
@@ -135,7 +166,23 @@ bool HasClobberBetween(const dxbc::Phase& phase, uint32_t startInst,
       }
     }
     if (skipped) continue;
-    if (InstructionClobbersOperand(phase.insts[k], op, rm)) return true;
+    if (checkSelf && InstructionClobbersOperand(phase.insts[k], op, rm)) {
+      return true;
+    }
+    if (hasRelTemp) {
+      for (uint8_t d = 0; d < op.indexDims && d < 3; ++d) {
+        const int32_t ri = op.indices[d].relOperandIdx;
+        if (ri >= 0 && static_cast<size_t>(ri) < relOps->size()) {
+          const auto& relOp = (*relOps)[ri];
+          if (relOp.type == dxbc::OperandType::Temp &&
+              InstructionClobbersOperand(
+                  phase.insts[k], relOp,
+                  ReadLaneMaskForOperand(relOp, 1u, true))) {
+            return true;
+          }
+        }
+      }
+    }
   }
   return false;
 }
@@ -150,7 +197,8 @@ uint8_t DpDim(dxbc::Opcode op) {
 }
 
 bool SameBaseVecLanes(const dxbc::Operand& a, const dxbc::Operand& b,
-                      uint8_t aMask, uint8_t bLaneCount) {
+                      uint8_t aMask, uint8_t bLaneCount,
+                      const std::vector<dxbc::Operand>* relOps) {
   if (a.modifier != b.modifier || a.type != b.type ||
       a.indexDims != b.indexDims || a.minPrecision != b.minPrecision ||
       a.nonUniform != b.nonUniform ||
@@ -160,10 +208,7 @@ bool SameBaseVecLanes(const dxbc::Operand& a, const dxbc::Operand& b,
     return false;
   }
   for (uint8_t d = 0; d < a.indexDims && d < 3; ++d) {
-    if (a.indices[d].rep != b.indices[d].rep ||
-        a.indices[d].rep == dxbc::IndexRep::Relative ||
-        a.indices[d].rep == dxbc::IndexRep::Imm32PlusRelative ||
-        a.indices[d].imm != b.indices[d].imm) {
+    if (!RelIndexEqual(a.indices[d], b.indices[d], relOps)) {
       return false;
     }
   }
@@ -269,10 +314,12 @@ bool CheckAddSubOperands(const dxbc::Instruction& addInst,
   return false;
 }
 
-void RunCollapsePass(const dxbc::Phase& phase, const Cfg& cfg,
+void RunCollapsePass(const dxbc::DecodedShader& shader,
+                     const dxbc::Phase& phase, const Cfg& cfg,
                      const std::vector<uint32_t>& defIdTable,
                      const std::vector<TypeDefRec>& defs,
                      const std::vector<TypeUseRec>& uses,
+                     const std::vector<StorageBank>& defBanks,
                      Mode mode, PhaseTypeInfo& info,
                      std::vector<uint8_t>& outClaimed) {
   const uint32_t n = static_cast<uint32_t>(phase.insts.size());
@@ -303,7 +350,7 @@ void RunCollapsePass(const dxbc::Phase& phase, const Cfg& cfg,
     }
   }
 
-  CollapseCtx ctx{phase, cfg, defIdTable, defs, uses, ul,
+  CollapseCtx ctx{shader, phase, cfg, defIdTable, defs, uses, defBanks, ul,
                   feedsPrecise, info, outClaimed};
 
   for (uint32_t idx = n; idx-- > 0;) {
@@ -326,6 +373,7 @@ void RunCollapsePass(const dxbc::Phase& phase, const Cfg& cfg,
     if (TryMatchSign(ctx, idx, mask)) continue;
     if (TryMatchFaceforward(ctx, idx, mask)) continue;
     if (TryMatchStep(ctx, idx, mask)) continue;
+    if (TryMatchMaskSelectZero(ctx, idx, mask)) continue;
     TryMatchSaturateClamp(ctx, idx, mask);
   }
 }

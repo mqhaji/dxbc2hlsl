@@ -74,10 +74,12 @@ void RunFusionPass(const dxbc::DecodedShader& shader, const dxbc::Phase& phase,
                    const std::vector<FusionUseInfo>& uses, Mode mode,
                    PhaseTypeInfo& info);
 
-void RunCollapsePass(const dxbc::Phase& phase, const Cfg& cfg,
+void RunCollapsePass(const dxbc::DecodedShader& shader,
+                     const dxbc::Phase& phase, const Cfg& cfg,
                      const std::vector<uint32_t>& defIdTable,
                      const std::vector<TypeDefRec>& defs,
                      const std::vector<TypeUseRec>& uses,
+                     const std::vector<StorageBank>& defBanks,
                      Mode mode, PhaseTypeInfo& info,
                      std::vector<uint8_t>& outClaimed);
 

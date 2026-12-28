@@ -139,7 +139,7 @@ void TestWave6InstructionCollapses() {
     md.operands[2] = makeTemp(0, 0, true);
     md.operands[3] = makeCb(0);
     const auto h = emitFrom({ad, md}, Mode::Readable);
-    CHECK(h.find("lerp(cb0[0], cb0[1], cb0[2].xxxx)") != std::string::npos);
+    CHECK(h.find("lerp(cb0[0], cb0[1], cb0[2].x)") != std::string::npos);
   }
   // 6. Negative test: lerp where c comes from Mul (MadNeedsPrecise) must NOT collapse
   {
@@ -444,6 +444,194 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
     const std::string h = emitFrom({a1, a2, dv});
     CHECK(h.find("1.0 / (") != std::string::npos);
     CHECK(h.find("r0.x = cb0[0].x + cb0[0].y;") != std::string::npos);
+  }
+  // 11. Unsigned IAdd/IMul (#1), scalar broadcast (#2), SelectZero + Float32 web
+  //     promotion (#3), dynamic cbuffer lerp (#4), negated fused div parens (#5).
+  {
+    auto makeUIn = [&](uint32_t reg, uint8_t lane) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::InputThreadId;
+      op.numComponents = 4;
+      op.selMode = dxbc::OperandSelectionMode::Select1;
+      op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+      (void)reg;
+      return op;
+    };
+    auto emitPs = [&](std::vector<dxbc::Instruction> insts,
+                      std::vector<dxbc::Operand> relOps = {}) {
+      dxbc::DecodedShader ps;
+      ps.stage = dxbc::ShaderStage::Pixel;
+      ps.major = 5; ps.minor = 0; ps.tempCount = 4;
+      ps.relativeOperands = std::move(relOps);
+      dxbc::Phase ph; ph.tempCount = 4;
+      dxbc::Declaration dcb;
+      dcb.opcode = dxbc::Opcode::DclConstantBuffer; dcb.cbVec4Size = 8;
+      dcb.numOperands = 1;
+      dcb.operands[0].type = dxbc::OperandType::ConstantBuffer;
+      dcb.operands[0].indexDims = 2; dcb.operands[0].indices[0].imm = 0;
+      dcb.operands[0].indices[1].imm = 8;
+      ph.decls.push_back(dcb);
+      ph.insts = std::move(insts);
+      ps.phases.push_back(ph);
+      dxbc::ReflectionInfo rdef;
+      const auto layout = analysis::BuildShaderLayout(ps, rdef);
+      dxbc::SignatureElement oe;
+      oe.semanticName = "SV_Target"; oe.semanticIndex = 0;
+      oe.systemValue = dxbc::SystemValue::Target;
+      oe.componentType = dxbc::RegisterComponentType::Float32;
+      oe.reg = 0; oe.mask = 0xF;
+      const auto sigs = analysis::BuildSignatureLayout(ps, {}, {oe}, {}, Mode::Readable, &layout);
+      const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::Readable);
+      dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+      std::string hlsl, err;
+      CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+      return hlsl;
+    };
+
+    // #1: unsigned iadd / imul low-32 (no asuint(asint(...)))
+    {
+      dxbc::Instruction a; a.opcode = dxbc::Opcode::IAdd; a.numOperands = 3;
+      a.operands[0] = makeTemp(0, 1);
+      a.operands[1] = makeUIn(0, 0);
+      a.operands[2] = makeUIn(0, 1);
+      dxbc::Instruction mask3; mask3.opcode = dxbc::Opcode::And; mask3.numOperands = 3;
+      mask3.operands[0] = makeTemp(0, 8);
+      mask3.operands[1] = makeTempS1(0, 0);
+      mask3.operands[2] = makeImm(3u);
+      dxbc::Instruction m; m.opcode = dxbc::Opcode::IMul; m.numOperands = 4;
+      m.operands[0].type = dxbc::OperandType::Null;
+      m.operands[1] = makeTemp(0, 2);
+      m.operands[2] = makeTempS1(0, 3);
+      m.operands[3] = makeUIn(0, 2);
+      dxbc::Instruction useU; useU.opcode = dxbc::Opcode::UtoF; useU.numOperands = 2;
+      useU.operands[0] = makeOut(0, 2); useU.operands[1] = makeTempS1(0, 1);
+      dxbc::Instruction neg; neg.opcode = dxbc::Opcode::IAdd; neg.numOperands = 3;
+      neg.operands[0] = makeTemp(0, 4);
+      neg.operands[1] = makeTempS1(0, 3);
+      neg.operands[2] = makeImm(0xFFFFFFFFu);  // -1 stays signed
+      dxbc::Instruction o; o.opcode = dxbc::Opcode::UtoF; o.numOperands = 2;
+      o.operands[0] = makeOut(0, 1); o.operands[1] = makeTempS1(0, 2);
+      const auto h = emitPs({a, mask3, m, useU, neg, o});
+      CHECK(h.find("vThreadID.x + vThreadID.y") != std::string::npos);
+      CHECK(h.find("r0_u.w * vThreadID.z") != std::string::npos);
+      CHECK(h.find("asint(vThreadID.x)") == std::string::npos);
+      CHECK(h.find("0xffffffffu") == std::string::npos);
+    }
+
+    // #2: scalar-broadcast vector mul and mad
+    {
+      dxbc::Instruction ml; ml.opcode = dxbc::Opcode::Mul; ml.numOperands = 3;
+      ml.operands[0] = makeTemp(0, 7);
+      ml.operands[1] = makeCb(0, 0, 0, 0, 0);
+      ml.operands[2] = makeCb(1, 0, 1, 2, 3);
+      dxbc::Instruction md; md.opcode = dxbc::Opcode::Mad; md.numOperands = 4;
+      md.operands[0] = makeOut(0, 7);
+      md.operands[1] = makeCb(2, 1, 1, 1, 1);
+      md.operands[2] = makeCb(3, 0, 1, 2, 3);
+      md.operands[3] = makeTemp(0, 0, true);
+      const auto h = emitPs({ml, md});
+      CHECK(h.find("cb0[0].x * cb0[1].xyz") != std::string::npos);
+      CHECK(h.find("mad(cb0[2].y, cb0[3].xyz, r0.xyz)") != std::string::npos);
+    }
+
+    // #3: lt + sqrt + and -> SelectZero with Float32 web promotion
+    {
+      dxbc::Instruction lt; lt.opcode = dxbc::Opcode::Lt; lt.numOperands = 3;
+      lt.operands[0] = makeTemp(1, 1);
+      lt.operands[1] = makeImm(0u);
+      lt.operands[2] = makeCb(0, 0, 0, 0, 0);
+      dxbc::Instruction sq; sq.opcode = dxbc::Opcode::Sqrt; sq.numOperands = 2;
+      sq.operands[0] = makeTemp(2, 1);
+      sq.operands[1] = makeCb(0, 0, 0, 0, 0);
+      dxbc::Instruction an; an.opcode = dxbc::Opcode::And; an.numOperands = 3;
+      an.operands[0] = makeTemp(0, 1);
+      an.operands[1] = makeTempS1(2, 0);
+      an.operands[2] = makeTempS1(1, 0);
+      dxbc::Instruction o; o.opcode = dxbc::Opcode::Add; o.numOperands = 3;
+      o.operands[0] = makeOut(0, 1);
+      o.operands[1] = makeTempS1(0, 0);
+      o.operands[2] = makeCb(1, 0, 0, 0, 0);
+      const auto h = emitPs({lt, sq, an, o});
+      CHECK(h.find("r0.x = (0.0 < cb0[0].x) ? sqrt(cb0[0].x) : 0.0;") != std::string::npos);
+      CHECK(h.find("asuint") == std::string::npos);
+      CHECK(h.find("asfloat") == std::string::npos);
+    }
+
+    // #3 negative: clobbered comparison operand must NOT collapse
+    {
+      dxbc::Instruction mv0; mv0.opcode = dxbc::Opcode::Mov; mv0.numOperands = 2;
+      mv0.operands[0] = makeTemp(3, 1); mv0.operands[1] = makeCb(0, 0, 0, 0, 0);
+      dxbc::Instruction lt; lt.opcode = dxbc::Opcode::Lt; lt.numOperands = 3;
+      lt.operands[0] = makeTemp(1, 1);
+      lt.operands[1] = makeImm(0u);
+      lt.operands[2] = makeTempS1(3, 0);
+      dxbc::Instruction clob; clob.opcode = dxbc::Opcode::Mov; clob.numOperands = 2;
+      clob.operands[0] = makeTemp(3, 1); clob.operands[1] = makeCb(2, 0, 0, 0, 0);
+      dxbc::Instruction sq; sq.opcode = dxbc::Opcode::Sqrt; sq.numOperands = 2;
+      sq.operands[0] = makeTemp(2, 1); sq.operands[1] = makeTempS1(3, 0);
+      dxbc::Instruction an; an.opcode = dxbc::Opcode::And; an.numOperands = 3;
+      an.operands[0] = makeOut(0, 1);
+      an.operands[1] = makeTempS1(2, 0);
+      an.operands[2] = makeTempS1(1, 0);
+      const auto h = emitPs({mv0, lt, clob, sq, an});
+      CHECK(h.find("? sqrt(") == std::string::npos);
+    }
+
+    // #4: lerp on dynamically-indexed cbuffer
+    {
+      dxbc::Operand rel0 = makeTempS1(1, 0);
+      dxbc::Operand dynA = makeCb(0, 3, 3, 3, 3);
+      dynA.indices[1].rep = dxbc::IndexRep::Imm32PlusRelative;
+      dynA.indices[1].imm = 0;
+      dynA.indices[1].relOperandIdx = 0;
+      dxbc::Operand rel1 = makeTempS1(1, 1);
+      dxbc::Operand dynB = dynA;
+      dynB.indices[1].relOperandIdx = 1;
+      dxbc::Instruction ad; ad.opcode = dxbc::Opcode::Add; ad.numOperands = 3;
+      ad.operands[0] = makeTemp(0, 1);
+      ad.operands[1] = dynA; ad.operands[1].modifier = dxbc::OperandModifier::Neg;
+      ad.operands[2] = dynB;
+      dxbc::Instruction md; md.opcode = dxbc::Opcode::Mad; md.numOperands = 4;
+      md.operands[0] = makeOut(0, 1);
+      md.operands[1] = makeCb(2, 0, 0, 0, 0);
+      md.operands[2] = makeTempS1(0, 0);
+      md.operands[3] = dynA;
+      const auto h = emitPs({ad, md}, {rel0, rel1});
+      CHECK(h.find("lerp(cb0[asuint(r1.x)].w, cb0[asuint(r1.y)].w, cb0[2].x)") != std::string::npos);
+    }
+
+    // #5: 1.0 - (a + b) / c (no double parens around div), while 1.0 - (a + b) keeps parens
+    {
+      dxbc::Instruction ad; ad.opcode = dxbc::Opcode::Add; ad.numOperands = 3;
+      ad.operands[0] = makeTemp(0, 1);
+      ad.operands[1] = makeCb(0, 0, 0, 0, 0);
+      ad.operands[2] = makeCb(1, 0, 0, 0, 0);
+      dxbc::Instruction dv; dv.opcode = dxbc::Opcode::Div; dv.numOperands = 3;
+      dv.operands[0] = makeTemp(1, 1);
+      dv.operands[1] = makeTempS1(0, 0);
+      dv.operands[2] = makeCb(2, 0, 0, 0, 0);
+      dxbc::Instruction sb; sb.opcode = dxbc::Opcode::Add; sb.numOperands = 3;
+      sb.operands[0] = makeOut(0, 1);
+      sb.operands[1] = makeImm(0x3F800000u);
+      sb.operands[2] = makeTempS1(1, 0);
+      sb.operands[2].modifier = dxbc::OperandModifier::Neg;
+      const auto h = emitPs({ad, dv, sb});
+      CHECK(h.find("1.0 - (cb0[0].x + cb0[1].x) / cb0[2].x") != std::string::npos);
+      CHECK(h.find("1.0 - ((") == std::string::npos);
+
+      dxbc::Instruction ad2; ad2.opcode = dxbc::Opcode::Add; ad2.numOperands = 3;
+      ad2.operands[0] = makeTemp(0, 1);
+      ad2.operands[1] = makeCb(0, 0, 0, 0, 0);
+      ad2.operands[2] = makeCb(1, 0, 0, 0, 0);
+      dxbc::Instruction sb2; sb2.opcode = dxbc::Opcode::Add; sb2.numOperands = 3;
+      sb2.operands[0] = makeOut(0, 1);
+      sb2.operands[1] = makeImm(0x3F800000u);
+      sb2.operands[2] = makeTempS1(0, 0);
+      sb2.operands[2].modifier = dxbc::OperandModifier::Neg;
+      const auto h2 = emitPs({ad2, sb2});
+      CHECK(h2.find("r0.x = cb0[0].x + cb0[1].x;") != std::string::npos);
+      CHECK(h2.find("o0.x = 1.0 - r0.x;") != std::string::npos);
+    }
   }
 }
 

@@ -336,11 +336,20 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
     const auto& addI = ctx.phase.insts[addIdx];
     if (addI.opcode != dxbc::Opcode::Add || addI.saturate) continue;
     uint8_t bOp = 0;
-    if (OperandsOppositeSign(addI.operands[1], inst.operands[3], mask)) bOp = 2;
-    else if (OperandsOppositeSign(addI.operands[2], inst.operands[3], mask)) bOp = 1;
-    else continue;
+    if (OperandsOppositeSign(addI.operands[1], inst.operands[3], mask,
+                             &ctx.shader.relativeOperands)) {
+      bOp = 2;
+    } else if (OperandsOppositeSign(addI.operands[2], inst.operands[3], mask,
+                                    &ctx.shader.relativeOperands)) {
+      bOp = 1;
+    } else {
+      continue;
+    }
     const uint32_t skip[1] = {addIdx};
-    if (HasClobberBetween(ctx.phase, addIdx, idx, addI, bOp, skip, 1)) continue;
+    if (HasClobberBetween(ctx.phase, addIdx, idx, addI, bOp, skip, 1,
+                          &ctx.shader.relativeOperands)) {
+      continue;
+    }
     CollapsedOp cop;
     cop.kind = CollapseKind::Lerp;
     cop.valueType = static_cast<uint8_t>(ValueType::Float32);
@@ -475,6 +484,165 @@ bool TryMatchStep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   cop.consumedCount = 1;
   ctx.Commit(idx, cop);
   return true;
+}
+
+// 8b. SelectZero (2-op or 3-op): cmp t, a, b; [unary u, x;] and dst, t, val -> (a cmp b) ? val : 0.0
+bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
+                            uint8_t mask) {
+  const auto& inst = ctx.phase.insts[idx];
+  if (inst.opcode != dxbc::Opcode::And) return false;
+
+  auto isPureFloatUnary = [](dxbc::Opcode op) -> bool {
+    switch (op) {
+      case dxbc::Opcode::Sqrt:
+      case dxbc::Opcode::Rsq:
+      case dxbc::Opcode::Rcp:
+      case dxbc::Opcode::Exp:
+      case dxbc::Opcode::Log:
+      case dxbc::Opcode::Frc:
+      case dxbc::Opcode::RoundNe:
+      case dxbc::Opcode::RoundNi:
+      case dxbc::Opcode::RoundPi:
+      case dxbc::Opcode::RoundZ:
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  uint8_t dummyLane = 0;
+  const bool isScalar = (SingleMaskLane(mask, dummyLane) == 1);
+
+  for (int swap = 0; swap < 2; ++swap) {
+    const uint8_t cmpOp = swap == 0 ? 1 : 2;
+    const uint8_t valOp = swap == 0 ? 2 : 1;
+    uint32_t cmpIdx = 0;
+    const bool foundCmp =
+        isScalar ? SameSingleLaneProd(ctx, idx, cmpOp, 1, false, cmpIdx)
+                 : FindSingleProducer(ctx, idx, cmpOp, mask, 1, false, false,
+                                      cmpIdx);
+    if (!foundCmp) {
+      continue;
+    }
+    const auto& cmpI = ctx.phase.insts[cmpIdx];
+    const uint8_t cmpMask = MaskForOperandWrite(cmpI.operands[0]);
+    if (!IsComparisonOpcode(cmpI.opcode) || cmpI.saturate) continue;
+    const auto& valOperand = inst.operands[valOp];
+    if (cmpI.opcode == dxbc::Opcode::Ge &&
+        IsImmScalarBits(valOperand, mask, 0x3F800000u)) {
+      continue;
+    }
+    // Never collapse if val is itself a comparison mask.
+    if (valOperand.type == dxbc::OperandType::Temp) {
+      bool isCmp = false;
+      for (uint32_t ui : ctx.ul.instUses[idx]) {
+        const auto& u = ctx.uses[ui];
+        if (u.opIdx == valOp && !u.reachingDefs.empty() &&
+            ctx.defs[u.reachingDefs[0]].isCmp) {
+          isCmp = true;
+          break;
+        }
+      }
+      if (isCmp) continue;
+    }
+
+    // Subcase B: val is produced by a single-use pure float unary op (e.g. sqrt).
+    uint32_t valProdIdx = 0;
+    const bool foundValProd =
+        isScalar ? SameSingleLaneProd(ctx, idx, valOp, 1, false, valProdIdx)
+                 : FindSingleProducer(ctx, idx, valOp, mask, 1, false, false,
+                                      valProdIdx);
+    if (foundValProd) {
+      const auto& valProdI = ctx.phase.insts[valProdIdx];
+      const uint8_t valMask = MaskForOperandWrite(valProdI.operands[0]);
+      if (valProdIdx != cmpIdx && isPureFloatUnary(valProdI.opcode) &&
+          IsDefaultPrec(valProdI) && !valProdI.saturate) {
+        const uint32_t skip2[2] = {cmpIdx, valProdIdx};
+        if (!HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 1, skip2, 2,
+                               &ctx.shader.relativeOperands) &&
+            !HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 2, skip2, 2,
+                               &ctx.shader.relativeOperands) &&
+            !HasClobberBetween(ctx.phase, valProdIdx, idx, valProdI, 1, skip2,
+                               2, &ctx.shader.relativeOperands)) {
+          CollapsedOp cop;
+          cop.kind = CollapseKind::SelectZero;
+          cop.valueType = static_cast<uint8_t>(ValueType::Float32);
+          cop.cmpOpcode = static_cast<uint16_t>(cmpI.opcode);
+          cop.valOpcode = static_cast<uint16_t>(valProdI.opcode);
+          cop.valSaturate = valProdI.saturate;
+          cop.argCount = 3;
+          cop.args[0] = {cmpIdx, 1, cmpMask, isScalar, false};
+          cop.args[1] = {cmpIdx, 2, cmpMask, isScalar, false};
+          cop.args[2] = {valProdIdx, 1, valMask, isScalar, false};
+          cop.consumedInsts[0] = cmpIdx;
+          cop.consumedInsts[1] = valProdIdx;
+          cop.consumedCount = 2;
+          ctx.Commit(idx, cop);
+          return true;
+        }
+      }
+    }
+
+    // Subcase A: direct known Float32 temp or non-subnormal float immediate.
+    bool valIsFloat = false;
+    if (valOperand.type == dxbc::OperandType::Temp &&
+        valOperand.modifier == dxbc::OperandModifier::None) {
+      valIsFloat = true;
+      for (uint8_t c = 0; c < 4 && valIsFloat; ++c) {
+        if ((mask & (1u << c)) == 0) continue;
+        const uint8_t sl = valOperand.SourceLane(c);
+        bool found = false;
+        for (uint32_t ui : ctx.ul.instUses[idx]) {
+          const auto& u = ctx.uses[ui];
+          if (u.opIdx != valOp || u.lane != sl) continue;
+          if (u.reachingDefs.empty()) { valIsFloat = false; break; }
+          for (uint32_t rd : u.reachingDefs) {
+            if (ctx.defBanks[rd] != StorageBank::Float32) {
+              valIsFloat = false;
+              break;
+            }
+          }
+          found = true;
+          break;
+        }
+        if (!found) valIsFloat = false;
+      }
+    } else if (valOperand.type == dxbc::OperandType::Immediate32 &&
+               valOperand.modifier == dxbc::OperandModifier::None) {
+      valIsFloat = true;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) == 0) continue;
+        const uint32_t bits = valOperand.imm32[valOperand.SourceLane(c)];
+        if (bits != 0u && IsSubnormalOrRawIntBits(bits)) {
+          valIsFloat = false;
+          break;
+        }
+      }
+    }
+    if (!valIsFloat) continue;
+
+    const uint32_t skip1[1] = {cmpIdx};
+    if (HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 1, skip1, 1,
+                          &ctx.shader.relativeOperands) ||
+        HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 2, skip1, 1,
+                          &ctx.shader.relativeOperands)) {
+      continue;
+    }
+    CollapsedOp cop;
+    cop.kind = CollapseKind::SelectZero;
+    cop.valueType = static_cast<uint8_t>(ValueType::Float32);
+    cop.cmpOpcode = static_cast<uint16_t>(cmpI.opcode);
+    cop.valOpcode = 0;
+    cop.argCount = 3;
+    cop.args[0] = {cmpIdx, 1, cmpMask, isScalar, false};
+    cop.args[1] = {cmpIdx, 2, cmpMask, isScalar, false};
+    cop.args[2] = {idx, valOp, mask, isScalar, false};
+    cop.consumedInsts[0] = cmpIdx;
+    cop.consumedCount = 1;
+    ctx.Commit(idx, cop);
+    return true;
+  }
+  return false;
 }
 
 // 9. Saturate / Clamp (2-op, NaN-exact order!)

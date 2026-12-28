@@ -21,11 +21,13 @@ struct UseLookup {
 };
 
 struct CollapseCtx {
+  const dxbc::DecodedShader& shader;
   const dxbc::Phase& phase;
   const Cfg& cfg;
   const std::vector<uint32_t>& defIdTable;
   const std::vector<TypeDefRec>& defs;
   const std::vector<TypeUseRec>& uses;
+  const std::vector<StorageBank>& defBanks;
   const UseLookup& ul;
   const std::vector<uint8_t>& feedsPrecise;
   PhaseTypeInfo& info;
@@ -37,19 +39,24 @@ struct CollapseCtx {
 bool IsDefaultPrec(const dxbc::Instruction& inst);
 bool IsImmScalarBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits);
 bool OperandsSameBase(const dxbc::Operand& a, const dxbc::Operand& b,
-                      uint8_t mask);
+                      uint8_t mask,
+                      const std::vector<dxbc::Operand>* relOps = nullptr);
 bool OperandsEqual(const dxbc::Operand& a, const dxbc::Operand& b,
-                   uint8_t mask);
+                   uint8_t mask,
+                   const std::vector<dxbc::Operand>* relOps = nullptr);
 bool OperandsOppositeSign(const dxbc::Operand& a, const dxbc::Operand& b,
-                          uint8_t mask);
+                          uint8_t mask,
+                          const std::vector<dxbc::Operand>* relOps = nullptr);
 bool IsNegMod(dxbc::OperandModifier m);
 bool HasClobberBetween(const dxbc::Phase& phase, uint32_t startInst,
                        uint32_t endInst, const dxbc::Instruction& srcInst,
                        uint32_t opIdx, const uint32_t* skipIds = nullptr,
-                       uint8_t skipCount = 0);
+                       uint8_t skipCount = 0,
+                       const std::vector<dxbc::Operand>* relOps = nullptr);
 uint8_t DpDim(dxbc::Opcode op);
 bool SameBaseVecLanes(const dxbc::Operand& a, const dxbc::Operand& b,
-                      uint8_t aMask, uint8_t bLaneCount);
+                      uint8_t aMask, uint8_t bLaneCount,
+                      const std::vector<dxbc::Operand>* relOps = nullptr);
 bool FindSingleProducer(const CollapseCtx& ctx, uint32_t instIdx, uint8_t opIdx,
                         uint8_t readMask, uint32_t expectedUseCount,
                         bool allowBroadcast, bool allowNegMod,
@@ -68,6 +75,7 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchSign(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchFaceforward(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchStep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
+bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchSaturateClamp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 
 }  // namespace dxbc2hlsl::analysis

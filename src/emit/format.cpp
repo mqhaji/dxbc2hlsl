@@ -314,6 +314,164 @@ std::string ForceVectorCode(const TypedExpr& e, uint8_t lanes) {
   return e.code;
 }
 
+uint8_t FirstMaskLane(uint8_t mask) {
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0) return c;
+  }
+  return 0;
+}
+
+bool IsSplattedScalarOperand(const dxbc::Operand& op, uint8_t mask,
+                             uint8_t& outLane) {
+  if (MaskLaneCount(mask) <= 1) return false;
+  switch (op.type) {
+    case dxbc::OperandType::Temp:
+    case dxbc::OperandType::Input:
+    case dxbc::OperandType::ConstantBuffer:
+    case dxbc::OperandType::ImmediateConstantBuffer:
+    case dxbc::OperandType::IndexableTemp:
+      break;
+    default:
+      return false;
+  }
+  bool first = true;
+  uint8_t lane = 0;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint8_t sl = op.SourceLane(c);
+    if (first) {
+      lane = sl;
+      first = false;
+    } else if (sl != lane) {
+      return false;
+    }
+  }
+  if (first) return false;
+  outLane = lane;
+  return true;
+}
+
+namespace {
+
+ValueType OperandNaturalIntType(const dxbc::Operand& op, uint32_t instIdx,
+                                uint32_t opIdx, uint8_t dstLane,
+                                EmitContext& ctx) {
+  const uint8_t srcLane = op.SourceLane(dstLane);
+  switch (op.type) {
+    case dxbc::OperandType::Immediate32:
+      return op.imm32[srcLane] >= 0x80000000u ? ValueType::Sint32
+                                              : ValueType::Unknown;
+    case dxbc::OperandType::Temp: {
+      const auto& pt = ctx.PhaseTypes();
+      const int32_t fusedDef = pt.GetFusedDefInst(instIdx, opIdx, srcLane);
+      if (fusedDef >= 0) {
+        const auto& fd = ctx.shader.phases[ctx.phaseIdx].insts[fusedDef];
+        const uint8_t fdLane = FirstMaskLane(fd.operands[0].writeMask & 0xFu);
+        return BankToValueType(
+            pt.GetDefBank(static_cast<uint32_t>(fusedDef), 0, fdLane));
+      }
+      return BankToValueType(pt.GetUseBank(instIdx, opIdx, srcLane));
+    }
+    case dxbc::OperandType::ConstantBuffer: {
+      const auto* cb = ctx.layout.FindCBuffer(op.Reg());
+      const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
+      if (cb && cb->canUseNamedMembers && op.indexDims > idxDim) {
+        const auto& rIdx = op.indices[idxDim];
+        if (rIdx.rep == dxbc::IndexRep::Imm32 ||
+            rIdx.rep == dxbc::IndexRep::Imm64) {
+          uint32_t elemIdx = 0;
+          uint8_t localLane = 0;
+          const uint32_t byteOff =
+              static_cast<uint32_t>(rIdx.imm) * 16u +
+              static_cast<uint32_t>(srcLane) * 4u;
+          if (const auto* nv = cb->FindNamedVarAt(byteOff, elemIdx, localLane)) {
+            return nv->type;
+          }
+        } else {
+          const uint32_t baseRow =
+              (rIdx.rep == dxbc::IndexRep::Relative)
+                  ? 0u
+                  : static_cast<uint32_t>(rIdx.imm);
+          uint32_t elemIdx = 0;
+          uint8_t localLane = 0;
+          if (const auto* nv =
+                  cb->FindNamedVarAt(baseRow * 16u, elemIdx, localLane);
+              nv && nv->arrayLen > 0 && nv->startOffset == baseRow * 16u &&
+              srcLane < nv->cols) {
+            return nv->type;
+          }
+        }
+      }
+      return ValueType::Unknown;
+    }
+    case dxbc::OperandType::Input:
+      if (const auto* f = ctx.sigs.FindInput(op.Reg(), srcLane)) {
+        return f->type;
+      }
+      return ValueType::Unknown;
+    case dxbc::OperandType::InputThreadId:
+    case dxbc::OperandType::InputThreadGroupId:
+    case dxbc::OperandType::InputThreadIdInGroup:
+    case dxbc::OperandType::InputThreadIdInGroupFlattened:
+    case dxbc::OperandType::InputCoverageMask:
+    case dxbc::OperandType::InputPrimitiveId:
+    case dxbc::OperandType::InputGsInstanceId:
+    case dxbc::OperandType::OutputControlPointId:
+    case dxbc::OperandType::InputForkInstanceId:
+    case dxbc::OperandType::InputJoinInstanceId:
+    case dxbc::OperandType::InnerCoverage:
+      return ValueType::Uint32;
+    default:
+      return ValueType::Unknown;
+  }
+}
+
+}  // namespace
+
+bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t instIdx,
+                               uint32_t dstSlot, uint32_t srcAIdx,
+                               uint32_t srcBIdx, uint8_t mask,
+                               EmitContext& ctx) {
+  if (ctx.mode != Mode::Readable) return false;
+  if (dstSlot >= inst.numOperands) return false;
+  const auto& dst = inst.operands[dstSlot];
+  if (dst.minPrecision != dxbc::MinPrecision::Default) return false;
+
+  // Destination natural type must be Uint32 on all active lanes.
+  if (dst.type == dxbc::OperandType::Temp) {
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      if (ctx.PhaseTypes().GetDefBank(instIdx, dstSlot, c) !=
+          StorageBank::Uint32) {
+        return false;
+      }
+    }
+  } else if (dst.type == dxbc::OperandType::Output) {
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      const auto* f = ctx.sigs.FindOutput(dst.Reg(), c);
+      if (!f || f->type != ValueType::Uint32) return false;
+    }
+  } else {
+    return false;
+  }
+
+  // Require >=1 Uint32 operand and NO Sint32 (or negative immediate) operand.
+  bool sawUint = false;
+  for (uint32_t oi : {srcAIdx, srcBIdx}) {
+    if (oi >= inst.numOperands) return false;
+    const auto& op = inst.operands[oi];
+    if (op.modifier != dxbc::OperandModifier::None) return false;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      const ValueType nt = OperandNaturalIntType(op, instIdx, oi, c, ctx);
+      if (nt == ValueType::Sint32) return false;
+      if (nt == ValueType::Uint32) sawUint = true;
+    }
+  }
+  return sawUint;
+}
+
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
                  bool safeFloatBits) {
   if (expr.type == target || target == ValueType::Unknown) {

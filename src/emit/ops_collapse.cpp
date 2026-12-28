@@ -56,9 +56,24 @@ bool EmitCollapsedInst(uint32_t instIdx, EmitContext& ctx) {
     case CK::Pow:
       code = "pow(" + readArg(0) + ", " + readArg(1) + ")";
       break;
-    case CK::Lerp:
-      code = "lerp(" + readArg(0) + ", " + readArg(1) + ", " + readArg(2) + ")";
+    case CK::Lerp: {
+      const auto& wRef = cop.args[2];
+      const auto& wInst = phase.insts[wRef.instIdx];
+      uint8_t dummyLane = 0;
+      std::string wStr;
+      if (dstCount > 1 &&
+          IsSplattedScalarOperand(wInst.operands[wRef.opIdx], wRef.readMask,
+                                  dummyLane)) {
+        const auto wExpr = ReadOperandLane(
+            wInst.operands[wRef.opIdx], FirstMaskLane(wRef.readMask), vt,
+            wRef.instIdx, wRef.opIdx, ctx);
+        wStr = StripTopLevelNegParens(wExpr.code, ctx.mode);
+      } else {
+        wStr = readArg(2);
+      }
+      code = "lerp(" + readArg(0) + ", " + readArg(1) + ", " + wStr + ")";
       break;
+    }
     case CK::Length:
       code = "length(" + readArg(0) + ")";
       break;
@@ -89,6 +104,57 @@ bool EmitCollapsedInst(uint32_t instIdx, EmitContext& ctx) {
     case CK::Faceforward:
       code = "faceforward(" + readArg(0) + ", " + readArg(1) + ", " + readArg(2) + ")";
       break;
+    case CK::SelectZero: {
+      const char* opStr = "==";
+      ValueType cmpType = ValueType::Float32;
+      switch (static_cast<dxbc::Opcode>(cop.cmpOpcode)) {
+        case dxbc::Opcode::Eq: opStr = "=="; cmpType = ValueType::Float32; break;
+        case dxbc::Opcode::Ne: opStr = "!="; cmpType = ValueType::Float32; break;
+        case dxbc::Opcode::Ge: opStr = ">="; cmpType = ValueType::Float32; break;
+        case dxbc::Opcode::Lt: opStr = "<";  cmpType = ValueType::Float32; break;
+        case dxbc::Opcode::IEq: opStr = "=="; cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::INe: opStr = "!="; cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::IGe: opStr = ">="; cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::ILt: opStr = "<";  cmpType = ValueType::Sint32; break;
+        case dxbc::Opcode::UGe: opStr = ">="; cmpType = ValueType::Uint32; break;
+        case dxbc::Opcode::ULt: opStr = "<";  cmpType = ValueType::Uint32; break;
+        default: return false;
+      }
+      const auto& lRef = cop.args[0];
+      const auto& rRef = cop.args[1];
+      const auto lhs = ReadOperand(phase.insts[lRef.instIdx].operands[lRef.opIdx],
+                                   lRef.readMask, cmpType, lRef.instIdx,
+                                   lRef.opIdx, ctx, lRef.isScalar);
+      const auto rhs = ReadOperand(phase.insts[rRef.instIdx].operands[rRef.opIdx],
+                                   rRef.readMask, cmpType, rRef.instIdx,
+                                   rRef.opIdx, ctx, rRef.isScalar);
+      std::string valStr = readArg(2);
+      if (cop.valOpcode != 0) {
+        const char* fn = nullptr;
+        switch (static_cast<dxbc::Opcode>(cop.valOpcode)) {
+          case dxbc::Opcode::Sqrt:    fn = "sqrt";  break;
+          case dxbc::Opcode::Rsq:     fn = "rsqrt"; break;
+          case dxbc::Opcode::Rcp:     fn = "rcp";   break;
+          case dxbc::Opcode::Exp:     fn = "exp2";  break;
+          case dxbc::Opcode::Log:     fn = "log2";  break;
+          case dxbc::Opcode::Frc:     fn = "frac";  break;
+          case dxbc::Opcode::RoundNe: fn = "round"; break;
+          case dxbc::Opcode::RoundNi: fn = "floor"; break;
+          case dxbc::Opcode::RoundPi: fn = "ceil";  break;
+          case dxbc::Opcode::RoundZ:  fn = "trunc"; break;
+          default: return false;
+        }
+        valStr = std::string(fn) + "(" + valStr + ")";
+        if (cop.valSaturate) valStr = "saturate(" + valStr + ")";
+      }
+      code = "(" + WrapForPrec(lhs, ExprPrec::AddSub, ctx.mode) + " " + opStr +
+             " " + WrapForPrec(rhs, ExprPrec::AddSub, ctx.mode) + ") ? " +
+             valStr + " : 0.0";
+      const bool sat = sinkInst.saturate;
+      TypedExpr res{std::move(code), vt, dstCount, false, false, {}, false};
+      WriteOperand(dst, res, instIdx, 0, sat, sinkInst.preciseMask, ctx);
+      return true;
+    }
     default:
       return false;
   }

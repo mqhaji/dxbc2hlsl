@@ -25,6 +25,7 @@ enum class CollapseKind : uint8_t {
   Exp,          // exp2(x * 1.44269502)
   Log,          // log2(x) * 0.693147182
   Faceforward,  // movc(dpN(i, ng) >= 0, -n, n)
+  SelectZero,   // (cmp) ? val : 0.0
 };
 
 struct CollapsedOperandRef {
@@ -38,6 +39,9 @@ struct CollapsedOperandRef {
 struct CollapsedOp {
   CollapseKind kind = CollapseKind::None;
   uint8_t valueType = 0;  // matches analysis::ValueType (1=F32, 2=U32, 3=S32)
+  uint16_t cmpOpcode = 0;
+  uint16_t valOpcode = 0;
+  bool valSaturate = false;
   CollapsedOperandRef args[3] = {};
   uint8_t argCount = 0;
   uint32_t consumedInsts[6] = {};

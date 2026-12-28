@@ -14,10 +14,20 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
                                dst.type == dxbc::OperandType::IndexableTemp
                            ? (dst.writeMask & 0xFu)
                            : 1u;
-  const auto a = ReadOperand(inst.operands[1], mask, type, instIdx, 1, ctx);
-  const auto b = ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
   const bool isMulDiv = (opStr[0] == '*' || opStr[0] == '/') && opStr[1] == '\0';
   const bool isAdd = opStr[0] == '+' && opStr[1] == '\0';
+  const uint8_t firstLane = FirstMaskLane(mask);
+  uint8_t dummyLane = 0;
+  const bool allowSplat = (ctx.mode == Mode::Readable && !maskShift &&
+                           (isMulDiv || isAdd) && MaskLaneCount(mask) > 1);
+  const bool aSplat = allowSplat && IsSplattedScalarOperand(inst.operands[1], mask, dummyLane);
+  const bool bSplat = allowSplat && IsSplattedScalarOperand(inst.operands[2], mask, dummyLane);
+  const auto a = (aSplat && !bSplat)
+                     ? ReadOperandLane(inst.operands[1], firstLane, type, instIdx, 1, ctx)
+                     : ReadOperand(inst.operands[1], mask, type, instIdx, 1, ctx);
+  const auto b = (bSplat && !aSplat)
+                     ? ReadOperandLane(inst.operands[2], firstLane, type, instIdx, 2, ctx)
+                     : ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
   const ExprPrec opMin = isMulDiv ? ExprPrec::Unary
                          : isAdd  ? ExprPrec::MulDiv
                                   : ExprPrec::Atomic;
@@ -63,12 +73,20 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t instIdx,
     };
     if (isNegOrAbsNeg(inst.operands[2].modifier) &&
         unwrapNegParen(b.code, inner)) {
+      if (inst.operands[2].modifier == dxbc::OperandModifier::Neg &&
+          b.prec >= ExprPrec::MulDiv) {
+        inner = StripOuterBalancedParens(inner, ctx.mode);
+      }
       return WrapForPrec(a, ExprPrec::MulDiv, ctx.mode) + " - " + inner;
     }
     if (ctx.mode == Mode::Readable &&
         isNegOrAbsNeg(inst.operands[1].modifier) &&
         inst.operands[2].modifier == dxbc::OperandModifier::None &&
         unwrapNegParen(a.code, inner)) {
+      if (inst.operands[1].modifier == dxbc::OperandModifier::Neg &&
+          a.prec >= ExprPrec::MulDiv) {
+        inner = StripOuterBalancedParens(inner, ctx.mode);
+      }
       return WrapForPrec(b, ExprPrec::MulDiv, ctx.mode) + " - " + inner;
     }
     if (ctx.mode == Mode::Readable && b.isImmediate &&
@@ -119,7 +137,12 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t instIdx,
   const std::string lhs = (mask == 0xFu)
                               ? TempName(dst.Reg(), firstBank)
                               : (TempName(dst.Reg(), firstBank) + "." + MaskSuffix(mask));
-  const auto b = ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
+  uint8_t dummyLane = 0;
+  const bool bSplat = (ctx.mode == Mode::Readable && !maskShift && count > 1 &&
+                       IsSplattedScalarOperand(inst.operands[2], mask, dummyLane));
+  const auto b = bSplat
+                     ? ReadOperandLane(inst.operands[2], FirstMaskLane(mask), type, instIdx, 2, ctx)
+                     : ReadOperand(inst.operands[2], mask, type, instIdx, 2, ctx);
   std::string bCode;
   if (maskShift) {
     bool allSameImm = b.isImmediate;
@@ -513,9 +536,24 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       }
       return true;
     case Op::Mad: {
-      const auto a = ReadOperand(inst.operands[1], mask, fType, instIdx, 1, ctx);
-      const auto b = ReadOperand(inst.operands[2], mask, fType, instIdx, 2, ctx);
-      const auto c = ReadOperand(inst.operands[3], mask, fType, instIdx, 3, ctx);
+      const uint8_t firstLane = FirstMaskLane(mask);
+      uint8_t dummyLane = 0;
+      const bool aSplat = ctx.mode == Mode::Readable && count > 1 &&
+                          IsSplattedScalarOperand(inst.operands[1], mask, dummyLane);
+      const bool bSplat = ctx.mode == Mode::Readable && count > 1 &&
+                          IsSplattedScalarOperand(inst.operands[2], mask, dummyLane);
+      const bool cSplat = ctx.mode == Mode::Readable && count > 1 &&
+                          IsSplattedScalarOperand(inst.operands[3], mask, dummyLane);
+      const bool keepVec = !(aSplat && bSplat && cSplat);
+      const auto a = (keepVec && aSplat)
+                         ? ReadOperandLane(inst.operands[1], firstLane, fType, instIdx, 1, ctx)
+                         : ReadOperand(inst.operands[1], mask, fType, instIdx, 1, ctx);
+      const auto b = (keepVec && bSplat)
+                         ? ReadOperandLane(inst.operands[2], firstLane, fType, instIdx, 2, ctx)
+                         : ReadOperand(inst.operands[2], mask, fType, instIdx, 2, ctx);
+      const auto c = (keepVec && cSplat)
+                         ? ReadOperandLane(inst.operands[3], firstLane, fType, instIdx, 3, ctx)
+                         : ReadOperand(inst.operands[3], mask, fType, instIdx, 3, ctx);
       const std::string call =
           "mad(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " +
           StripTopLevelNegParens(b.code, ctx.mode) + ", " +
