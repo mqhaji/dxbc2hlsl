@@ -254,14 +254,17 @@ ValueType UnifyRegTypes(std::vector<ValueType>& regTypes) {
 
 void EmitGsStreamEmit(uint32_t streamIdx, EmitContext& ctx) {
   const std::string sn = std::to_string(streamIdx);
-  ctx.Line("{ GSOut" + sn + " _go = (GSOut" + sn + ")0;");
+  ctx.Line("{");
+  ctx.indent++;
+  ctx.Line("GSOut" + sn + " _go = (GSOut" + sn + ")0;");
   for (const auto& f : ctx.sigs.outputs) {
     if (f.stream != streamIdx || f.reg == 0xFFFFFFFFu) continue;
     const std::string lhs = "_go." + f.fieldName + (f.isArray1 ? "[0]" : "");
-    ctx.Line("  " + lhs + " = " +
+    ctx.Line(lhs + " = " +
              PackStructFieldExpr("oRaw", f.reg, f, ctx.outputRegTypes) + ";");
   }
-  ctx.Line("  stream" + sn + ".Append(_go);");
+  ctx.Line("stream" + sn + ".Append(_go);");
+  ctx.indent--;
   ctx.Line("}");
 }
 

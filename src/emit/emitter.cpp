@@ -38,12 +38,15 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
     out += "[earlydepthstencil]\n";
   }
   const std::string outStruct = OutStructName(ctx.shader.stage);
-  out += ctx.returnsStruct ? (outStruct + " main(") : "void main(";
+  const std::string sigHeader =
+      ctx.returnsStruct ? (outStruct + " main(") : "void main(";
+  out += sigHeader;
+  const std::string paramCont = ",\n" + std::string(sigHeader.size(), ' ');
   bool first = true;
   std::string copies;
   auto addParam = [&](const std::string& p, const std::string& dstGlobal,
                       const std::string& srcParam) {
-    if (!first) out += ",\n          ";
+    if (!first) out += paramCont;
     first = false;
     out += p;
     copies += "  " + dstGlobal + " = " + srcParam + ";\n";

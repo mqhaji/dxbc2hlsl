@@ -317,8 +317,9 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
             (loadCount == count &&
              swiz == std::string_view("xyzw").substr(0, count));
         if (isStatus) {
-          ctx.Line("{ uint _ts = 0u;");
+          ctx.Line("{");
           ctx.indent++;
+          ctx.Line("uint _ts = 0u;");
           std::string expr =
               name + ".Load" + LoadSuffix(loadCount) + "(" + addr.code + ", _ts)";
           if (dst.type == dxbc::OperandType::Null) {
@@ -362,14 +363,17 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
             baseSlot = addrOp.imm32[0] / 4u;
           }
           const std::string vt = VectorTypeName(ValueType::Uint32, count);
-          ctx.Line("{ " + vt + " _rv = " + val.code + ";");
+          ctx.Line("{");
+          ctx.indent++;
+          ctx.Line(vt + " _rv = " + val.code + ";");
           for (uint8_t i = 0; i < count; ++i) {
             const uint32_t sl = baseSlot + i;
             const std::string rhs = count == 1 ? "_rv" : ("_rv." + std::string(1, LaneChar(i)));
             const bool sg = SlotIsSigned(g->signedDwordSlots, sl);
-            ctx.Line("  " + name + ".f" + std::to_string(sl) + " = " +
+            ctx.Line(name + ".f" + std::to_string(sl) + " = " +
                      (sg ? ("asint(" + rhs + ")") : rhs) + ";");
           }
+          ctx.indent--;
           ctx.Line("}");
           return true;
         }
@@ -380,13 +384,16 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
                    (isSignedArr ? ("asint(" + val.code + ")") : val.code) + ";");
         } else {
           const std::string vt = VectorTypeName(ValueType::Uint32, count);
-          ctx.Line("{ " + vt + " _rv = " + val.code + "; uint _ra = " +
+          ctx.Line("{");
+          ctx.indent++;
+          ctx.Line(vt + " _rv = " + val.code + "; uint _ra = " +
                    FormatDwordIndex(addr, 0, ctx.mode) + ";");
           for (uint8_t i = 0; i < count; ++i) {
             const std::string rhs = std::string("_rv.") + LaneChar(i);
-            ctx.Line("  " + name + "[_ra + " + std::to_string(i) + "u] = " +
+            ctx.Line(name + "[_ra + " + std::to_string(i) + "u] = " +
                      (isSignedArr ? ("asint(" + rhs + ")") : rhs) + ";");
           }
+          ctx.indent--;
           ctx.Line("}");
         }
       } else {
@@ -421,8 +428,9 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         } else {
           if (const auto* s = ctx.layout.FindSrv(resOp.Reg())) elemType = s->elemTypeName;
         }
-        ctx.Line("{ uint _ts = 0u; " + elemType + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("uint _ts = 0u; " + elemType + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
         if (dst.type != dxbc::OperandType::Null && count > 0) {
           std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
           bool first = true;
@@ -501,15 +509,18 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           offOp.type == dxbc::OperandType::Immediate32) {
         const uint32_t baseSlot = offOp.imm32[0] / 4u;
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
-        ctx.Line("{ " + vt + " _sv = " + val.code + "; uint _si = " + idx.code + ";");
+        ctx.Line("{");
+        ctx.indent++;
+        ctx.Line(vt + " _sv = " + val.code + "; uint _si = " + idx.code + ";");
         for (uint8_t i = 0; i < count; ++i) {
           const uint32_t sl = baseSlot + i;
           const std::string rhs =
               count == 1 ? "_sv" : ("_sv." + std::string(1, LaneChar(i)));
           const bool sg = SlotIsSigned(*typedSlots, sl);
-          ctx.Line("  " + name + "[_si].f" + std::to_string(sl) + " = " +
+          ctx.Line(name + "[_si].f" + std::to_string(sl) + " = " +
                    (sg ? ("asint(" + rhs + ")") : rhs) + ";");
         }
+        ctx.indent--;
         ctx.Line("}");
         return true;
       }
@@ -518,12 +529,15 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
                  FormatDwordIndex(off, 0, ctx.mode) + "] = " + val.code + ";");
       } else {
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
-        ctx.Line("{ " + vt + " _sv = " + val.code + "; uint _si = " + idx.code +
+        ctx.Line("{");
+        ctx.indent++;
+        ctx.Line(vt + " _sv = " + val.code + "; uint _si = " + idx.code +
                  "; uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
         for (uint8_t i = 0; i < count; ++i) {
-          ctx.Line("  " + name + "[_si].d[_so + " + std::to_string(i) +
+          ctx.Line(name + "[_si].d[_so + " + std::to_string(i) +
                    "u] = _sv." + LaneChar(i) + ";");
         }
+        ctx.indent--;
         ctx.Line("}");
       }
       return true;
@@ -626,8 +640,9 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
       if (isCmp) call += ", " + emitArg(valIdx + 1u);
 
       if (isImm && inst.operands[0].type != dxbc::OperandType::Null) {
-        ctx.Line("{ " + argTypeName + " _ao = 0;");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line(argTypeName + " _ao = 0;");
         ctx.Line(call + ", _ao);");
         TypedExpr orig{"_ao", targetSigned ? ValueType::Sint32 : ValueType::Uint32,
                        1, true, false, {}, false};
@@ -636,7 +651,12 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         ctx.indent--;
         ctx.Line("}");
       } else if (isImm) {
-        ctx.Line("{ " + argTypeName + " _ao = 0; " + call + ", _ao); }");
+        ctx.Line("{");
+        ctx.indent++;
+        ctx.Line(argTypeName + " _ao = 0;");
+        ctx.Line(call + ", _ao);");
+        ctx.indent--;
+        ctx.Line("}");
       } else {
         ctx.Line(call + ");");
       }

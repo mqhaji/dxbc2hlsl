@@ -94,9 +94,10 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       if (dHi.type != dxbc::OperandType::Null && dLo.type != dxbc::OperandType::Null) {
         if (isSigned) ctx.needImulHi = true; else ctx.needUmulHi = true;
         const std::string vt = VectorTypeName(t, cnt);
-        ctx.Line("{ " + vt + " _ma = " + StripTopLevelNegParens(a.code, ctx.mode) +
-                 "; " + vt + " _mb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line(vt + " _ma = " + StripTopLevelNegParens(a.code, ctx.mode) +
+                 "; " + vt + " _mb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
         std::string hiExpr = isSigned ? "dxbc_imul_hi(_ma, _mb)" : "dxbc_umul_hi(_ma, _mb)";
         if (cnt > 1) {
           hiExpr = vt + "(";
@@ -135,8 +136,9 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto b = ReadOperand(inst.operands[3], m, ValueType::Uint32, instIdx, 3, ctx);
       if (dQ.type != dxbc::OperandType::Null && dR.type != dxbc::OperandType::Null) {
         const std::string vt = VectorTypeName(ValueType::Uint32, cnt);
-        ctx.Line("{ " + vt + " _da = " + a.code + "; " + vt + " _db = " + b.code + ";");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line(vt + " _da = " + a.code + "; " + vt + " _db = " + b.code + ";");
         WriteOperand(dQ, {"_da / _db", ValueType::Uint32, cnt, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
         WriteOperand(dR, {"_da % _db", ValueType::Uint32, cnt, false, false, {}, false}, instIdx, 1, false, inst.preciseMask, ctx);
         ctx.indent--;
@@ -159,9 +161,10 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto a = ReadOperand(inst.operands[2], m, ValueType::Uint32, instIdx, 2, ctx);
       const auto b = ReadOperand(inst.operands[3], m, ValueType::Uint32, instIdx, 3, ctx);
       const std::string vt = VectorTypeName(ValueType::Uint32, cnt);
-      ctx.Line("{ " + vt + " _ua = " + a.code + "; " + vt + " _ub = " + b.code + ";");
-      ctx.Line("  " + vt + " _ur = _ua " + (isAdd ? "+" : "-") + " _ub;");
+      ctx.Line("{");
       ctx.indent++;
+      ctx.Line(vt + " _ua = " + a.code + "; " + vt + " _ub = " + b.code + ";");
+      ctx.Line(vt + " _ur = _ua " + (isAdd ? "+" : "-") + " _ub;");
       if (d0.type != dxbc::OperandType::Null) {
         WriteOperand(d0, {"_ur", ValueType::Uint32, cnt, true, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       }

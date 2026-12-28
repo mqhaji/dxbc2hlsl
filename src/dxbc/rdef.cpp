@@ -21,7 +21,7 @@ uint32_t ScalarByteSize(ShaderVarType t) {
 }
 
 void ReadVarType(std::span<const uint8_t> chunk, uint32_t offset,
-                 ReflectionVarType& out, int depth) {
+                 bool isRd11, ReflectionVarType& out, int depth) {
   if (depth > 16 || offset > chunk.size() || chunk.size() - offset < 16) return;
   out.varClass = static_cast<ShaderVarClass>(ReadU16(chunk, offset));
   out.varType = static_cast<ShaderVarType>(ReadU16(chunk, offset + 2));
@@ -30,6 +30,12 @@ void ReadVarType(std::span<const uint8_t> chunk, uint32_t offset,
   out.elements = ReadU16(chunk, offset + 8);
   const uint16_t memberCount = ReadU16(chunk, offset + 10);
   const uint32_t memberOffset = ReadU32(chunk, offset + 12);
+  if (isRd11 && chunk.size() - offset >= 36) {
+    const uint32_t typeNameOff = ReadU32(chunk, offset + 32);
+    if (typeNameOff != 0 && typeNameOff < chunk.size()) {
+      out.typeName = ReadCString(chunk, typeNameOff);
+    }
+  }
   if (memberCount == 0 || memberOffset == 0 || memberOffset > chunk.size()) return;
   const size_t avail = chunk.size() - memberOffset;
   const uint32_t count = static_cast<uint32_t>(
@@ -42,7 +48,7 @@ void ReadVarType(std::span<const uint8_t> chunk, uint32_t offset,
     const uint32_t memByteOff = ReadU32(chunk, mp + 8);
     out.members[i].name = ReadCString(chunk, nameOff);
     out.members[i].offset = memByteOff;
-    ReadVarType(chunk, typeOff, out.members[i], depth + 1);
+    ReadVarType(chunk, typeOff, isRd11, out.members[i], depth + 1);
   }
 }
 
@@ -169,7 +175,7 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
           const uint32_t defValOffset = ReadU32(chunk, vp + 20);
           var.type.name = var.name;
           var.type.offset = 0;
-          ReadVarType(chunk, typeOffset, var.type, 0);
+          ReadVarType(chunk, typeOffset, isRd11, var.type, 0);
           if (defValOffset != 0 && var.size >= 4 && defValOffset <= chunk.size() &&
               var.size <= chunk.size() - defValOffset) {
             const uint32_t dwords = var.size / 4u;

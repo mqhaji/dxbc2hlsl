@@ -268,8 +268,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         if (swiz != "xyzw") call += "." + swiz;
       }
       if (isStatus) {
-        ctx.Line("{ uint _ts = 0u;");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("uint _ts = 0u;");
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
@@ -355,8 +356,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const ValueType rt =
           ReturnTypeToValueType(srv ? srv->returnType : dxbc::ReturnType::Float);
       if (isStatus) {
-        ctx.Line("{ uint _ts = 0u;");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("uint _ts = 0u;");
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
@@ -417,8 +419,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const std::string swiz = SwizzleForDst(resOp, dstMask);
       if (swiz != "xyzw") call += "." + swiz;
       if (isStatus) {
-        ctx.Line("{ uint _ts = 0u;");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("uint _ts = 0u;");
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
@@ -469,8 +472,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         if (swiz != "xyzw") call += "." + swiz;
       }
       if (isStatus) {
-        ctx.Line("{ uint _ts = 0u;");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("uint _ts = 0u;");
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
@@ -506,9 +510,10 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
           ReadOperandLane(mipOp, 0, ValueType::Uint32, instIdx, 1, ctx);
       std::string v[4] = {zero, zero, zero, zero};
 
-      ctx.Line("{ " + st + " _ri0 = " + zero + ", _ri1 = " + zero +
-               ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
+      ctx.Line("{");
       ctx.indent++;
+      ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero +
+               ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
       switch (dim) {
         case dxbc::ResourceDim::Texture1D:
           ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri3);");
@@ -593,8 +598,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         isStruct = srv && srv->isStructured;
         name = ResExpr(resOp, srv, instIdx, 1, ctx);
       }
-      ctx.Line("{ uint _bi0 = 0u, _bi1 = 0u;");
+      ctx.Line("{");
       ctx.indent++;
+      ctx.Line("uint _bi0 = 0u, _bi1 = 0u;");
       if (isStruct) {
         ctx.Line(name + ".GetDimensions(_bi0, _bi1);");
       } else {
@@ -672,8 +678,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
         const auto* srv = ctx.layout.FindSrv(srcOp.Reg());
         const std::string name = ResExpr(srcOp, srv, instIdx, 1, ctx);
         const bool isArr = srv && srv->dim == dxbc::ResourceDim::Texture2DMSArray;
-        ctx.Line("{ uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
         if (isArr) {
           ctx.Line(name + ".GetDimensions(_sw, _sh, _sa, _sc);");
         } else {
@@ -704,8 +711,9 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t instIdx,
       }
       const uint8_t dstMask = dst.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(dstMask);
-      ctx.Line("{ float2 _sp = " + call + ";");
+      ctx.Line("{");
       ctx.indent++;
+      ctx.Line("float2 _sp = " + call + ";");
       std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Float32, count) + "(");
       bool first = true;
       for (uint8_t c = 0; c < 4; ++c) {

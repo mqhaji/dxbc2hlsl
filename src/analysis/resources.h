@@ -51,6 +51,21 @@ struct NamedCBufferVar {
   uint16_t arrayLen = 0;  // 0 = scalar/vector; >0 = T name[arrayLen] (16-byte stride)
 };
 
+struct HoistedCBufferStruct {
+  std::string typeName;
+  std::vector<NamedCBufferVar> fields;
+};
+
+struct CBufferDeclItem {
+  bool isStruct = false;
+  std::string structTypeName;
+  std::string varName;
+  uint32_t startOffset = 0;
+  ValueType type = ValueType::Float32;
+  uint8_t cols = 1;
+  uint16_t arrayLen = 0;
+};
+
 struct CBufferLayout {
   uint32_t rangeId = 0;     // register slot in SM4/5, rangeId in SM5.1
   uint32_t bindSlot = 0;    // register(bN)
@@ -59,11 +74,13 @@ struct CBufferLayout {
   uint32_t upperBound = 0;
   uint32_t vec4Size = 0;
   std::string name;
+  std::string declBufferName;  // cbuffer block name (drops _cb when collision-free)
   const dxbc::ReflectionCBuffer* rdef = nullptr;
   bool useRawArray = true;  // safe fallback for stripped / heterogeneous dynamic indexing
   bool hasDynamicIndex = false;
   bool canUseNamedMembers = false;
   std::vector<NamedCBufferVar> namedVars;
+  std::vector<CBufferDeclItem> declItems;
   std::vector<uint32_t> boolOffsets;  // byte offsets of bool members (emit raw uint if read as bits)
 
   const NamedCBufferVar* FindNamedVarAt(uint32_t byteOffset,
@@ -150,6 +167,7 @@ struct IndexableTempLayout {
 
 struct ShaderLayout {
   std::vector<CBufferLayout> cbuffers;
+  std::vector<HoistedCBufferStruct> hoistedCBufferStructs;
   std::vector<SrvLayout> srvs;
   std::vector<UavLayout> uavs;
   std::vector<SamplerLayout> samplers;

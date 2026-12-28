@@ -322,7 +322,9 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
         return;
       }
       const std::string tmpName = "_w";
-      ctx.Line("{ " + VectorTypeName(rhs.type, count) + " " + tmpName + " = " +
+      ctx.Line("{");
+      ctx.indent++;
+      ctx.Line(VectorTypeName(rhs.type, count) + " " + tmpName + " = " +
                rhs.code + ";");
       uint8_t sub = 0;
       for (uint8_t c = 0; c < 4; ++c) {
@@ -337,10 +339,11 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
         const bool safeBits = (targetType == ValueType::Float32 &&
                                (rhs.type == ValueType::Uint32 ||
                                 rhs.type == ValueType::Sint32));
-        ctx.Line("  " + TempLaneExpr(dst.Reg(), b, c) + " = " +
+        ctx.Line(TempLaneExpr(dst.Reg(), b, c) + " = " +
                  Coerce(lane, targetType, ctx, safeBits).code + ";");
         ++sub;
       }
+      ctx.indent--;
       ctx.Line("}");
       return;
     }
@@ -409,7 +412,9 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
         return;
       }
       const std::string tmpName = "_ow";
-      ctx.Line("{ " + VectorTypeName(rhs.type, count) + " " + tmpName + " = " +
+      ctx.Line("{");
+      ctx.indent++;
+      ctx.Line(VectorTypeName(rhs.type, count) + " " + tmpName + " = " +
                rhs.code + ";");
       uint8_t sub = 0;
       for (uint8_t c = 0; c < 4; ++c) {
@@ -423,11 +428,12 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
           const bool safeBits = (f->type == ValueType::Float32 &&
                                  (rhs.type == ValueType::Uint32 ||
                                   rhs.type == ValueType::Sint32));
-          ctx.Line("  " + ReadSigFieldLane(*f, c, ctx.returnsStruct) + " = " +
+          ctx.Line(ReadSigFieldLane(*f, c, ctx.returnsStruct) + " = " +
                    Coerce(lane, f->type, ctx, safeBits).code + ";");
         }
         ++sub;
       }
+      ctx.indent--;
       ctx.Line("}");
       return;
     }

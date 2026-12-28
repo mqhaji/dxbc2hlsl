@@ -213,11 +213,14 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
   }
 
   // Entry point
-  outHlsl += ctx.returnsStruct ? (outStruct + " main(") : "void main(";
+  const std::string sigHeader =
+      ctx.returnsStruct ? (outStruct + " main(") : "void main(";
+  outHlsl += sigHeader;
+  const std::string paramCont = ",\n" + std::string(sigHeader.size(), ' ');
   bool first = true;
   std::string copies;
   for (const auto& f : ctx.sigs.inputs) {
-    if (!first) outHlsl += ",\n          ";
+    if (!first) outHlsl += paramCont;
     first = false;
     if (ctx.shader.stage == dxbc::ShaderStage::Pixel && !f.isPostInterpSysVal) {
       outHlsl += analysis::InterpolationQualifier(f.interp);

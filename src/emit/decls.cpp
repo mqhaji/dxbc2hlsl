@@ -286,55 +286,77 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
   for (const auto& s : ctx.layout.srvs) {
     if (!s.isStructured) continue;
     const uint32_t dwords = std::max(1u, (s.stride + 3u) / 4u);
-    out += "struct " + s.elemTypeName + " { uint d[" + std::to_string(dwords) +
-           "]; };\n";
+    out += "struct " + s.elemTypeName + " {\n  uint d[" +
+           std::to_string(dwords) + "];\n};\n";
   }
   for (const auto& u : ctx.layout.uavs) {
     if (!u.isStructured) continue;
     const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
     if (u.hasSignedAtomic) {
-      out += "struct " + u.elemTypeName + " { ";
+      out += "struct " + u.elemTypeName + " {\n";
       for (uint32_t d = 0; d < dwords; ++d) {
         const bool isInt =
             d < u.signedDwordSlots.size() && u.signedDwordSlots[d];
-        out += std::string(isInt ? "int" : "uint") + " f" + std::to_string(d) +
-               "; ";
+        out += "  " + std::string(isInt ? "int" : "uint") + " f" +
+               std::to_string(d) + ";\n";
       }
       out += "};\n";
     } else {
-      out += "struct " + u.elemTypeName + " { uint d[" + std::to_string(dwords) +
-             "]; };\n";
+      out += "struct " + u.elemTypeName + " {\n  uint d[" +
+             std::to_string(dwords) + "];\n};\n";
     }
   }
 
-  // 3. Constant buffers (named packoffset members in Mode::Readable when safe; raw float4 array otherwise)
+  // 2b. Hoisted named cbuffer structs
+  for (const auto& st : ctx.layout.hoistedCBufferStructs) {
+    out += "struct " + st.typeName + " {\n";
+    for (const auto& f : st.fields) {
+      out += "  " + VectorTypeName(f.type, f.cols) + " " + f.name;
+      if (f.arrayLen > 0) {
+        out += "[" + std::to_string(f.arrayLen) + "]";
+      }
+      out += ";\n";
+    }
+    out += "};\n\n";
+  }
+
+  // 3. Constant buffers (hoisted structs / named packoffset members in Mode::Readable; raw float4 array otherwise)
   for (const auto& cb : ctx.layout.cbuffers) {
     if (isSm51 && cb.upperBound != cb.lowerBound) {
-      out += "struct " + cb.name + "_t { float4 d[" +
-             std::to_string(cb.vec4Size) + "]; };\n";
+      out += "struct " + cb.name + "_t {\n  float4 d[" +
+             std::to_string(cb.vec4Size) + "];\n};\n";
       out += "ConstantBuffer<" + cb.name + "_t> " + cb.name +
              ArraySuffix(cb.lowerBound, cb.upperBound, true) +
              RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
                           cb.upperBound, true) +
              ";\n";
     } else if (ctx.mode == Mode::Readable && cb.canUseNamedMembers) {
-      out += "cbuffer " + cb.name + "_cb" +
+      const std::string& blkName =
+          cb.declBufferName.empty() ? cb.name : cb.declBufferName;
+      out += "cbuffer " + blkName +
              RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
                           cb.upperBound, isSm51) +
              " {\n";
-      for (const auto& nv : cb.namedVars) {
-        const uint32_t row = nv.startOffset / 16u;
-        const uint8_t comp = static_cast<uint8_t>((nv.startOffset % 16u) / 4u);
-        out += "  " + VectorTypeName(nv.type, nv.cols) + " " + nv.name;
-        if (nv.arrayLen > 0) {
-          out += "[" + std::to_string(nv.arrayLen) + "]";
+      for (const auto& item : cb.declItems) {
+        const uint32_t row = item.startOffset / 16u;
+        const uint8_t comp =
+            static_cast<uint8_t>((item.startOffset % 16u) / 4u);
+        if (item.isStruct) {
+          out += "  " + item.structTypeName + " " + item.varName +
+                 " : packoffset(c" + std::to_string(row) + ");\n";
+        } else {
+          out += "  " + VectorTypeName(item.type, item.cols) + " " +
+                 item.varName;
+          if (item.arrayLen > 0) {
+            out += "[" + std::to_string(item.arrayLen) + "]";
+          }
+          out += " : packoffset(c" + std::to_string(row);
+          if (comp > 0 || (item.arrayLen == 0 && item.cols < 4)) {
+            out.push_back('.');
+            out.push_back(LaneChar(comp));
+          }
+          out += ");\n";
         }
-        out += " : packoffset(c" + std::to_string(row);
-        if (comp > 0 || (nv.arrayLen == 0 && nv.cols < 4)) {
-          out.push_back('.');
-          out.push_back(LaneChar(comp));
-        }
-        out += ");\n";
       }
       out += "};\n";
     } else {
@@ -433,30 +455,30 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
                                 : std::max(1u, (g.stride * g.count + 3u) / 4u);
     switch (g.mode) {
       case analysis::TgsmMode::StructTypedFields:
-        out += "struct " + g.name + "_t { ";
+        out += "struct " + g.name + "_t {\n";
         for (uint32_t d = 0; d < dwords; ++d) {
           const bool isInt =
               d < g.signedDwordSlots.size() && g.signedDwordSlots[d];
-          out += std::string(isInt ? "int" : "uint") + " f" +
-                 std::to_string(d) + "; ";
+          out += "  " + std::string(isInt ? "int" : "uint") + " f" +
+                 std::to_string(d) + ";\n";
         }
         out += "};\n";
         out += "groupshared " + g.name + "_t " + g.name + "[" +
                std::to_string(g.count) + "];\n";
         break;
       case analysis::TgsmMode::StructUintArray:
-        out += "struct " + g.name + "_t { uint d[" + std::to_string(dwords) +
-               "]; };\n";
+        out += "struct " + g.name + "_t {\n  uint d[" + std::to_string(dwords) +
+               "];\n};\n";
         out += "groupshared " + g.name + "_t " + g.name + "[" +
                std::to_string(g.count) + "];\n";
         break;
       case analysis::TgsmMode::RawMixedStruct:
-        out += "struct " + g.name + "_t { ";
+        out += "struct " + g.name + "_t {\n";
         for (uint32_t d = 0; d < dwords; ++d) {
           const bool isInt =
               d < g.signedDwordSlots.size() && g.signedDwordSlots[d];
-          out += std::string(isInt ? "int" : "uint") + " f" +
-                 std::to_string(d) + "; ";
+          out += "  " + std::string(isInt ? "int" : "uint") + " f" +
+                 std::to_string(d) + ";\n";
         }
         out += "};\n";
         out += "groupshared " + g.name + "_t " + g.name + ";\n";
@@ -545,17 +567,20 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
     out += "[earlydepthstencil]\n";
   }
 
+  std::string sigHeader;
   if (ctx.returnsStruct) {
-    out += outStruct + " main(";
+    sigHeader = outStruct + " main(";
   } else if (ctx.singleReturnOutput) {
-    out += FormatSigType(ctx.sigs.outputs[0]) + " main(";
+    sigHeader = FormatSigType(ctx.sigs.outputs[0]) + " main(";
   } else {
-    out += "void main(";
+    sigHeader = "void main(";
   }
+  out += sigHeader;
+  const std::string paramCont = ",\n" + std::string(sigHeader.size(), ' ');
 
   bool firstParam = true;
   auto addParam = [&](const std::string& p) {
-    if (!firstParam) out += ",\n          ";
+    if (!firstParam) out += paramCont;
     firstParam = false;
     out += p;
   };

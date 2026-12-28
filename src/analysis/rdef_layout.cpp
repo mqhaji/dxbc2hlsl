@@ -228,12 +228,41 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
   for (const auto& g : layout.tgsm) globalNames.insert(g.name);
 
   std::unordered_set<std::string> usedMemberNames = globalNames;
+  std::unordered_set<std::string> usedStructTypeNames = globalNames;
+  for (const auto& s : layout.srvs) {
+    if (s.isStructured && !s.elemTypeName.empty()) {
+      usedStructTypeNames.insert(s.elemTypeName);
+    }
+  }
+  for (const auto& u : layout.uavs) {
+    if (u.isStructured && !u.elemTypeName.empty()) {
+      usedStructTypeNames.insert(u.elemTypeName);
+    }
+  }
+
+  auto makeStructSig = [](const std::vector<NamedCBufferVar>& fields) {
+    std::string sig;
+    for (const auto& f : fields) {
+      sig += std::to_string(static_cast<int>(f.type)) + ":" +
+             std::to_string(f.cols) + ":" + std::to_string(f.arrayLen) + ":" +
+             f.name + ";";
+    }
+    return sig;
+  };
+  std::unordered_map<std::string, std::string> hoistedSigToName;
+  std::vector<HoistedCBufferStruct> pendingStructs;
 
   for (auto& cb : layout.cbuffers) {
     if (!cb.rdef || cb.rdef->vars.empty()) continue;
     if (cb.hasDynamicIndex || cb.upperBound != cb.lowerBound) continue;
 
-    std::vector<NamedCBufferVar> candidates;
+    struct CandEntry {
+      NamedCBufferVar var;
+      size_t itemIdx = 0;
+    };
+    std::vector<CandEntry> candidates;
+    std::vector<CBufferDeclItem> declItems;
+    std::vector<size_t> itemPendingStructIdx;
     std::unordered_set<std::string> localNames;
     bool ok = true;
 
@@ -255,6 +284,143 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
         case dxbc::ShaderVarType::Bool:  out = ValueType::Uint32;  return true;
         default: return false;
       }
+    };
+
+    auto tryHoistStruct = [&](const dxbc::ReflectionVar& v) -> bool {
+      if (v.type.members.empty() || v.type.elements != 0) return false;
+      if ((v.startOffset % 16u) != 0) return false;
+      if (!IsValidHlslIdentifier(v.name) || IsReservedGeneratedName(v.name) ||
+          usedMemberNames.count(v.name) > 0 || localNames.count(v.name) > 0) {
+        return false;
+      }
+      std::vector<const dxbc::ReflectionVarType*> sorted;
+      sorted.reserve(v.type.members.size());
+      for (const auto& m : v.type.members) sorted.push_back(&m);
+      std::sort(sorted.begin(), sorted.end(),
+                [](const dxbc::ReflectionVarType* a,
+                   const dxbc::ReflectionVarType* b) {
+                  return a->offset < b->offset;
+                });
+
+      std::vector<NamedCBufferVar> fields;
+      fields.reserve(sorted.size());
+      std::unordered_set<std::string> fieldNames;
+      uint32_t curByte = 0;
+      for (const auto* m : sorted) {
+        if (!m->members.empty()) return false;
+        if (!IsValidHlslIdentifier(m->name) ||
+            fieldNames.count(m->name) > 0) {
+          return false;
+        }
+        ValueType vt = ValueType::Unknown;
+        if (!mapScalarType(m->varType, vt)) return false;
+
+        NamedCBufferVar fld;
+        fld.name = m->name;
+        fld.startOffset = m->offset;
+        fld.type = vt;
+        if (m->varClass == dxbc::ShaderVarClass::MatrixRows ||
+            m->varClass == dxbc::ShaderVarClass::MatrixColumns) {
+          const uint16_t regRows =
+              (m->varClass == dxbc::ShaderVarClass::MatrixRows) ? m->rows
+                                                                : m->cols;
+          const uint16_t vecCols =
+              (m->varClass == dxbc::ShaderVarClass::MatrixRows) ? m->cols
+                                                                : m->rows;
+          if (regRows < 1 || vecCols < 1 || vecCols > 4) return false;
+          const uint32_t totalRows =
+              m->elements > 0 ? (static_cast<uint32_t>(m->elements) * regRows)
+                              : regRows;
+          if (totalRows > 4096u) return false;
+          curByte = (curByte + 15u) & ~15u;
+          if (m->offset != curByte) return false;
+          fld.cols = static_cast<uint8_t>(vecCols);
+          fld.arrayLen = static_cast<uint16_t>(totalRows);
+          curByte += totalRows * 16u;
+        } else if (m->varClass == dxbc::ShaderVarClass::Scalar ||
+                   m->varClass == dxbc::ShaderVarClass::Vector) {
+          if (m->rows != 1 || m->cols < 1 || m->cols > 4) return false;
+          fld.cols = static_cast<uint8_t>(m->cols);
+          fld.arrayLen = m->elements;
+          if (m->elements > 0) {
+            if (m->elements > 4096u) return false;
+            curByte = (curByte + 15u) & ~15u;
+            if (m->offset != curByte) return false;
+            curByte += static_cast<uint32_t>(m->elements) * 16u;
+          } else {
+            const uint32_t sz = static_cast<uint32_t>(m->cols) * 4u;
+            if ((curByte % 16u) + sz > 16u) {
+              curByte = (curByte + 15u) & ~15u;
+            }
+            if (m->offset != curByte) return false;
+            curByte += sz;
+          }
+        } else {
+          return false;
+        }
+        fieldNames.insert(fld.name);
+        fields.push_back(std::move(fld));
+      }
+      if (fields.empty()) return false;
+
+      const std::string sig = makeStructSig(fields);
+      std::string stName;
+      size_t pendIdx = static_cast<size_t>(-1);
+      auto it = hoistedSigToName.find(sig);
+      if (it != hoistedSigToName.end()) {
+        stName = it->second;
+      } else {
+        std::string base = (!v.type.typeName.empty() &&
+                            IsValidHlslIdentifier(v.type.typeName) &&
+                            !IsReservedGeneratedName(v.type.typeName))
+                               ? v.type.typeName
+                               : (v.name + "_t");
+        stName = base;
+        int suffix = 1;
+        while (usedStructTypeNames.count(stName) > 0 ||
+               usedMemberNames.count(stName) > 0) {
+          stName = base + "_" + std::to_string(suffix++);
+        }
+        usedStructTypeNames.insert(stName);
+        hoistedSigToName[sig] = stName;
+        pendIdx = pendingStructs.size();
+        pendingStructs.push_back({stName, fields});
+      }
+
+      const size_t itemIdx = declItems.size();
+      CBufferDeclItem item;
+      item.isStruct = true;
+      item.structTypeName = stName;
+      item.varName = v.name;
+      item.startOffset = v.startOffset;
+      declItems.push_back(std::move(item));
+      itemPendingStructIdx.push_back(pendIdx);
+      localNames.insert(v.name);
+      for (const auto& f : fields) {
+        NamedCBufferVar nv;
+        nv.name = v.name + "." + f.name;
+        nv.startOffset = v.startOffset + f.startOffset;
+        nv.type = f.type;
+        nv.cols = f.cols;
+        nv.arrayLen = f.arrayLen;
+        candidates.push_back({std::move(nv), itemIdx});
+      }
+      return true;
+    };
+
+    auto pushFlat = [&](NamedCBufferVar nv) {
+      const size_t itemIdx = declItems.size();
+      CBufferDeclItem item;
+      item.isStruct = false;
+      item.varName = nv.name;
+      item.startOffset = nv.startOffset;
+      item.type = nv.type;
+      item.cols = nv.cols;
+      item.arrayLen = nv.arrayLen;
+      declItems.push_back(std::move(item));
+      itemPendingStructIdx.push_back(static_cast<size_t>(-1));
+      localNames.insert(nv.name);
+      candidates.push_back({std::move(nv), itemIdx});
     };
 
     auto flatten = [&](auto& self, const dxbc::ReflectionVarType& t,
@@ -307,8 +473,7 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
         nv.type = vt;
         nv.cols = static_cast<uint8_t>(vecCols);
         nv.arrayLen = static_cast<uint16_t>(totalRows);
-        candidates.push_back(std::move(nv));
-        localNames.insert(chosen);
+        pushFlat(std::move(nv));
         return;
       }
 
@@ -333,30 +498,36 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
       nv.type = vt;
       nv.cols = static_cast<uint8_t>(t.cols);
       nv.arrayLen = t.elements;
-      candidates.push_back(std::move(nv));
-      localNames.insert(chosen);
+      pushFlat(std::move(nv));
     };
 
     for (const auto& v : cb.rdef->vars) {
-      flatten(flatten, v.type, v.name, v.name, v.startOffset, 0);
+      if (!tryHoistStruct(v)) {
+        flatten(flatten, v.type, v.name, v.name, v.startOffset, 0);
+      }
     }
     if (candidates.empty()) continue;
 
     std::sort(candidates.begin(), candidates.end(),
-              [](const NamedCBufferVar& a, const NamedCBufferVar& b) {
-                return a.startOffset < b.startOffset;
+              [](const CandEntry& a, const CandEntry& b) {
+                return a.var.startOffset < b.var.startOffset;
               });
-    std::vector<NamedCBufferVar> nonOverlap;
+    std::vector<CandEntry> nonOverlap;
     nonOverlap.reserve(candidates.size());
+    std::vector<uint8_t> droppedItems(declItems.size(), 0);
     uint32_t lastEnd = 0;
-    for (auto& nv : candidates) {
-      if (!nonOverlap.empty() && nv.startOffset < lastEnd) continue;
+    for (auto& ce : candidates) {
+      if (!nonOverlap.empty() && ce.var.startOffset < lastEnd) {
+        droppedItems[ce.itemIdx] = 1;
+        continue;
+      }
+      const auto& nv = ce.var;
       lastEnd =
           nv.arrayLen > 0
               ? (nv.startOffset + (static_cast<uint32_t>(nv.arrayLen) - 1u) * 16u +
                  static_cast<uint32_t>(nv.cols) * 4u)
               : (nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u);
-      nonOverlap.push_back(std::move(nv));
+      nonOverlap.push_back(std::move(ce));
     }
     candidates = std::move(nonOverlap);
 
@@ -364,12 +535,12 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     auto findInCandidates = [&](uint32_t byteOff) -> bool {
       auto it = std::upper_bound(
           candidates.begin(), candidates.end(), byteOff,
-          [](uint32_t off, const NamedCBufferVar& nv) {
-            return off < nv.startOffset;
+          [](uint32_t off, const CandEntry& ce) {
+            return off < ce.var.startOffset;
           });
       if (it == candidates.begin()) return false;
       --it;
-      const auto& nv = *it;
+      const auto& nv = it->var;
       bool hit = false;
       if (nv.arrayLen == 0) {
         hit = (byteOff >= nv.startOffset &&
@@ -428,19 +599,64 @@ void AnalyzeCBufferDynamicIndexingAndNamedMembers(
     }
     if (!ok) continue;
 
+    std::vector<uint8_t> keepItem(declItems.size(), 1);
+    for (size_t i = 0; i < declItems.size(); ++i) {
+      if (droppedItems[i]) keepItem[i] = 0;
+    }
     if (candidates.size() > 128) {
-      std::vector<NamedCBufferVar> filtered;
-      filtered.reserve(candidates.size());
+      std::fill(keepItem.begin(), keepItem.end(), uint8_t{0});
       for (size_t i = 0; i < candidates.size(); ++i) {
-        if (candUsed[i]) filtered.push_back(std::move(candidates[i]));
+        if (candUsed[i] && !droppedItems[candidates[i].itemIdx]) {
+          keepItem[candidates[i].itemIdx] = 1;
+        }
       }
-      if (filtered.empty()) continue;
-      candidates = std::move(filtered);
     }
 
+    std::vector<NamedCBufferVar> finalVars;
+    finalVars.reserve(candidates.size());
+    for (auto& ce : candidates) {
+      if (keepItem[ce.itemIdx]) finalVars.push_back(std::move(ce.var));
+    }
+    std::vector<CBufferDeclItem> finalItems;
+    finalItems.reserve(declItems.size());
+    for (size_t i = 0; i < declItems.size(); ++i) {
+      if (!keepItem[i]) continue;
+      finalItems.push_back(std::move(declItems[i]));
+    }
+    if (finalVars.empty() || finalItems.empty()) continue;
+
+    std::sort(finalItems.begin(), finalItems.end(),
+              [](const CBufferDeclItem& a, const CBufferDeclItem& b) {
+                return a.startOffset < b.startOffset;
+              });
+
+    bool nameCollision = !IsValidHlslIdentifier(cb.name);
+    for (const auto& item : finalItems) {
+      if (item.varName == cb.name) nameCollision = true;
+      usedMemberNames.insert(item.varName);
+    }
+    cb.declBufferName = nameCollision ? (cb.name + "_cb") : cb.name;
     cb.canUseNamedMembers = true;
-    cb.namedVars = std::move(candidates);
-    for (const auto& nv : cb.namedVars) usedMemberNames.insert(nv.name);
+    cb.namedVars = std::move(finalVars);
+    cb.declItems = std::move(finalItems);
+  }
+
+  // Emit only hoisted structs actually referenced by kept cbuffer declItems.
+  std::unordered_set<std::string> emittedStructTypes;
+  for (const auto& cb : layout.cbuffers) {
+    if (!cb.canUseNamedMembers) continue;
+    for (const auto& item : cb.declItems) {
+      if (!item.isStruct || emittedStructTypes.count(item.structTypeName) > 0) {
+        continue;
+      }
+      for (auto& ps : pendingStructs) {
+        if (ps.typeName == item.structTypeName) {
+          emittedStructTypes.insert(ps.typeName);
+          layout.hoistedCBufferStructs.push_back(std::move(ps));
+          break;
+        }
+      }
+    }
   }
 }
 

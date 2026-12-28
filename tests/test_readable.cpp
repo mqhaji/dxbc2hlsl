@@ -176,6 +176,7 @@ void TestWave1StructMatrixCBufferAndPolish() {
   vRoot.startOffset = 0;
   vRoot.size = 80;
   vRoot.type.varClass = dxbc::ShaderVarClass::Struct;
+  vRoot.type.typeName = "FrameGlobals";
   dxbc::ReflectionVarType mMat;
   mMat.name = "mView";
   mMat.offset = 0;
@@ -346,12 +347,31 @@ void TestWave1StructMatrixCBufferAndPolish() {
   CHECK(hlsl.find("float4 main(") != std::string::npos);
   CHECK(hlsl.find(") : SV_Target0 {") != std::string::npos);
   CHECK(hlsl.find("float4 r0 = 0") != std::string::npos);
-  CHECK(hlsl.find("float4 mView[4] : packoffset(c0);") != std::string::npos);
-  CHECK(hlsl.find("mView[1].x + mGain") != std::string::npos);
+  CHECK(hlsl.find("struct FrameGlobals {") != std::string::npos);
+  CHECK(hlsl.find("cbuffer Frame : register(b0) {") != std::string::npos);
+  CHECK(hlsl.find("FrameGlobals globals : packoffset(c0);") != std::string::npos);
+  CHECK(hlsl.find("globals.mView[1].x + globals.mGain") != std::string::npos);
   CHECK(hlsl.find("r0.x = r0.x;") == std::string::npos);
-  CHECK(hlsl.find("r0.x -= mGain;") != std::string::npos);
+  CHECK(hlsl.find("r0.x -= globals.mGain;") != std::string::npos);
   CHECK(hlsl.find("saturate(r0.x)") != std::string::npos);
   CHECK(hlsl.find("} else if (") != std::string::npos);
+
+  // Verify a struct with a packing gap falls back to flattened packoffset members.
+  {
+    dxbc::ReflectionInfo gapRdef = rdef;
+    dxbc::ReflectionVarType mExtra = gapRdef.cbuffers[0].vars[0].type.members[1];
+    mExtra.name = "mExtra";
+    mExtra.offset = 96;  // gap at offset 80 breaks natural packing
+    gapRdef.cbuffers[0].vars[0].type.members.push_back(mExtra);
+    gapRdef.cbuffers[0].vars[0].size = 112;
+    gapRdef.cbuffers[0].sizeInBytes = 112;
+    const auto gapLayout = analysis::BuildShaderLayout(shader, gapRdef);
+    const auto* gcb = gapLayout.FindCBuffer(0);
+    CHECK(gcb != nullptr && gcb->canUseNamedMembers);
+    CHECK(gapLayout.hoistedCBufferStructs.empty());
+    CHECK(gcb->declItems.size() == 3 && !gcb->declItems[0].isStruct &&
+          !gcb->declItems[1].isStruct && !gcb->declItems[2].isStruct);
+  }
 }
 
 void TestWave2MadPreciseAndWhileLoop() {

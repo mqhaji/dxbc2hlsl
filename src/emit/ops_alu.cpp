@@ -461,10 +461,11 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const auto a = ReadOperand(inst.operands[3], mask, ValueType::Uint32, instIdx, 3, ctx);
       const auto b = ReadOperand(inst.operands[4], mask, ValueType::Uint32, instIdx, 4, ctx);
       const std::string vt = VectorTypeName(ValueType::Uint32, count);
-      ctx.Line("{ " + vt + " _sa = " + StripTopLevelNegParens(a.code, ctx.mode) +
-               "; " + vt + " _sb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
-      ctx.Line("  " + VectorTypeName(ValueType::Bool, count) + " _sc = " + cond.code + ";");
+      ctx.Line("{");
       ctx.indent++;
+      ctx.Line(vt + " _sa = " + StripTopLevelNegParens(a.code, ctx.mode) +
+               "; " + vt + " _sb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
+      ctx.Line(VectorTypeName(ValueType::Bool, count) + " _sc = " + cond.code + ";");
       if (d0.type != dxbc::OperandType::Null) {
         WriteOperand(d0, {"_sc ? _sb : _sa", ValueType::Uint32, count, false, false, {}, false}, instIdx, 0, false, inst.preciseMask, ctx);
       }
@@ -503,8 +504,9 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
           dst.type != dxbc::OperandType::Null &&
           ctx.PhaseTypes().MadNeedsPrecise(instIdx)) {
         const std::string vt = VectorTypeName(fType, count);
-        ctx.Line("{ precise " + vt + " _m = " + call + ";");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line("precise " + vt + " _m = " + call + ";");
         WriteOperand(dst, {"_m", fType, count, true, false, {}, false},
                      instIdx, 0, inst.saturate, inst.preciseMask, ctx);
         ctx.indent--;
@@ -552,8 +554,9 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t instIdx,
       const std::string xCode = StripTopLevelNegParens(x.code, ctx.mode);
       if (d0.type != dxbc::OperandType::Null && d1.type != dxbc::OperandType::Null) {
         const std::string vt = VectorTypeName(ValueType::Float32, cnt);
-        ctx.Line("{ " + vt + " _sc_s, _sc_c; sincos(" + xCode + ", _sc_s, _sc_c);");
+        ctx.Line("{");
         ctx.indent++;
+        ctx.Line(vt + " _sc_s, _sc_c; sincos(" + xCode + ", _sc_s, _sc_c);");
         WriteOperand(d0, {"_sc_s", ValueType::Float32, cnt, true, false, {}, false}, instIdx, 0, inst.saturate, inst.preciseMask, ctx);
         WriteOperand(d1, {"_sc_c", ValueType::Float32, cnt, true, false, {}, false}, instIdx, 1, inst.saturate, inst.preciseMask, ctx);
         ctx.indent--;
