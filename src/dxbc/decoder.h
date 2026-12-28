@@ -25,7 +25,7 @@ struct Operand {
   OperandType type = OperandType::Null;
   uint8_t numComponents = 0;  // 0, 1, or 4
   OperandSelectionMode selMode = OperandSelectionMode::Mask;
-  uint8_t writeMask = 0;      // 4-bit mask for Mask mode
+  uint8_t writeMask = 0;  // 4-bit mask for Mask mode
   uint8_t swizzle[4] = {0, 1, 2, 3};
   OperandModifier modifier = OperandModifier::None;
   MinPrecision minPrecision = MinPrecision::Default;

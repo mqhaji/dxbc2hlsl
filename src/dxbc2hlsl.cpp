@@ -15,11 +15,11 @@
 
 namespace dxbc2hlsl {
 
-Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
+Result Decompile(std::span<const uint8_t> dxbc_bytes, const Options& options) {
   Result result;
 
   dxbc::Container container;
-  if (!dxbc::ParseContainer(dxbcBytes, container, result.error)) {
+  if (!dxbc::ParseContainer(dxbc_bytes, container, result.error)) {
     return result;
   }
 
@@ -31,9 +31,9 @@ Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
 
   dxbc::ReflectionInfo rdef;
   if (!container.rdef.empty()) {
-    std::string rdefErr;
-    if (!dxbc::ParseRdef(container.rdef, rdef, rdefErr)) {
-      result.warnings.push_back("RDEF parse warning: " + rdefErr);
+    std::string rdef_err;
+    if (!dxbc::ParseRdef(container.rdef, rdef, rdef_err)) {
+      result.warnings.push_back("RDEF parse warning: " + rdef_err);
       rdef = {};
     }
   }
@@ -57,16 +57,16 @@ Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
 
   dxbc::IfceInfo ifce;
   if (!container.ifce.empty()) {
-    std::string ifceErr;
-    if (!dxbc::ParseIfce(container.ifce, ifce, ifceErr)) {
-      result.warnings.push_back("IFCE parse warning: " + ifceErr);
+    std::string ifce_err;
+    if (!dxbc::ParseIfce(container.ifce, ifce, ifce_err)) {
+      result.warnings.push_back("IFCE parse warning: " + ifce_err);
       ifce = {};
     }
   }
 
-  dxbc::DebugInfo debugInfo;
+  dxbc::DebugInfo debug_info;
   if (options.emitDebugNames && !container.spdb.empty()) {
-    dxbc::ParseDebugInfo(container.spdb, container.spdbFourCC, debugInfo);
+    dxbc::ParseDebugInfo(container.spdb, container.spdbFourCC, debug_info);
   }
 
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
@@ -74,7 +74,7 @@ Result Decompile(std::span<const uint8_t> dxbcBytes, const Options& options) {
       shader, isgn, osgn, pcsg, options.mode, &layout);
   const auto types = analysis::AnalyzeTypes(shader, layout, sigs, options.mode);
 
-  if (!emit::EmitHlsl(shader, layout, sigs, types, ifce, debugInfo, options,
+  if (!emit::EmitHlsl(shader, layout, sigs, types, ifce, debug_info, options,
                       result.hlsl, result.error)) {
     return result;
   }
@@ -87,13 +87,13 @@ namespace {
 
 std::string StageToShortName(dxbc::ShaderStage stage) {
   switch (stage) {
-    case dxbc::ShaderStage::Pixel: return "ps";
-    case dxbc::ShaderStage::Vertex: return "vs";
+    case dxbc::ShaderStage::Pixel:    return "ps";
+    case dxbc::ShaderStage::Vertex:   return "vs";
     case dxbc::ShaderStage::Geometry: return "gs";
-    case dxbc::ShaderStage::Hull: return "hs";
-    case dxbc::ShaderStage::Domain: return "ds";
-    case dxbc::ShaderStage::Compute: return "cs";
-    default: return "unknown";
+    case dxbc::ShaderStage::Hull:     return "hs";
+    case dxbc::ShaderStage::Domain:   return "ds";
+    case dxbc::ShaderStage::Compute:  return "cs";
+    default:                          return "unknown";
   }
 }
 
@@ -101,17 +101,17 @@ std::string SrvKindString(const analysis::SrvLayout& s) {
   if (s.isRaw) return "ByteAddressBuffer";
   if (s.isStructured) return "StructuredBuffer";
   switch (s.dim) {
-    case dxbc::ResourceDim::Buffer: return "Buffer";
-    case dxbc::ResourceDim::Texture1D: return "Texture1D";
-    case dxbc::ResourceDim::Texture1DArray: return "Texture1DArray";
-    case dxbc::ResourceDim::Texture2D: return "Texture2D";
-    case dxbc::ResourceDim::Texture2DArray: return "Texture2DArray";
-    case dxbc::ResourceDim::Texture2DMS: return "Texture2DMS";
+    case dxbc::ResourceDim::Buffer:           return "Buffer";
+    case dxbc::ResourceDim::Texture1D:        return "Texture1D";
+    case dxbc::ResourceDim::Texture1DArray:   return "Texture1DArray";
+    case dxbc::ResourceDim::Texture2D:        return "Texture2D";
+    case dxbc::ResourceDim::Texture2DArray:   return "Texture2DArray";
+    case dxbc::ResourceDim::Texture2DMS:      return "Texture2DMS";
     case dxbc::ResourceDim::Texture2DMSArray: return "Texture2DMSArray";
-    case dxbc::ResourceDim::Texture3D: return "Texture3D";
-    case dxbc::ResourceDim::TextureCube: return "TextureCube";
+    case dxbc::ResourceDim::Texture3D:        return "Texture3D";
+    case dxbc::ResourceDim::TextureCube:      return "TextureCube";
     case dxbc::ResourceDim::TextureCubeArray: return "TextureCubeArray";
-    default: return "Texture";
+    default:                                  return "Texture";
   }
 }
 
@@ -120,43 +120,42 @@ std::string UavKindString(const analysis::UavLayout& u) {
   if (u.isRaw) return p + "ByteAddressBuffer";
   if (u.isStructured) return p + "StructuredBuffer";
   switch (u.dim) {
-    case dxbc::ResourceDim::Buffer: return p + "Buffer";
-    case dxbc::ResourceDim::Texture1D: return p + "Texture1D";
+    case dxbc::ResourceDim::Buffer:         return p + "Buffer";
+    case dxbc::ResourceDim::Texture1D:      return p + "Texture1D";
     case dxbc::ResourceDim::Texture1DArray: return p + "Texture1DArray";
-    case dxbc::ResourceDim::Texture2D: return p + "Texture2D";
+    case dxbc::ResourceDim::Texture2D:      return p + "Texture2D";
     case dxbc::ResourceDim::Texture2DArray: return p + "Texture2DArray";
-    case dxbc::ResourceDim::Texture3D: return p + "Texture3D";
-    default: return p + "Texture";
+    case dxbc::ResourceDim::Texture3D:      return p + "Texture3D";
+    default:                                return p + "Texture";
   }
 }
 
 }  // namespace
 
 std::vector<DebugSourceFile> ExtractDebugSources(
-    std::span<const uint8_t> dxbcBytes) {
+    std::span<const uint8_t> dxbc_bytes) {
   std::vector<DebugSourceFile> result;
   dxbc::Container container;
   std::string err;
-  if (!dxbc::ParseContainer(dxbcBytes, container, err) ||
-      container.spdb.empty()) {
+  if (!dxbc::ParseContainer(dxbc_bytes, container, err) || container.spdb.empty()) {
     return result;
   }
-  std::vector<dxbc::DebugSourceChunkFile> rawFiles;
+  std::vector<dxbc::DebugSourceChunkFile> raw_files;
   if (!dxbc::ExtractSdbgSources(container.spdb, container.spdbFourCC,
-                                rawFiles)) {
+                                raw_files)) {
     return result;
   }
-  result.reserve(rawFiles.size());
-  for (auto& f : rawFiles) {
+  result.reserve(raw_files.size());
+  for (auto& f : raw_files) {
     result.push_back({std::move(f.filename), std::move(f.content)});
   }
   return result;
 }
 
-InspectInfo Inspect(std::span<const uint8_t> dxbcBytes) {
+InspectInfo Inspect(std::span<const uint8_t> dxbc_bytes) {
   InspectInfo info;
   dxbc::Container container;
-  if (!dxbc::ParseContainer(dxbcBytes, container, info.error)) {
+  if (!dxbc::ParseContainer(dxbc_bytes, container, info.error)) {
     return info;
   }
   dxbc::DecodedShader shader;
@@ -172,8 +171,8 @@ InspectInfo Inspect(std::span<const uint8_t> dxbcBytes) {
 
   dxbc::ReflectionInfo rdef;
   if (!container.rdef.empty()) {
-    std::string rdefErr;
-    if (dxbc::ParseRdef(container.rdef, rdef, rdefErr)) {
+    std::string rdef_err;
+    if (dxbc::ParseRdef(container.rdef, rdef, rdef_err)) {
       info.hasRdef = rdef.valid;
     }
   }
@@ -200,22 +199,22 @@ InspectInfo Inspect(std::span<const uint8_t> dxbcBytes) {
       info.entryPoint = std::move(dbg.entryPoint);
       info.compilerInfo = std::move(dbg.compilerInfo);
     }
-    std::vector<dxbc::DebugSourceChunkFile> rawFiles;
+    std::vector<dxbc::DebugSourceChunkFile> raw_files;
     if (dxbc::ExtractSdbgSources(container.spdb, container.spdbFourCC,
-                                 rawFiles)) {
-      info.debugSourceFileCount = static_cast<uint32_t>(rawFiles.size());
+                                 raw_files)) {
+      info.debugSourceFileCount = static_cast<uint32_t>(raw_files.size());
     }
   }
 
-  auto formatSem = [](const dxbc::SignatureElement& e) {
+  auto format_sem = [](const dxbc::SignatureElement& e) {
     return e.semanticIndex > 0
                ? (e.semanticName + std::to_string(e.semanticIndex))
                : e.semanticName;
   };
   info.inputCount = static_cast<uint32_t>(isgn.size());
-  for (const auto& e : isgn) info.inputSemantics.push_back(formatSem(e));
+  for (const auto& e : isgn) info.inputSemantics.push_back(format_sem(e));
   info.outputCount = static_cast<uint32_t>(osgn.size());
-  for (const auto& e : osgn) info.outputSemantics.push_back(formatSem(e));
+  for (const auto& e : osgn) info.outputSemantics.push_back(format_sem(e));
 
   const auto layout = analysis::BuildShaderLayout(shader, rdef);
   info.cbufferCount = static_cast<uint32_t>(layout.cbuffers.size());

@@ -7,20 +7,20 @@ namespace dxbc2hlsl::emit {
 
 namespace {
 
-std::string UavName(const dxbc::Operand& op, uint32_t instIdx, uint32_t opIdx,
+std::string UavName(const dxbc::Operand& op, uint32_t inst_idx, uint32_t op_idx,
                     EmitContext& ctx) {
   if (const auto* u = ctx.layout.FindUav(op.Reg())) {
     return FormatResourceAccess(u->name, op, u->bindSlot, u->upperBound,
-                                instIdx, opIdx, ctx);
+                                inst_idx, op_idx, ctx);
   }
   return "u" + std::to_string(op.Reg());
 }
 
-std::string SrvName(const dxbc::Operand& op, uint32_t instIdx, uint32_t opIdx,
+std::string SrvName(const dxbc::Operand& op, uint32_t inst_idx, uint32_t op_idx,
                     EmitContext& ctx) {
   if (const auto* s = ctx.layout.FindSrv(op.Reg())) {
     return FormatResourceAccess(s->name, op, s->bindSlot, s->upperBound,
-                                instIdx, opIdx, ctx);
+                                inst_idx, op_idx, ctx);
   }
   return "t" + std::to_string(op.Reg());
 }
@@ -30,27 +30,26 @@ std::string TgsmName(const dxbc::Operand& op, EmitContext& ctx) {
   return "g" + std::to_string(op.Reg());
 }
 
-std::string ResOrUavName(const dxbc::Operand& op, uint32_t instIdx,
-                         uint32_t opIdx, EmitContext& ctx) {
+std::string ResOrUavName(const dxbc::Operand& op, uint32_t inst_idx,
+                         uint32_t op_idx, EmitContext& ctx) {
   if (op.type == dxbc::OperandType::ThreadGroupSharedMemory) {
     return TgsmName(op, ctx);
   }
   if (op.type == dxbc::OperandType::UnorderedAccessView) {
-    return UavName(op, instIdx, opIdx, ctx);
+    return UavName(op, inst_idx, op_idx, ctx);
   }
-  return SrvName(op, instIdx, opIdx, ctx);
+  return SrvName(op, inst_idx, op_idx, ctx);
 }
 
-std::string FormatDwordIndex(const TypedExpr& byteOff, uint32_t laneOff,
+std::string FormatDwordIndex(const TypedExpr& byte_off, uint32_t lane_off,
                              Mode mode) {
-  if (mode == Mode::Readable && byteOff.isImmediate && byteOff.lanes == 1 &&
-      (byteOff.immBits[0] % 4u) == 0u) {
-    return std::to_string((byteOff.immBits[0] >> 2) + laneOff) + "u";
+  if (mode == Mode::Readable && byte_off.isImmediate && byte_off.lanes == 1 && (byte_off.immBits[0] % 4u) == 0u) {
+    return std::to_string((byte_off.immBits[0] >> 2) + lane_off) + "u";
   }
   const std::string base =
-      byteOff.isAtomic ? (byteOff.code + " >> 2") : ("(" + byteOff.code + ") >> 2");
-  if (laneOff == 0u) return base;
-  return "(" + base + ") + " + std::to_string(laneOff) + "u";
+      byte_off.isAtomic ? (byte_off.code + " >> 2") : ("(" + byte_off.code + ") >> 2");
+  if (lane_off == 0u) return base;
+  return "(" + base + ") + " + std::to_string(lane_off) + "u";
 }
 
 std::string LoadSuffix(uint8_t count) {
@@ -61,8 +60,8 @@ bool SlotIsSigned(const std::vector<bool>& slots, uint32_t slot) {
   return slot < slots.size() && slots[slot];
 }
 
-std::string UavCoordExpr(const dxbc::Operand& addrOp, uint32_t instIdx,
-                         uint32_t opIdx, const analysis::UavLayout* uav,
+std::string UavCoordExpr(const dxbc::Operand& addr_op, uint32_t inst_idx,
+                         uint32_t op_idx, const analysis::UavLayout* uav,
                          EmitContext& ctx) {
   uint8_t lanes = 2;
   if (uav) {
@@ -86,31 +85,31 @@ std::string UavCoordExpr(const dxbc::Operand& addrOp, uint32_t instIdx,
   }
   const uint8_t mask = static_cast<uint8_t>((1u << lanes) - 1u);
   const auto expr =
-      ReadOperand(addrOp, mask, ValueType::Uint32, instIdx, opIdx, ctx);
+      ReadOperand(addr_op, mask, ValueType::Uint32, inst_idx, op_idx, ctx);
   return StripTopLevelNegParens(ForceVectorCode(expr, lanes), ctx.mode);
 }
 
 bool IsTypedFieldStruct(const dxbc::Operand& op, EmitContext& ctx,
-                        const std::vector<bool>*& outSlots,
-                        bool& outRawMixed) {
-  outSlots = nullptr;
-  outRawMixed = false;
+                        const std::vector<bool>*& out_slots,
+                        bool& out_raw_mixed) {
+  out_slots = nullptr;
+  out_raw_mixed = false;
   if (op.type == dxbc::OperandType::UnorderedAccessView) {
     if (const auto* u = ctx.layout.FindUav(op.Reg())) {
       if (u->isStructured && u->hasSignedAtomic) {
-        outSlots = &u->signedDwordSlots;
+        out_slots = &u->signedDwordSlots;
         return true;
       }
     }
   } else if (op.type == dxbc::OperandType::ThreadGroupSharedMemory) {
     if (const auto* g = ctx.layout.FindTgsm(op.Reg())) {
       if (g->mode == analysis::TgsmMode::StructTypedFields) {
-        outSlots = &g->signedDwordSlots;
+        out_slots = &g->signedDwordSlots;
         return true;
       }
       if (g->mode == analysis::TgsmMode::RawMixedStruct) {
-        outSlots = &g->signedDwordSlots;
-        outRawMixed = true;
+        out_slots = &g->signedDwordSlots;
+        out_raw_mixed = true;
         return true;
       }
     }
@@ -118,82 +117,81 @@ bool IsTypedFieldStruct(const dxbc::Operand& op, EmitContext& ctx,
   return false;
 }
 
-std::string FormatAtomicTarget(const dxbc::Operand& dstOp,
-                               const dxbc::Operand& addrOp, uint32_t instIdx,
-                               uint32_t resOpIdx, uint32_t addrOpIdx,
-                               EmitContext& ctx, bool& outIsSignedTarget,
-                               bool& outIsRawUav) {
-  outIsSignedTarget = false;
-  outIsRawUav = false;
-  const std::string name = ResOrUavName(dstOp, instIdx, resOpIdx, ctx);
+std::string FormatAtomicTarget(const dxbc::Operand& dst_op,
+                               const dxbc::Operand& addr_op, uint32_t inst_idx,
+                               uint32_t res_op_idx, uint32_t addr_op_idx,
+                               EmitContext& ctx, bool& out_is_signed_target,
+                               bool& out_is_raw_uav) {
+  out_is_signed_target = false;
+  out_is_raw_uav = false;
+  const std::string name = ResOrUavName(dst_op, inst_idx, res_op_idx, ctx);
 
-  if (dstOp.type == dxbc::OperandType::ThreadGroupSharedMemory) {
-    const auto* g = ctx.layout.FindTgsm(dstOp.Reg());
+  if (dst_op.type == dxbc::OperandType::ThreadGroupSharedMemory) {
+    const auto* g = ctx.layout.FindTgsm(dst_op.Reg());
     if (!g) return name + "[0]";
     if (g->mode == analysis::TgsmMode::StructTypedFields) {
       const auto idx =
-          ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrOpIdx, ctx);
-      uint32_t byteOff = 0;
-      ctx.layout.TryGetConstAddrOffset(ctx.phaseIdx, instIdx, addrOpIdx, 1, byteOff);
-      const uint32_t slot = byteOff / 4u;
-      outIsSignedTarget = SlotIsSigned(g->signedDwordSlots, slot);
+          ReadOperandLane(addr_op, 0, ValueType::Uint32, inst_idx, addr_op_idx, ctx);
+      uint32_t byte_off = 0;
+      ctx.layout.TryGetConstAddrOffset(ctx.phaseIdx, inst_idx, addr_op_idx, 1, byte_off);
+      const uint32_t slot = byte_off / 4u;
+      out_is_signed_target = SlotIsSigned(g->signedDwordSlots, slot);
       return name + "[" + idx.code + "].f" + std::to_string(slot);
     }
     if (g->mode == analysis::TgsmMode::StructUintArray) {
       const auto idx =
-          ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrOpIdx, ctx);
+          ReadOperandLane(addr_op, 0, ValueType::Uint32, inst_idx, addr_op_idx, ctx);
       const auto off =
-          ReadOperandLane(addrOp, 1, ValueType::Uint32, instIdx, addrOpIdx, ctx);
+          ReadOperandLane(addr_op, 1, ValueType::Uint32, inst_idx, addr_op_idx, ctx);
       return name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "]";
     }
     if (g->mode == analysis::TgsmMode::RawMixedStruct) {
-      uint32_t byteOff = 0;
-      ctx.layout.TryGetConstAddrOffset(ctx.phaseIdx, instIdx, addrOpIdx, 0, byteOff);
-      const uint32_t slot = byteOff / 4u;
-      outIsSignedTarget = SlotIsSigned(g->signedDwordSlots, slot);
+      uint32_t byte_off = 0;
+      ctx.layout.TryGetConstAddrOffset(ctx.phaseIdx, inst_idx, addr_op_idx, 0, byte_off);
+      const uint32_t slot = byte_off / 4u;
+      out_is_signed_target = SlotIsSigned(g->signedDwordSlots, slot);
       return name + ".f" + std::to_string(slot);
     }
     if (g->mode == analysis::TgsmMode::RawSintArray) {
-      outIsSignedTarget = true;
+      out_is_signed_target = true;
     }
     const auto addr =
-        ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrOpIdx, ctx);
+        ReadOperandLane(addr_op, 0, ValueType::Uint32, inst_idx, addr_op_idx, ctx);
     return name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "]";
   }
 
-  if (const auto* uav = ctx.layout.FindUav(dstOp.Reg())) {
+  if (const auto* uav = ctx.layout.FindUav(dst_op.Reg())) {
     if (uav->isRaw) {
-      outIsRawUav = true;
+      out_is_raw_uav = true;
       return name;
     }
     if (uav->isStructured) {
       const auto idx =
-          ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrOpIdx, ctx);
+          ReadOperandLane(addr_op, 0, ValueType::Uint32, inst_idx, addr_op_idx, ctx);
       if (uav->hasSignedAtomic) {
-        uint32_t byteOff = 0;
-        ctx.layout.TryGetConstAddrOffset(ctx.phaseIdx, instIdx, addrOpIdx, 1, byteOff);
-        const uint32_t slot = byteOff / 4u;
-        outIsSignedTarget = SlotIsSigned(uav->signedDwordSlots, slot);
+        uint32_t byte_off = 0;
+        ctx.layout.TryGetConstAddrOffset(ctx.phaseIdx, inst_idx, addr_op_idx, 1, byte_off);
+        const uint32_t slot = byte_off / 4u;
+        out_is_signed_target = SlotIsSigned(uav->signedDwordSlots, slot);
         return name + "[" + idx.code + "].f" + std::to_string(slot);
       }
       const auto off =
-          ReadOperandLane(addrOp, 1, ValueType::Uint32, instIdx, addrOpIdx, ctx);
+          ReadOperandLane(addr_op, 1, ValueType::Uint32, inst_idx, addr_op_idx, ctx);
       return name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "]";
     }
-    outIsSignedTarget = (uav->hasSignedAtomic ||
-                         uav->returnType == dxbc::ReturnType::Sint);
-    return name + "[" + UavCoordExpr(addrOp, instIdx, addrOpIdx, uav, ctx) + "]";
+    out_is_signed_target = (uav->hasSignedAtomic || uav->returnType == dxbc::ReturnType::Sint);
+    return name + "[" + UavCoordExpr(addr_op, inst_idx, addr_op_idx, uav, ctx) + "]";
   }
   return name + "[0]";
 }
 
-void GetAtomicInfo(dxbc::Opcode op, const char*& fn, bool& isSigned,
-                   bool& isImm, bool& isCmp, bool& isExch) {
+void GetAtomicInfo(dxbc::Opcode op, const char*& fn, bool& is_signed,
+                   bool& is_imm, bool& is_cmp, bool& is_exch) {
   using Op = dxbc::Opcode;
-  isSigned = false;
-  isImm = false;
-  isCmp = false;
-  isExch = false;
+  is_signed = false;
+  is_imm = false;
+  is_cmp = false;
+  is_exch = false;
   fn = "InterlockedAdd";
   switch (op) {
     case Op::AtomicIAdd: fn = "InterlockedAdd"; break;
@@ -202,26 +200,69 @@ void GetAtomicInfo(dxbc::Opcode op, const char*& fn, bool& isSigned,
     case Op::AtomicXor:  fn = "InterlockedXor"; break;
     case Op::AtomicUMax: fn = "InterlockedMax"; break;
     case Op::AtomicUMin: fn = "InterlockedMin"; break;
-    case Op::AtomicIMax: fn = "InterlockedMax"; isSigned = true; break;
-    case Op::AtomicIMin: fn = "InterlockedMin"; isSigned = true; break;
-    case Op::AtomicCmpStore: fn = "InterlockedCompareStore"; isCmp = true; break;
-    case Op::ImmAtomicIAdd: fn = "InterlockedAdd"; isImm = true; break;
-    case Op::ImmAtomicAnd:  fn = "InterlockedAnd"; isImm = true; break;
-    case Op::ImmAtomicOr:   fn = "InterlockedOr"; isImm = true; break;
-    case Op::ImmAtomicXor:  fn = "InterlockedXor"; isImm = true; break;
-    case Op::ImmAtomicExch: fn = "InterlockedExchange"; isImm = true; isExch = true; break;
-    case Op::ImmAtomicCmpExch: fn = "InterlockedCompareExchange"; isImm = true; isCmp = true; break;
-    case Op::ImmAtomicUMax: fn = "InterlockedMax"; isImm = true; break;
-    case Op::ImmAtomicUMin: fn = "InterlockedMin"; isImm = true; break;
-    case Op::ImmAtomicIMax: fn = "InterlockedMax"; isImm = true; isSigned = true; break;
-    case Op::ImmAtomicIMin: fn = "InterlockedMin"; isImm = true; isSigned = true; break;
+    case Op::AtomicIMax:
+      fn = "InterlockedMax";
+      is_signed = true;
+      break;
+    case Op::AtomicIMin:
+      fn = "InterlockedMin";
+      is_signed = true;
+      break;
+    case Op::AtomicCmpStore:
+      fn = "InterlockedCompareStore";
+      is_cmp = true;
+      break;
+    case Op::ImmAtomicIAdd:
+      fn = "InterlockedAdd";
+      is_imm = true;
+      break;
+    case Op::ImmAtomicAnd:
+      fn = "InterlockedAnd";
+      is_imm = true;
+      break;
+    case Op::ImmAtomicOr:
+      fn = "InterlockedOr";
+      is_imm = true;
+      break;
+    case Op::ImmAtomicXor:
+      fn = "InterlockedXor";
+      is_imm = true;
+      break;
+    case Op::ImmAtomicExch:
+      fn = "InterlockedExchange";
+      is_imm = true;
+      is_exch = true;
+      break;
+    case Op::ImmAtomicCmpExch:
+      fn = "InterlockedCompareExchange";
+      is_imm = true;
+      is_cmp = true;
+      break;
+    case Op::ImmAtomicUMax:
+      fn = "InterlockedMax";
+      is_imm = true;
+      break;
+    case Op::ImmAtomicUMin:
+      fn = "InterlockedMin";
+      is_imm = true;
+      break;
+    case Op::ImmAtomicIMax:
+      fn = "InterlockedMax";
+      is_imm = true;
+      is_signed = true;
+      break;
+    case Op::ImmAtomicIMin:
+      fn = "InterlockedMin";
+      is_imm = true;
+      is_signed = true;
+      break;
     default: break;
   }
 }
 
 }  // namespace
 
-bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
+bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                  EmitContext& ctx) {
   using Op = dxbc::Opcode;
 
@@ -249,24 +290,24 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
 
     case Op::LdRaw:
     case Op::LdRawS: {
-      const bool isStatus = (inst.opcode == Op::LdRawS);
-      const uint32_t shift = isStatus ? 1u : 0u;
+      const bool is_status = (inst.opcode == Op::LdRawS);
+      const uint32_t shift = is_status ? 1u : 0u;
       const auto& dst = inst.operands[0];
-      const uint32_t addrIdx = 1u + shift;
-      const uint32_t resIdx = 2u + shift;
-      const auto& addrOp = inst.operands[addrIdx];
-      const auto& resOp = inst.operands[resIdx];
+      const uint32_t addr_idx = 1u + shift;
+      const uint32_t res_idx = 2u + shift;
+      const auto& addr_op = inst.operands[addr_idx];
+      const auto& res_op = inst.operands[res_idx];
       const uint8_t mask = dst.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(mask);
       const auto addr =
-          ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, addrIdx, ctx);
-      const std::string name = ResOrUavName(resOp, instIdx, resIdx, ctx);
-      if (resOp.type == dxbc::OperandType::ThreadGroupSharedMemory) {
-        const auto* g = ctx.layout.FindTgsm(resOp.Reg());
+          ReadOperandLane(addr_op, 0, ValueType::Uint32, inst_idx, addr_idx, ctx);
+      const std::string name = ResOrUavName(res_op, inst_idx, res_idx, ctx);
+      if (res_op.type == dxbc::OperandType::ThreadGroupSharedMemory) {
+        const auto* g = ctx.layout.FindTgsm(res_op.Reg());
         if (g && g->mode == analysis::TgsmMode::RawMixedStruct) {
-          uint32_t baseSlot = 0;
-          if (addrOp.type == dxbc::OperandType::Immediate32) {
-            baseSlot = addrOp.imm32[0] / 4u;
+          uint32_t base_slot = 0;
+          if (addr_op.type == dxbc::OperandType::Immediate32) {
+            base_slot = addr_op.imm32[0] / 4u;
           }
           std::string expr =
               count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
@@ -275,16 +316,16 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
             if ((mask & (1u << c)) == 0) continue;
             if (!first) expr += ", ";
             first = false;
-            const uint32_t sl = baseSlot + resOp.SourceLane(c);
+            const uint32_t sl = base_slot + res_op.SourceLane(c);
             const std::string f = name + ".f" + std::to_string(sl);
             expr += SlotIsSigned(g->signedDwordSlots, sl) ? ("asuint(" + f + ")") : f;
           }
           if (count > 1) expr.push_back(')');
           WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                       instIdx, 0, false, inst.preciseMask, ctx);
+                       inst_idx, 0, false, inst.preciseMask, ctx);
           return true;
         }
-        const bool isSignedArr =
+        const bool is_signed_arr =
             (g && g->mode == analysis::TgsmMode::RawSintArray);
         std::string expr =
             count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
@@ -293,95 +334,91 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const uint32_t laneOff = resOp.SourceLane(c);
+          const uint32_t lane_off = res_op.SourceLane(c);
           std::string e =
-              name + "[" + FormatDwordIndex(addr, laneOff, ctx.mode) + "]";
-          expr += isSignedArr ? ("asuint(" + e + ")") : e;
+              name + "[" + FormatDwordIndex(addr, lane_off, ctx.mode) + "]";
+          expr += is_signed_arr ? ("asuint(" + e + ")") : e;
         }
         if (count > 1) expr.push_back(')');
         WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                     instIdx, 0, false, inst.preciseMask, ctx);
+                     inst_idx, 0, false, inst.preciseMask, ctx);
       } else {
-        uint8_t maxLane = 0;
+        uint8_t max_lane = 0;
         std::string swiz;
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
-          const uint8_t sl = resOp.SourceLane(c);
-          if (sl > maxLane) maxLane = sl;
+          const uint8_t sl = res_op.SourceLane(c);
+          if (sl > max_lane) max_lane = sl;
           swiz.push_back(LaneChar(sl));
         }
-        const uint8_t loadCount =
-            count > 0 ? static_cast<uint8_t>(maxLane + 1u) : 1u;
-        const bool isIdentity =
-            (count == 0) ||
-            (loadCount == count &&
-             swiz == std::string_view("xyzw").substr(0, count));
-        if (isStatus) {
+        const uint8_t load_count =
+            count > 0 ? static_cast<uint8_t>(max_lane + 1u) : 1u;
+        const bool is_identity =
+            (count == 0) || (load_count == count && swiz == std::string_view("xyzw").substr(0, count));
+        if (is_status) {
           ctx.Line("{");
           ctx.indent++;
           ctx.Line("uint _ts = 0u;");
           std::string expr =
-              name + ".Load" + LoadSuffix(loadCount) + "(" + addr.code + ", _ts)";
+              name + ".Load" + LoadSuffix(load_count) + "(" + addr.code + ", _ts)";
           if (dst.type == dxbc::OperandType::Null) {
             ctx.Line(expr + ";");
           } else {
-            if (!isIdentity) expr += "." + swiz;
+            if (!is_identity) expr += "." + swiz;
             WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                         instIdx, 0, false, inst.preciseMask, ctx);
+                         inst_idx, 0, false, inst.preciseMask, ctx);
           }
           WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
-                       instIdx, 1, false, inst.preciseMask, ctx);
+                       inst_idx, 1, false, inst.preciseMask, ctx);
           ctx.indent--;
           ctx.Line("}");
         } else {
           std::string expr =
-              name + ".Load" + LoadSuffix(loadCount) + "(" + addr.code + ")";
-          if (!isIdentity) expr += "." + swiz;
+              name + ".Load" + LoadSuffix(load_count) + "(" + addr.code + ")";
+          if (!is_identity) expr += "." + swiz;
           WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                       instIdx, 0, false, inst.preciseMask, ctx);
+                       inst_idx, 0, false, inst.preciseMask, ctx);
         }
       }
       return true;
     }
 
     case Op::StoreRaw: {
-      const auto& dstOp = inst.operands[0];
-      const auto& addrOp = inst.operands[1];
-      const auto& valOp = inst.operands[2];
-      const uint8_t mask = dstOp.writeMask & 0xFu;
+      const auto& dst_op = inst.operands[0];
+      const auto& addr_op = inst.operands[1];
+      const auto& val_op = inst.operands[2];
+      const uint8_t mask = dst_op.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(mask);
       const auto addr =
-          ReadOperandLane(addrOp, 0, ValueType::Uint32, instIdx, 1, ctx);
+          ReadOperandLane(addr_op, 0, ValueType::Uint32, inst_idx, 1, ctx);
       const auto val =
-          ReadOperand(valOp, mask, ValueType::Uint32, instIdx, 2, ctx);
-      const std::string name = ResOrUavName(dstOp, instIdx, 0, ctx);
-      if (dstOp.type == dxbc::OperandType::ThreadGroupSharedMemory) {
-        const auto* g = ctx.layout.FindTgsm(dstOp.Reg());
+          ReadOperand(val_op, mask, ValueType::Uint32, inst_idx, 2, ctx);
+      const std::string name = ResOrUavName(dst_op, inst_idx, 0, ctx);
+      if (dst_op.type == dxbc::OperandType::ThreadGroupSharedMemory) {
+        const auto* g = ctx.layout.FindTgsm(dst_op.Reg());
         if (g && g->mode == analysis::TgsmMode::RawMixedStruct) {
-          uint32_t baseSlot = 0;
-          if (addrOp.type == dxbc::OperandType::Immediate32) {
-            baseSlot = addrOp.imm32[0] / 4u;
+          uint32_t base_slot = 0;
+          if (addr_op.type == dxbc::OperandType::Immediate32) {
+            base_slot = addr_op.imm32[0] / 4u;
           }
           const std::string vt = VectorTypeName(ValueType::Uint32, count);
           ctx.Line("{");
           ctx.indent++;
           ctx.Line(vt + " _rv = " + val.code + ";");
           for (uint8_t i = 0; i < count; ++i) {
-            const uint32_t sl = baseSlot + i;
+            const uint32_t sl = base_slot + i;
             const std::string rhs = count == 1 ? "_rv" : ("_rv." + std::string(1, LaneChar(i)));
             const bool sg = SlotIsSigned(g->signedDwordSlots, sl);
-            ctx.Line(name + ".f" + std::to_string(sl) + " = " +
-                     (sg ? ("asint(" + rhs + ")") : rhs) + ";");
+            ctx.Line(name + ".f" + std::to_string(sl) + " = " + (sg ? ("asint(" + rhs + ")") : rhs) + ";");
           }
           ctx.indent--;
           ctx.Line("}");
           return true;
         }
-        const bool isSignedArr =
+        const bool is_signed_arr =
             (g && g->mode == analysis::TgsmMode::RawSintArray);
         if (count == 1) {
-          ctx.Line(name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "] = " +
-                   (isSignedArr ? ("asint(" + val.code + ")") : val.code) + ";");
+          ctx.Line(name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "] = " + (is_signed_arr ? ("asint(" + val.code + ")") : val.code) + ";");
         } else {
           const std::string vt = VectorTypeName(ValueType::Uint32, count);
           ctx.Line("{");
@@ -390,48 +427,46 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           ctx.Line("uint _ra = " + FormatDwordIndex(addr, 0, ctx.mode) + ";");
           for (uint8_t i = 0; i < count; ++i) {
             const std::string rhs = std::string("_rv.") + LaneChar(i);
-            ctx.Line(name + "[_ra + " + std::to_string(i) + "u] = " +
-                     (isSignedArr ? ("asint(" + rhs + ")") : rhs) + ";");
+            ctx.Line(name + "[_ra + " + std::to_string(i) + "u] = " + (is_signed_arr ? ("asint(" + rhs + ")") : rhs) + ";");
           }
           ctx.indent--;
           ctx.Line("}");
         }
       } else {
-        ctx.Line(name + ".Store" + LoadSuffix(count) + "(" + addr.code + ", " +
-                 val.code + ");");
+        ctx.Line(name + ".Store" + LoadSuffix(count) + "(" + addr.code + ", " + val.code + ");");
       }
       return true;
     }
 
     case Op::LdStructured:
     case Op::LdStructuredS: {
-      const bool isStatus = (inst.opcode == Op::LdStructuredS);
-      const uint32_t shift = isStatus ? 1u : 0u;
+      const bool is_status = (inst.opcode == Op::LdStructuredS);
+      const uint32_t shift = is_status ? 1u : 0u;
       const auto& dst = inst.operands[0];
-      const uint32_t idxOpI = 1u + shift;
-      const uint32_t offOpI = 2u + shift;
-      const uint32_t resOpI = 3u + shift;
-      const auto& idxOp = inst.operands[idxOpI];
-      const auto& offOp = inst.operands[offOpI];
-      const auto& resOp = inst.operands[resOpI];
+      const uint32_t idx_op_i = 1u + shift;
+      const uint32_t off_op_i = 2u + shift;
+      const uint32_t res_op_i = 3u + shift;
+      const auto& idx_op = inst.operands[idx_op_i];
+      const auto& off_op = inst.operands[off_op_i];
+      const auto& res_op = inst.operands[res_op_i];
       const uint8_t mask = dst.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(mask);
       const auto idx =
-          ReadOperandLane(idxOp, 0, ValueType::Uint32, instIdx, idxOpI, ctx);
+          ReadOperandLane(idx_op, 0, ValueType::Uint32, inst_idx, idx_op_i, ctx);
       const auto off =
-          ReadOperandLane(offOp, 0, ValueType::Uint32, instIdx, offOpI, ctx);
-      const std::string name = ResOrUavName(resOp, instIdx, resOpI, ctx);
-      if (isStatus) {
-        std::string elemType = "uint";
-        if (resOp.type == dxbc::OperandType::UnorderedAccessView) {
-          if (const auto* u = ctx.layout.FindUav(resOp.Reg())) elemType = u->elemTypeName;
+          ReadOperandLane(off_op, 0, ValueType::Uint32, inst_idx, off_op_i, ctx);
+      const std::string name = ResOrUavName(res_op, inst_idx, res_op_i, ctx);
+      if (is_status) {
+        std::string elem_type = "uint";
+        if (res_op.type == dxbc::OperandType::UnorderedAccessView) {
+          if (const auto* u = ctx.layout.FindUav(res_op.Reg())) elem_type = u->elemTypeName;
         } else {
-          if (const auto* s = ctx.layout.FindSrv(resOp.Reg())) elemType = s->elemTypeName;
+          if (const auto* s = ctx.layout.FindSrv(res_op.Reg())) elem_type = s->elemTypeName;
         }
         ctx.Line("{");
         ctx.indent++;
         ctx.Line("uint _ts = 0u;");
-        ctx.Line(elemType + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
+        ctx.Line(elem_type + " _ls = " + name + ".Load(" + idx.code + ", _ts);");
         if (dst.type != dxbc::OperandType::Null && count > 0) {
           std::string expr = count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
           bool first = true;
@@ -439,24 +474,23 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
             if ((mask & (1u << c)) == 0) continue;
             if (!first) expr += ", ";
             first = false;
-            const uint32_t laneOff = resOp.SourceLane(c);
-            expr += "_ls.d[" + FormatDwordIndex(off, laneOff, ctx.mode) + "]";
+            const uint32_t lane_off = res_op.SourceLane(c);
+            expr += "_ls.d[" + FormatDwordIndex(off, lane_off, ctx.mode) + "]";
           }
           if (count > 1) expr.push_back(')');
           WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                       instIdx, 0, false, inst.preciseMask, ctx);
+                       inst_idx, 0, false, inst.preciseMask, ctx);
         }
         WriteOperand(inst.operands[1], {"_ts", ValueType::Uint32, 1, true, false, {}, false},
-                     instIdx, 1, false, inst.preciseMask, ctx);
+                     inst_idx, 1, false, inst.preciseMask, ctx);
         ctx.indent--;
         ctx.Line("}");
         return true;
       }
-      const std::vector<bool>* typedSlots = nullptr;
-      bool rawMixed = false;
-      if (IsTypedFieldStruct(resOp, ctx, typedSlots, rawMixed) && !rawMixed &&
-          offOp.type == dxbc::OperandType::Immediate32) {
-        const uint32_t baseSlot = offOp.imm32[0] / 4u;
+      const std::vector<bool>* typed_slots = nullptr;
+      bool raw_mixed = false;
+      if (IsTypedFieldStruct(res_op, ctx, typed_slots, raw_mixed) && !raw_mixed && off_op.type == dxbc::OperandType::Immediate32) {
+        const uint32_t base_slot = off_op.imm32[0] / 4u;
         std::string expr =
             count == 1 ? "" : (VectorTypeName(ValueType::Uint32, count) + "(");
         bool first = true;
@@ -464,13 +498,13 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
           if ((mask & (1u << c)) == 0) continue;
           if (!first) expr += ", ";
           first = false;
-          const uint32_t sl = baseSlot + resOp.SourceLane(c);
+          const uint32_t sl = base_slot + res_op.SourceLane(c);
           const std::string f = name + "[" + idx.code + "].f" + std::to_string(sl);
-          expr += SlotIsSigned(*typedSlots, sl) ? ("asuint(" + f + ")") : f;
+          expr += SlotIsSigned(*typed_slots, sl) ? ("asuint(" + f + ")") : f;
         }
         if (count > 1) expr.push_back(')');
         WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                     instIdx, 0, false, inst.preciseMask, ctx);
+                     inst_idx, 0, false, inst.preciseMask, ctx);
         return true;
       }
       std::string expr =
@@ -480,55 +514,51 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         if ((mask & (1u << c)) == 0) continue;
         if (!first) expr += ", ";
         first = false;
-        const uint32_t laneOff = resOp.SourceLane(c);
-        expr += name + "[" + idx.code + "].d[" +
-                FormatDwordIndex(off, laneOff, ctx.mode) + "]";
+        const uint32_t lane_off = res_op.SourceLane(c);
+        expr += name + "[" + idx.code + "].d[" + FormatDwordIndex(off, lane_off, ctx.mode) + "]";
       }
       if (count > 1) expr.push_back(')');
       WriteOperand(dst, {expr, ValueType::Uint32, count, true, false, {}, false},
-                   instIdx, 0, false, inst.preciseMask, ctx);
+                   inst_idx, 0, false, inst.preciseMask, ctx);
       return true;
     }
 
     case Op::StoreStructured: {
-      const auto& dstOp = inst.operands[0];
-      const auto& idxOp = inst.operands[1];
-      const auto& offOp = inst.operands[2];
-      const auto& valOp = inst.operands[3];
-      const uint8_t mask = dstOp.writeMask & 0xFu;
+      const auto& dst_op = inst.operands[0];
+      const auto& idx_op = inst.operands[1];
+      const auto& off_op = inst.operands[2];
+      const auto& val_op = inst.operands[3];
+      const uint8_t mask = dst_op.writeMask & 0xFu;
       const uint8_t count = MaskLaneCount(mask);
       const auto idx =
-          ReadOperandLane(idxOp, 0, ValueType::Uint32, instIdx, 1, ctx);
+          ReadOperandLane(idx_op, 0, ValueType::Uint32, inst_idx, 1, ctx);
       const auto off =
-          ReadOperandLane(offOp, 0, ValueType::Uint32, instIdx, 2, ctx);
+          ReadOperandLane(off_op, 0, ValueType::Uint32, inst_idx, 2, ctx);
       const auto val =
-          ReadOperand(valOp, mask, ValueType::Uint32, instIdx, 3, ctx);
-      const std::string name = ResOrUavName(dstOp, instIdx, 0, ctx);
-      const std::vector<bool>* typedSlots = nullptr;
-      bool rawMixed = false;
-      if (IsTypedFieldStruct(dstOp, ctx, typedSlots, rawMixed) && !rawMixed &&
-          offOp.type == dxbc::OperandType::Immediate32) {
-        const uint32_t baseSlot = offOp.imm32[0] / 4u;
+          ReadOperand(val_op, mask, ValueType::Uint32, inst_idx, 3, ctx);
+      const std::string name = ResOrUavName(dst_op, inst_idx, 0, ctx);
+      const std::vector<bool>* typed_slots = nullptr;
+      bool raw_mixed = false;
+      if (IsTypedFieldStruct(dst_op, ctx, typed_slots, raw_mixed) && !raw_mixed && off_op.type == dxbc::OperandType::Immediate32) {
+        const uint32_t base_slot = off_op.imm32[0] / 4u;
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
         ctx.Line("{");
         ctx.indent++;
         ctx.Line(vt + " _sv = " + val.code + ";");
         ctx.Line("uint _si = " + idx.code + ";");
         for (uint8_t i = 0; i < count; ++i) {
-          const uint32_t sl = baseSlot + i;
+          const uint32_t sl = base_slot + i;
           const std::string rhs =
               count == 1 ? "_sv" : ("_sv." + std::string(1, LaneChar(i)));
-          const bool sg = SlotIsSigned(*typedSlots, sl);
-          ctx.Line(name + "[_si].f" + std::to_string(sl) + " = " +
-                   (sg ? ("asint(" + rhs + ")") : rhs) + ";");
+          const bool sg = SlotIsSigned(*typed_slots, sl);
+          ctx.Line(name + "[_si].f" + std::to_string(sl) + " = " + (sg ? ("asint(" + rhs + ")") : rhs) + ";");
         }
         ctx.indent--;
         ctx.Line("}");
         return true;
       }
       if (count == 1) {
-        ctx.Line(name + "[" + idx.code + "].d[" +
-                 FormatDwordIndex(off, 0, ctx.mode) + "] = " + val.code + ";");
+        ctx.Line(name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "] = " + val.code + ";");
       } else {
         const std::string vt = VectorTypeName(ValueType::Uint32, count);
         ctx.Line("{");
@@ -537,8 +567,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
         ctx.Line("uint _si = " + idx.code + ";");
         ctx.Line("uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
         for (uint8_t i = 0; i < count; ++i) {
-          ctx.Line(name + "[_si].d[_so + " + std::to_string(i) +
-                   "u] = _sv." + LaneChar(i) + ";");
+          ctx.Line(name + "[_si].d[_so + " + std::to_string(i) + "u] = _sv." + LaneChar(i) + ";");
         }
         ctx.indent--;
         ctx.Line("}");
@@ -547,42 +576,54 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
     }
 
     case Op::StoreUavTyped: {
-      const auto& uavOp = inst.operands[0];
-      const auto& addrOp = inst.operands[1];
-      const auto& valOp = inst.operands[2];
-      const auto* uav = ctx.layout.FindUav(uavOp.Reg());
-      ValueType elemType = ValueType::Float32;
+      const auto& uav_op = inst.operands[0];
+      const auto& addr_op = inst.operands[1];
+      const auto& val_op = inst.operands[2];
+      const auto* uav = ctx.layout.FindUav(uav_op.Reg());
+      ValueType elem_type = ValueType::Float32;
       if (uav) {
-        if (uav->returnType == dxbc::ReturnType::Uint) elemType = ValueType::Uint32;
-        else if (uav->returnType == dxbc::ReturnType::Sint) elemType = ValueType::Sint32;
-        if (uav->isScalar && uav->hasSignedAtomic) elemType = ValueType::Sint32;
+        if (uav->returnType == dxbc::ReturnType::Uint)
+          elem_type = ValueType::Uint32;
+        else if (uav->returnType == dxbc::ReturnType::Sint)
+          elem_type = ValueType::Sint32;
+        if (uav->isScalar && uav->hasSignedAtomic) elem_type = ValueType::Sint32;
       }
-      const std::string coord = UavCoordExpr(addrOp, instIdx, 1, uav, ctx);
+      const std::string coord = UavCoordExpr(addr_op, inst_idx, 1, uav, ctx);
       const auto val =
           (uav && uav->isScalar)
-              ? ReadOperandLane(valOp, 0, elemType, instIdx, 2, ctx)
-              : ReadOperand(valOp, 0xFu, elemType, instIdx, 2, ctx);
-      ctx.Line(UavName(uavOp, instIdx, 0, ctx) + "[" + coord + "] = " + val.code + ";");
+              ? ReadOperandLane(val_op, 0, elem_type, inst_idx, 2, ctx)
+              : ReadOperand(val_op, 0xFu, elem_type, inst_idx, 2, ctx);
+      ctx.Line(UavName(uav_op, inst_idx, 0, ctx) + "[" + coord + "] = " + val.code + ";");
       return true;
     }
 
     case Op::ImmAtomicAlloc: {
       const auto& dst = inst.operands[0];
-      const auto& uavOp = inst.operands[1];
+      const auto& uav_op = inst.operands[1];
       WriteOperand(dst,
-                   {UavName(uavOp, instIdx, 1, ctx) + ".IncrementCounter()",
-                    ValueType::Uint32, 1, true, false, {}, false},
-                   instIdx, 0, false, inst.preciseMask, ctx);
+                   {UavName(uav_op, inst_idx, 1, ctx) + ".IncrementCounter()",
+                    ValueType::Uint32,
+                    1,
+                    true,
+                    false,
+                    {},
+                    false},
+                   inst_idx, 0, false, inst.preciseMask, ctx);
       return true;
     }
 
     case Op::ImmAtomicConsume: {
       const auto& dst = inst.operands[0];
-      const auto& uavOp = inst.operands[1];
+      const auto& uav_op = inst.operands[1];
       WriteOperand(dst,
-                   {UavName(uavOp, instIdx, 1, ctx) + ".DecrementCounter()",
-                    ValueType::Uint32, 1, true, false, {}, false},
-                   instIdx, 0, false, inst.preciseMask, ctx);
+                   {UavName(uav_op, inst_idx, 1, ctx) + ".DecrementCounter()",
+                    ValueType::Uint32,
+                    1,
+                    true,
+                    false,
+                    {},
+                    false},
+                   inst_idx, 0, false, inst.preciseMask, ctx);
       return true;
     }
 
@@ -604,59 +645,58 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t instIdx,
     case Op::ImmAtomicUMax:
     case Op::ImmAtomicUMin:
     case Op::ImmAtomicIMax:
-    case Op::ImmAtomicIMin: {
+    case Op::ImmAtomicIMin:    {
       const char* fn = nullptr;
-      bool isSigned = false, isImm = false, isCmp = false, isExch = false;
-      GetAtomicInfo(inst.opcode, fn, isSigned, isImm, isCmp, isExch);
-      (void)isExch;
-      const uint32_t resIdx = isImm ? 1u : 0u;
-      const uint32_t addrIdx = resIdx + 1u;
-      const uint32_t valIdx = addrIdx + 1u;
-      const auto& resOp = inst.operands[resIdx];
-      bool targetSigned = false, isRawUav = false;
+      bool is_signed = false, is_imm = false, is_cmp = false, is_exch = false;
+      GetAtomicInfo(inst.opcode, fn, is_signed, is_imm, is_cmp, is_exch);
+      (void)is_exch;
+      const uint32_t res_idx = is_imm ? 1u : 0u;
+      const uint32_t addr_idx = res_idx + 1u;
+      const uint32_t val_idx = addr_idx + 1u;
+      const auto& res_op = inst.operands[res_idx];
+      bool target_signed = false, is_raw_uav = false;
       const std::string target = FormatAtomicTarget(
-          resOp, inst.operands[addrIdx], instIdx, resIdx, addrIdx, ctx,
-          targetSigned, isRawUav);
-      const ValueType argType =
-          (isSigned || targetSigned) ? ValueType::Sint32 : ValueType::Uint32;
-      const std::string argTypeName = targetSigned ? "int" : "uint";
-      const std::string addrStr =
-          isRawUav ? ReadOperandLane(inst.operands[addrIdx], 0,
-                                     ValueType::Uint32, instIdx, addrIdx, ctx)
-                         .code
-                   : "";
+          res_op, inst.operands[addr_idx], inst_idx, res_idx, addr_idx, ctx,
+          target_signed, is_raw_uav);
+      const ValueType arg_type =
+          (is_signed || target_signed) ? ValueType::Sint32 : ValueType::Uint32;
+      const std::string arg_type_name = target_signed ? "int" : "uint";
+      const std::string addr_str =
+          is_raw_uav ? ReadOperandLane(inst.operands[addr_idx], 0,
+                                       ValueType::Uint32, inst_idx, addr_idx, ctx)
+                           .code
+                     : "";
 
-      auto emitArg = [&](uint32_t opI) {
+      auto emit_arg = [&](uint32_t op_i) {
         const auto a =
-            ReadOperandLane(inst.operands[opI], 0, argType, instIdx, opI, ctx);
-        if (targetSigned && a.type == ValueType::Uint32) return "asint(" + a.code + ")";
-        if (!targetSigned && a.type == ValueType::Sint32) return "asuint(" + a.code + ")";
+            ReadOperandLane(inst.operands[op_i], 0, arg_type, inst_idx, op_i, ctx);
+        if (target_signed && a.type == ValueType::Uint32) return "asint(" + a.code + ")";
+        if (!target_signed && a.type == ValueType::Sint32) return "asuint(" + a.code + ")";
         return a.code;
       };
 
       std::string call;
-      if (isRawUav) {
-        call = target + "." + fn + "(" + addrStr + ", " + emitArg(valIdx);
+      if (is_raw_uav) {
+        call = target + "." + fn + "(" + addr_str + ", " + emit_arg(val_idx);
       } else {
-        call = std::string(fn) + "(" + target + ", " + emitArg(valIdx);
+        call = std::string(fn) + "(" + target + ", " + emit_arg(val_idx);
       }
-      if (isCmp) call += ", " + emitArg(valIdx + 1u);
+      if (is_cmp) call += ", " + emit_arg(val_idx + 1u);
 
-      if (isImm && inst.operands[0].type != dxbc::OperandType::Null) {
+      if (is_imm && inst.operands[0].type != dxbc::OperandType::Null) {
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line(argTypeName + " _ao = 0;");
+        ctx.Line(arg_type_name + " _ao = 0;");
         ctx.Line(call + ", _ao);");
-        TypedExpr orig{"_ao", targetSigned ? ValueType::Sint32 : ValueType::Uint32,
-                       1, true, false, {}, false};
-        WriteOperand(inst.operands[0], orig, instIdx, 0, false,
+        TypedExpr orig{"_ao", target_signed ? ValueType::Sint32 : ValueType::Uint32, 1, true, false, {}, false};
+        WriteOperand(inst.operands[0], orig, inst_idx, 0, false,
                      inst.preciseMask, ctx);
         ctx.indent--;
         ctx.Line("}");
-      } else if (isImm) {
+      } else if (is_imm) {
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line(argTypeName + " _ao = 0;");
+        ctx.Line(arg_type_name + " _ao = 0;");
         ctx.Line(call + ", _ao);");
         ctx.indent--;
         ctx.Line("}");

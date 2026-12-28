@@ -27,84 +27,79 @@ bool HasInputSysVal(const dxbc::DecodedShader& shader, dxbc::OperandType t) {
 
 }  // namespace
 
-bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
+bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
                          std::string& error) {
   const auto& phase = ctx.shader.phases[0];
   ctx.phaseIdx = 0;
   ctx.hasSubroutines = true;
-  ctx.returnsStruct = (ctx.shader.stage != dxbc::ShaderStage::Compute &&
-                       !ctx.sigs.outputs.empty());
+  ctx.returnsStruct = (ctx.shader.stage != dxbc::ShaderStage::Compute && !ctx.sigs.outputs.empty());
 
   struct IfaceDecl {
     uint32_t id = 0;
-    uint32_t numMethods = 0;
-    uint32_t arraySize = 1;
-    std::vector<uint32_t> tableIds;
+    uint32_t num_methods = 0;
+    uint32_t array_size = 1;
+    std::vector<uint32_t> table_ids;
   };
   std::vector<IfaceDecl> ifaces;
-  std::map<uint32_t, std::vector<uint32_t>> funcTables;
+  std::map<uint32_t, std::vector<uint32_t>> func_tables;
   for (const auto& d : phase.decls) {
     if (d.opcode == dxbc::Opcode::DclInterface) {
       IfaceDecl id;
       id.id = d.interfaceId;
-      id.numMethods = d.interfaceTableLength;
-      id.arraySize = d.interfaceArrayLength ? d.interfaceArrayLength : 1u;
-      id.tableIds = d.tableEntries;
+      id.num_methods = d.interfaceTableLength;
+      id.array_size = d.interfaceArrayLength ? d.interfaceArrayLength : 1u;
+      id.table_ids = d.tableEntries;
       ifaces.push_back(id);
-      ctx.ifaceArraySizes[id.id] = id.arraySize;
+      ctx.ifaceArraySizes[id.id] = id.array_size;
     } else if (d.opcode == dxbc::Opcode::DclFunctionTable) {
-      funcTables[d.funcTableId] = d.tableEntries;
+      func_tables[d.funcTableId] = d.tableEntries;
     }
   }
 
   // Split instructions into main vs Label blocks (function bodies and subroutines).
-  size_t firstLabel = phase.insts.size();
+  size_t first_label = phase.insts.size();
   for (size_t i = 0; i < phase.insts.size(); ++i) {
     if (phase.insts[i].opcode == dxbc::Opcode::Label) {
-      firstLabel = i;
+      first_label = i;
       break;
     }
   }
 
   // Identify which label IDs belong to function bodies (interface methods).
-  std::map<uint32_t, bool> isFuncBodyLabel;
-  for (const auto& [ftId, bodies] : funcTables) {
+  std::map<uint32_t, bool> is_func_body_label;
+  for (const auto& [ftId, bodies] : func_tables) {
     (void)ftId;
-    for (uint32_t fbId : bodies) isFuncBodyLabel[fbId] = true;
+    for (uint32_t fb_id : bodies) is_func_body_label[fb_id] = true;
   }
 
   // Track max _this_cb row accessed per function body.
-  std::map<uint32_t, std::string> labelCode;
-  std::map<uint32_t, uint32_t> bodyMaxThisCb;
-  std::vector<uint32_t> regularSubLabels;
+  std::map<uint32_t, std::string> label_code;
+  std::map<uint32_t, uint32_t> body_max_this_cb;
+  std::vector<uint32_t> regular_sub_labels;
 
   ctx.inSubroutine = true;
-  size_t idx = firstLabel;
+  size_t idx = first_label;
   while (idx < phase.insts.size()) {
     if (phase.insts[idx].opcode != dxbc::Opcode::Label) {
       ++idx;
       continue;
     }
-    const auto& lblOp = phase.insts[idx].operands[0];
-    const uint32_t lblId = lblOp.Reg();
-    const bool isBody = (lblOp.type == dxbc::OperandType::FunctionBody) ||
-                        isFuncBodyLabel.count(lblId) > 0;
-    ctx.inInterfaceBody = isBody;
+    const auto& lbl_op = phase.insts[idx].operands[0];
+    const uint32_t lbl_id = lbl_op.Reg();
+    const bool is_body = (lbl_op.type == dxbc::OperandType::FunctionBody) || is_func_body_label.count(lbl_id) > 0;
+    ctx.inInterfaceBody = is_body;
     ctx.body.clear();
-    ctx.indent = isBody ? 2 : 1;
+    ctx.indent = is_body ? 2 : 1;
     ++idx;
-    uint32_t maxRow = 0;
-    while (idx < phase.insts.size() &&
-           phase.insts[idx].opcode != dxbc::Opcode::Label) {
+    uint32_t max_row = 0;
+    while (idx < phase.insts.size() && phase.insts[idx].opcode != dxbc::Opcode::Label) {
       const auto& inst = phase.insts[idx];
-      if (isBody) {
+      if (is_body) {
         for (uint32_t oi = 0; oi < inst.numOperands; ++oi) {
           const auto& op = inst.operands[oi];
-          if (op.type == dxbc::OperandType::ConstantBuffer &&
-              op.indexDims >= 2 &&
-              op.indices[0].rep != dxbc::IndexRep::Imm32) {
+          if (op.type == dxbc::OperandType::ConstantBuffer && op.indexDims >= 2 && op.indices[0].rep != dxbc::IndexRep::Imm32) {
             const uint32_t row = static_cast<uint32_t>(op.indices[1].imm);
-            if (row + 1u > maxRow) maxRow = row + 1u;
+            if (row + 1u > max_row) max_row = row + 1u;
           }
         }
       }
@@ -113,9 +108,9 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
       }
       ++idx;
     }
-    labelCode[lblId] = ctx.body;
-    bodyMaxThisCb[lblId] = maxRow;
-    if (!isBody) regularSubLabels.push_back(lblId);
+    label_code[lbl_id] = ctx.body;
+    body_max_this_cb[lbl_id] = max_row;
+    if (!is_body) regular_sub_labels.push_back(lbl_id);
   }
 
   // Emit main body.
@@ -123,119 +118,112 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& outHlsl,
   ctx.inInterfaceBody = false;
   ctx.body.clear();
   ctx.indent = 1;
-  for (size_t k = 0; k < firstLabel; ++k) {
+  for (size_t k = 0; k < first_label; ++k) {
     if (!EmitSingleInstAll(phase.insts[k], static_cast<uint32_t>(k), ctx, error)) {
       return false;
     }
   }
-  const std::string mainBody = ctx.body;
+  const std::string main_body = ctx.body;
 
   // Assemble HLSL: resources, structs, static globals, interfaces, classes, subs, main.
-  EmitResourceDeclsOnly(ctx, outHlsl);
-  const std::string outStruct = OutStructName(ctx.shader.stage);
+  EmitResourceDeclsOnly(ctx, out_hlsl);
+  const std::string out_struct = OutStructName(ctx.shader.stage);
   if (ctx.returnsStruct) {
-    outHlsl += "struct " + outStruct + " {\n";
+    out_hlsl += "struct " + out_struct + " {\n";
     for (const auto& f : ctx.sigs.outputs) {
-      outHlsl += "  " + SigTypeStr(f) + " " + f.fieldName +
-                 (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
+      out_hlsl += "  " + SigTypeStr(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
     }
-    outHlsl += "};\n\nstatic " + outStruct + " o;\n";
+    out_hlsl += "};\n\nstatic " + out_struct + " o;\n";
   }
   for (const auto& f : ctx.sigs.inputs) {
-    outHlsl += "static " + SigTypeStr(f) + " " + f.fieldName +
-               (f.isArray1 ? "[1]" : "") + ";\n";
+    out_hlsl += "static " + SigTypeStr(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") + ";\n";
   }
   if (HasInputSysVal(ctx.shader, dxbc::OperandType::InputPrimitiveId)) {
-    outHlsl += "static uint vPrim;\n";
+    out_hlsl += "static uint vPrim;\n";
   }
   if (HasInputSysVal(ctx.shader, dxbc::OperandType::InputCoverageMask)) {
-    outHlsl += "static uint vCoverage;\n";
+    out_hlsl += "static uint vCoverage;\n";
   }
-  EmitTempDecls(ctx, outHlsl, "static ", "");
-  for (uint32_t lbl : regularSubLabels) {
-    outHlsl += "void sub_l" + std::to_string(lbl) + "();\n";
+  EmitTempDecls(ctx, out_hlsl, "static ", "");
+  for (uint32_t lbl : regular_sub_labels) {
+    out_hlsl += "void sub_l" + std::to_string(lbl) + "();\n";
   }
-  outHlsl.push_back('\n');
+  out_hlsl.push_back('\n');
 
   // Interfaces & concrete class implementations
   for (const auto& id : ifaces) {
-    outHlsl += "interface IFp" + std::to_string(id.id) + " {\n";
-    for (uint32_t m = 0; m < id.numMethods; ++m) {
-      outHlsl += "  void m" + std::to_string(m) + "();\n";
+    out_hlsl += "interface IFp" + std::to_string(id.id) + " {\n";
+    for (uint32_t m = 0; m < id.num_methods; ++m) {
+      out_hlsl += "  void m" + std::to_string(m) + "();\n";
     }
-    outHlsl += "};\n\n";
+    out_hlsl += "};\n\n";
   }
   for (const auto& id : ifaces) {
-    for (uint32_t ftId : id.tableIds) {
+    for (uint32_t ft_id : id.table_ids) {
       uint32_t stride = 0;
       if (ctx.ifce && ctx.ifce->valid) {
-        const auto tit = ctx.ifce->tableIdToTypeId.find(ftId);
-        if (tit != ctx.ifce->tableIdToTypeId.end() &&
-            tit->second < ctx.ifce->classTypes.size()) {
+        const auto tit = ctx.ifce->tableIdToTypeId.find(ft_id);
+        if (tit != ctx.ifce->tableIdToTypeId.end() && tit->second < ctx.ifce->classTypes.size()) {
           stride = std::max(
               stride,
               static_cast<uint32_t>(ctx.ifce->classTypes[tit->second].cbStride));
         }
       }
-      const auto fti = funcTables.find(ftId);
-      if (fti != funcTables.end()) {
-        for (uint32_t fbId : fti->second) {
-          stride = std::max(stride, bodyMaxThisCb[fbId]);
+      const auto fti = func_tables.find(ft_id);
+      if (fti != func_tables.end()) {
+        for (uint32_t fb_id : fti->second) {
+          stride = std::max(stride, body_max_this_cb[fb_id]);
         }
       }
-      outHlsl += "class CFt" + std::to_string(ftId) + " : IFp" +
-                 std::to_string(id.id) + " {\n";
+      out_hlsl += "class CFt" + std::to_string(ft_id) + " : IFp" + std::to_string(id.id) + " {\n";
       if (stride > 0) {
-        outHlsl += "  float4 _this_cb[" + std::to_string(stride) + "];\n";
+        out_hlsl += "  float4 _this_cb[" + std::to_string(stride) + "];\n";
       }
-      for (uint32_t m = 0; m < id.numMethods; ++m) {
-        outHlsl += "  void m" + std::to_string(m) + "() {\n";
-        if (fti != funcTables.end() && m < fti->second.size()) {
-          outHlsl += labelCode[fti->second[m]];
+      for (uint32_t m = 0; m < id.num_methods; ++m) {
+        out_hlsl += "  void m" + std::to_string(m) + "() {\n";
+        if (fti != func_tables.end() && m < fti->second.size()) {
+          out_hlsl += label_code[fti->second[m]];
         }
-        outHlsl += "  }\n";
+        out_hlsl += "  }\n";
       }
-      outHlsl += "};\n\n";
+      out_hlsl += "};\n\n";
     }
   }
   for (const auto& id : ifaces) {
-    outHlsl += "IFp" + std::to_string(id.id) + " fp" + std::to_string(id.id);
-    if (id.arraySize > 1) {
-      outHlsl += "[" + std::to_string(id.arraySize) + "]";
+    out_hlsl += "IFp" + std::to_string(id.id) + " fp" + std::to_string(id.id);
+    if (id.array_size > 1) {
+      out_hlsl += "[" + std::to_string(id.array_size) + "]";
     }
-    outHlsl += ";\n";
+    out_hlsl += ";\n";
   }
-  outHlsl.push_back('\n');
+  out_hlsl.push_back('\n');
 
-  for (uint32_t lbl : regularSubLabels) {
-    outHlsl += "void sub_l" + std::to_string(lbl) + "() {\n" +
-               labelCode[lbl] + "}\n\n";
+  for (uint32_t lbl : regular_sub_labels) {
+    out_hlsl += "void sub_l" + std::to_string(lbl) + "() {\n" + label_code[lbl] + "}\n\n";
   }
 
   // Entry point
-  const std::string sigHeader =
-      ctx.returnsStruct ? (outStruct + " main(") : "void main(";
-  outHlsl += sigHeader;
-  const std::string paramCont = ",\n" + std::string(sigHeader.size(), ' ');
+  const std::string sig_header =
+      ctx.returnsStruct ? (out_struct + " main(") : "void main(";
+  out_hlsl += sig_header;
+  const std::string param_cont = ",\n" + std::string(sig_header.size(), ' ');
   bool first = true;
   std::string copies;
   for (const auto& f : ctx.sigs.inputs) {
-    if (!first) outHlsl += paramCont;
+    if (!first) out_hlsl += param_cont;
     first = false;
     if (ctx.shader.stage == dxbc::ShaderStage::Pixel && !f.isPostInterpSysVal) {
-      outHlsl += analysis::InterpolationQualifier(f.interp);
+      out_hlsl += analysis::InterpolationQualifier(f.interp);
     }
     const std::string pn = "_in_" + f.fieldName;
-    outHlsl += SigTypeStr(f) + " " + pn + (f.isArray1 ? "[1]" : "") + ": " +
-               f.semantic;
-    copies += "  " + f.fieldName + (f.isArray1 ? "[0]" : "") + " = " + pn +
-              (f.isArray1 ? "[0]" : "") + ";\n";
+    out_hlsl += SigTypeStr(f) + " " + pn + (f.isArray1 ? "[1]" : "") + ": " + f.semantic;
+    copies += "  " + f.fieldName + (f.isArray1 ? "[0]" : "") + " = " + pn + (f.isArray1 ? "[0]" : "") + ";\n";
   }
-  outHlsl += ") {\n";
-  if (ctx.returnsStruct) outHlsl += "  o = (" + outStruct + ")0;\n";
-  outHlsl += copies;
-  outHlsl += mainBody;
-  outHlsl += "}\n";
+  out_hlsl += ") {\n";
+  if (ctx.returnsStruct) out_hlsl += "  o = (" + out_struct + ")0;\n";
+  out_hlsl += copies;
+  out_hlsl += main_body;
+  out_hlsl += "}\n";
   return true;
 }
 

@@ -46,16 +46,12 @@ struct SignatureElement {
 };
 
 inline uint32_t ReadU32(std::span<const uint8_t> data, size_t offset) {
-  return static_cast<uint32_t>(data[offset]) |
-         (static_cast<uint32_t>(data[offset + 1]) << 8) |
-         (static_cast<uint32_t>(data[offset + 2]) << 16) |
-         (static_cast<uint32_t>(data[offset + 3]) << 24);
+  return static_cast<uint32_t>(data[offset]) | (static_cast<uint32_t>(data[offset + 1]) << 8) | (static_cast<uint32_t>(data[offset + 2]) << 16) | (static_cast<uint32_t>(data[offset + 3]) << 24);
 }
 
 inline uint16_t ReadU16(std::span<const uint8_t> data, size_t offset) {
   return static_cast<uint16_t>(
-      static_cast<uint16_t>(data[offset]) |
-      static_cast<uint16_t>(static_cast<uint16_t>(data[offset + 1]) << 8));
+      static_cast<uint16_t>(data[offset]) | static_cast<uint16_t>(static_cast<uint16_t>(data[offset + 1]) << 8));
 }
 
 std::string ReadCString(std::span<const uint8_t> chunk, uint32_t offset);

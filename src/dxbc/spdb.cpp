@@ -33,20 +33,17 @@ bool LooksLikeSourcePath(std::string_view s) {
   for (unsigned char c : s) {
     if (!IsPrintablePathChar(c)) return false;
   }
-  auto hasExt = [&](std::string_view ext) {
+  auto has_ext = [&](std::string_view ext) {
     if (s.size() < ext.size()) return false;
     std::string_view tail = s.substr(s.size() - ext.size());
     for (size_t i = 0; i < ext.size(); ++i) {
-      if (std::tolower(static_cast<unsigned char>(tail[i])) !=
-          std::tolower(static_cast<unsigned char>(ext[i]))) {
+      if (std::tolower(static_cast<unsigned char>(tail[i])) != std::tolower(static_cast<unsigned char>(ext[i]))) {
         return false;
       }
     }
     return true;
   };
-  return hasExt(".hlsl") || hasExt(".hlsli") || hasExt(".fx") ||
-         hasExt(".fxh") || hasExt(".shdr") || hasExt(".usf") ||
-         hasExt(".ush") || hasExt(".cginc") || hasExt(".shader");
+  return has_ext(".hlsl") || has_ext(".hlsli") || has_ext(".fx") || has_ext(".fxh") || has_ext(".shdr") || has_ext(".usf") || has_ext(".ush") || has_ext(".cginc") || has_ext(".shader");
 }
 
 bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
@@ -57,20 +54,19 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
   //   w[3]  = target profile string offset relative to asciiBase
   //   w[20] = asciiDataOffset relative to headerSize
   if (chunk.size() < 84) return false;
-  const uint32_t headerSize = ReadU32(chunk, 0);
-  if (headerSize < 84 || headerSize >= chunk.size()) return false;
+  const uint32_t header_size = ReadU32(chunk, 0);
+  if (header_size < 84 || header_size >= chunk.size()) return false;
 
-  const uint32_t asciiRel = ReadU32(chunk, 20u * 4u);
-  if (asciiRel >= chunk.size() - headerSize) return false;
-  const size_t asciiBase = static_cast<size_t>(headerSize) + asciiRel;
+  const uint32_t ascii_rel = ReadU32(chunk, 20u * 4u);
+  if (ascii_rel >= chunk.size() - header_size) return false;
+  const size_t ascii_base = static_cast<size_t>(header_size) + ascii_rel;
 
-  auto readAsciiAt = [&](uint32_t rel) -> std::string {
-    if (rel >= chunk.size() - asciiBase) return {};
-    const size_t start = asciiBase + rel;
+  auto read_ascii_at = [&](uint32_t rel) -> std::string {
+    if (rel >= chunk.size() - ascii_base) return {};
+    const size_t start = ascii_base + rel;
     size_t end = start;
     const size_t limit = std::min(chunk.size(), start + 256u);
-    while (end < limit && chunk[end] != 0 && chunk[end] != '\r' &&
-           chunk[end] != '\n') {
+    while (end < limit && chunk[end] != 0 && chunk[end] != '\r' && chunk[end] != '\n') {
       if (!IsPrintablePathChar(chunk[end])) return {};
       ++end;
     }
@@ -80,34 +76,31 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
 
   // First line at asciiBase in D3D11 SDBG is the source file path followed by
   // preprocessed source lines (#line ...).
-  size_t end = asciiBase;
-  const size_t limit = std::min(chunk.size(), asciiBase + 512u);
-  while (end < limit && chunk[end] != 0 && chunk[end] != '\r' &&
-         chunk[end] != '\n') {
+  size_t end = ascii_base;
+  const size_t limit = std::min(chunk.size(), ascii_base + 512u);
+  while (end < limit && chunk[end] != 0 && chunk[end] != '\r' && chunk[end] != '\n') {
     if (!IsPrintablePathChar(chunk[end])) break;
     ++end;
   }
   const std::string candidate = TrimWhitespace(std::string_view(
-      reinterpret_cast<const char*>(chunk.data() + asciiBase),
-      end - asciiBase));
+      reinterpret_cast<const char*>(chunk.data() + ascii_base),
+      end - ascii_base));
   if (!candidate.empty() && LooksLikeSourcePath(candidate)) {
     out.sourceFile = candidate;
   }
 
   // Fallback: check file info offset at w[2] relative to headerSize if sourceFile empty.
   if (out.sourceFile.empty()) {
-    const uint32_t fileInfoRel = ReadU32(chunk, 2u * 4u);
-    if (fileInfoRel < chunk.size() - headerSize) {
-      const size_t fiBase = static_cast<size_t>(headerSize) + fileInfoRel;
-      if (chunk.size() - fiBase >= 8) {
-        const uint32_t nameRel = ReadU32(chunk, fiBase);
-        const uint32_t nameLen = ReadU32(chunk, fiBase + 4);
-        if (nameLen > 0 && nameLen <= 512 &&
-            nameRel < chunk.size() - headerSize &&
-            nameLen <= chunk.size() - headerSize - nameRel) {
-          const size_t pos = static_cast<size_t>(headerSize) + nameRel;
+    const uint32_t file_info_rel = ReadU32(chunk, 2u * 4u);
+    if (file_info_rel < chunk.size() - header_size) {
+      const size_t fi_base = static_cast<size_t>(header_size) + file_info_rel;
+      if (chunk.size() - fi_base >= 8) {
+        const uint32_t name_rel = ReadU32(chunk, fi_base);
+        const uint32_t name_len = ReadU32(chunk, fi_base + 4);
+        if (name_len > 0 && name_len <= 512 && name_rel < chunk.size() - header_size && name_len <= chunk.size() - header_size - name_rel) {
+          const size_t pos = static_cast<size_t>(header_size) + name_rel;
           const std::string fn = TrimWhitespace(std::string_view(
-              reinterpret_cast<const char*>(chunk.data() + pos), nameLen));
+              reinterpret_cast<const char*>(chunk.data() + pos), name_len));
           if (LooksLikeSourcePath(fn)) {
             out.sourceFile = fn;
           }
@@ -116,13 +109,12 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
     }
   }
 
-  const std::string comp = readAsciiAt(ReadU32(chunk, 1u * 4u));
+  const std::string comp = read_ascii_at(ReadU32(chunk, 1u * 4u));
   if (!comp.empty() && comp.find("Compiler") != std::string::npos) {
     out.compilerInfo = comp;
   }
-  const std::string entry = readAsciiAt(ReadU32(chunk, 2u * 4u));
-  if (!entry.empty() && entry.size() <= 128 &&
-      (std::isalpha(static_cast<unsigned char>(entry[0])) || entry[0] == '_')) {
+  const std::string entry = read_ascii_at(ReadU32(chunk, 2u * 4u));
+  if (!entry.empty() && entry.size() <= 128 && (std::isalpha(static_cast<unsigned char>(entry[0])) || entry[0] == '_')) {
     bool ident = true;
     for (unsigned char c : entry) {
       if (!(std::isalnum(c) || c == '_')) {
@@ -132,13 +124,12 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out) {
     }
     if (ident) out.entryPoint = entry;
   }
-  const std::string prof = readAsciiAt(ReadU32(chunk, 3u * 4u));
+  const std::string prof = read_ascii_at(ReadU32(chunk, 3u * 4u));
   if (!prof.empty() && prof.size() <= 16 && prof.find('_') != std::string::npos) {
     out.profile = prof;
   }
 
-  out.valid = !out.sourceFile.empty() || !out.entryPoint.empty() ||
-              !out.compilerInfo.empty();
+  out.valid = !out.sourceFile.empty() || !out.entryPoint.empty() || !out.compilerInfo.empty();
   return out.valid;
 }
 
@@ -146,30 +137,26 @@ bool ParseSpdb(std::span<const uint8_t> chunk, DebugInfo& out) {
   // SPDB embeds a PDB/MSF container; safely scan for a null-terminated source
   // filename ending in a known shader extension.
   if (chunk.size() < 16) return false;
-  const size_t scanLimit = std::min<size_t>(chunk.size(), 65536u);
-  static constexpr std::string_view kExts[] = {".hlsl", ".fx", ".shdr", ".usf"};
-  for (size_t i = 0; i + 5 < scanLimit; ++i) {
+  const size_t scan_limit = std::min<size_t>(chunk.size(), 65536u);
+  static constexpr std::string_view EXTS[] = {".hlsl", ".fx", ".shdr", ".usf"};
+  for (size_t i = 0; i + 5 < scan_limit; ++i) {
     if (chunk[i] != '.') continue;
-    for (std::string_view ext : kExts) {
-      if (i + ext.size() > scanLimit) continue;
+    for (std::string_view ext : EXTS) {
+      if (i + ext.size() > scan_limit) continue;
       bool match = true;
       for (size_t k = 0; k < ext.size(); ++k) {
-        if (std::tolower(static_cast<unsigned char>(chunk[i + k])) !=
-            std::tolower(static_cast<unsigned char>(ext[k]))) {
+        if (std::tolower(static_cast<unsigned char>(chunk[i + k])) != std::tolower(static_cast<unsigned char>(ext[k]))) {
           match = false;
           break;
         }
       }
       if (!match) continue;
       const size_t end = i + ext.size();
-      if (end < chunk.size() && chunk[end] != 0 && chunk[end] != '\r' &&
-          chunk[end] != '\n' && chunk[end] != '"') {
+      if (end < chunk.size() && chunk[end] != 0 && chunk[end] != '\r' && chunk[end] != '\n' && chunk[end] != '"') {
         continue;
       }
       size_t start = i;
-      while (start > 0 && (i - start) < 260 &&
-             IsPrintablePathChar(chunk[start - 1]) &&
-             chunk[start - 1] != '"') {
+      while (start > 0 && (i - start) < 260 && IsPrintablePathChar(chunk[start - 1]) && chunk[start - 1] != '"') {
         --start;
       }
       const std::string cand = TrimWhitespace(std::string_view(
@@ -204,52 +191,51 @@ bool ExtractSdbgSources(std::span<const uint8_t> chunk, uint32_t fourcc,
   out.clear();
   if (fourcc != kFourCC_SDBG || chunk.size() < 84) return false;
 
-  const uint32_t headerSize = ReadU32(chunk, 0);
-  if (headerSize < 84 || headerSize >= chunk.size()) return false;
+  const uint32_t header_size = ReadU32(chunk, 0);
+  if (header_size < 84 || header_size >= chunk.size()) return false;
 
-  const uint32_t numFiles = ReadU32(chunk, 5u * 4u);
-  const uint32_t filesRel = ReadU32(chunk, 6u * 4u);
-  const uint32_t asciiRel = ReadU32(chunk, 20u * 4u);
-  if (numFiles == 0 || numFiles > 1024u) return false;
-  if (filesRel >= chunk.size() - headerSize) return false;
-  if (asciiRel >= chunk.size() - headerSize) return false;
+  const uint32_t num_files = ReadU32(chunk, 5u * 4u);
+  const uint32_t files_rel = ReadU32(chunk, 6u * 4u);
+  const uint32_t ascii_rel = ReadU32(chunk, 20u * 4u);
+  if (num_files == 0 || num_files > 1024u) return false;
+  if (files_rel >= chunk.size() - header_size) return false;
+  if (ascii_rel >= chunk.size() - header_size) return false;
 
-  const size_t filesOff = static_cast<size_t>(headerSize) + filesRel;
-  const size_t asciiBase = static_cast<size_t>(headerSize) + asciiRel;
-  const size_t asciiLen = chunk.size() - asciiBase;
-  const size_t tableBytes = static_cast<size_t>(numFiles) * 16u;
-  if (tableBytes > chunk.size() - filesOff) return false;
+  const size_t files_off = static_cast<size_t>(header_size) + files_rel;
+  const size_t ascii_base = static_cast<size_t>(header_size) + ascii_rel;
+  const size_t ascii_len = chunk.size() - ascii_base;
+  const size_t table_bytes = static_cast<size_t>(num_files) * 16u;
+  if (table_bytes > chunk.size() - files_off) return false;
 
-  for (uint32_t i = 0; i < numFiles; ++i) {
-    const size_t entryOff = filesOff + static_cast<size_t>(i) * 16u;
-    const uint32_t nameOff = ReadU32(chunk, entryOff + 0u);
-    const uint32_t nameLen = ReadU32(chunk, entryOff + 4u);
-    const uint32_t srcOff = ReadU32(chunk, entryOff + 8u);
-    const uint32_t srcLen = ReadU32(chunk, entryOff + 12u);
+  for (uint32_t i = 0; i < num_files; ++i) {
+    const size_t entry_off = files_off + static_cast<size_t>(i) * 16u;
+    const uint32_t name_off = ReadU32(chunk, entry_off + 0u);
+    const uint32_t name_len = ReadU32(chunk, entry_off + 4u);
+    const uint32_t src_off = ReadU32(chunk, entry_off + 8u);
+    const uint32_t src_len = ReadU32(chunk, entry_off + 12u);
 
-    if (nameLen == 0 || nameLen > 4096u || srcLen == 0 ||
-        srcLen > 16u * 1024u * 1024u) {
+    if (name_len == 0 || name_len > 4096u || src_len == 0 || src_len > 16u * 1024u * 1024u) {
       continue;
     }
-    if (nameOff > asciiLen || nameLen > asciiLen - nameOff) continue;
-    if (srcOff > asciiLen || srcLen > asciiLen - srcOff) continue;
+    if (name_off > ascii_len || name_len > ascii_len - name_off) continue;
+    if (src_off > ascii_len || src_len > ascii_len - src_off) continue;
 
-    bool nameOk = true;
-    for (uint32_t k = 0; k < nameLen; ++k) {
-      if (!IsPrintablePathChar(chunk[asciiBase + nameOff + k])) {
-        nameOk = false;
+    bool name_ok = true;
+    for (uint32_t k = 0; k < name_len; ++k) {
+      if (!IsPrintablePathChar(chunk[ascii_base + name_off + k])) {
+        name_ok = false;
         break;
       }
     }
-    if (!nameOk) continue;
+    if (!name_ok) continue;
 
     DebugSourceChunkFile file;
     file.filename.assign(
-        reinterpret_cast<const char*>(chunk.data() + asciiBase + nameOff),
-        nameLen);
+        reinterpret_cast<const char*>(chunk.data() + ascii_base + name_off),
+        name_len);
     file.content.assign(
-        reinterpret_cast<const char*>(chunk.data() + asciiBase + srcOff),
-        srcLen);
+        reinterpret_cast<const char*>(chunk.data() + ascii_base + src_off),
+        src_len);
     while (!file.content.empty() && file.content.back() == '\0') {
       file.content.pop_back();
     }

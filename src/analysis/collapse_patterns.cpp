@@ -12,61 +12,57 @@ bool TryMatchSmoothstep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::Mul || inst.saturate) return false;
   for (int swap = 0; swap < 2; ++swap) {
-    const uint8_t t2Op = swap == 0 ? 1 : 2;
-    const uint8_t hOp = swap == 0 ? 2 : 1;
-    uint32_t t2Idx = 0, hIdx = 0;
-    if (!FindSingleProducer(ctx, idx, t2Op, mask, 1, false, false, t2Idx) ||
-        !FindSingleProducer(ctx, idx, hOp, mask, 1, false, false, hIdx)) {
+    const uint8_t t2_op = swap == 0 ? 1 : 2;
+    const uint8_t h_op = swap == 0 ? 2 : 1;
+    uint32_t t2_idx = 0, h_idx = 0;
+    if (!FindSingleProducer(ctx, idx, t2_op, mask, 1, false, false, t2_idx) || !FindSingleProducer(ctx, idx, h_op, mask, 1, false, false, h_idx)) {
       continue;
     }
-    const auto& t2I = ctx.phase.insts[t2Idx];
-    const auto& hI = ctx.phase.insts[hIdx];
-    if (t2I.opcode != dxbc::Opcode::Mul || t2I.saturate ||
-        hI.opcode != dxbc::Opcode::Mad || hI.saturate) continue;
-    if (!OperandsEqual(t2I.operands[1], t2I.operands[2], mask)) continue;
-    if (!IsImmScalarBits(hI.operands[3], mask, 0x40400000u)) continue;
-    uint8_t hTOp = 0;
-    if (IsImmScalarBits(hI.operands[2], mask, 0xC0000000u)) hTOp = 1;
-    else if (IsImmScalarBits(hI.operands[1], mask, 0xC0000000u)) hTOp = 2;
-    else continue;
-    if (!OperandsEqual(hI.operands[hTOp], t2I.operands[1], mask)) continue;
-    uint32_t tIdx = 0;
-    if (!FindSingleProducer(ctx, hIdx, hTOp, mask, 3, false, false, tIdx)) {
+    const auto& t2_i = ctx.phase.insts[t2_idx];
+    const auto& h_i = ctx.phase.insts[h_idx];
+    if (t2_i.opcode != dxbc::Opcode::Mul || t2_i.saturate || h_i.opcode != dxbc::Opcode::Mad || h_i.saturate) continue;
+    if (!OperandsEqual(t2_i.operands[1], t2_i.operands[2], mask)) continue;
+    if (!IsImmScalarBits(h_i.operands[3], mask, 0x40400000u)) continue;
+    uint8_t h_t_op = 0;
+    if (IsImmScalarBits(h_i.operands[2], mask, 0xC0000000u))
+      h_t_op = 1;
+    else if (IsImmScalarBits(h_i.operands[1], mask, 0xC0000000u))
+      h_t_op = 2;
+    else
+      continue;
+    if (!OperandsEqual(h_i.operands[h_t_op], t2_i.operands[1], mask)) continue;
+    uint32_t t_idx = 0;
+    if (!FindSingleProducer(ctx, h_idx, h_t_op, mask, 3, false, false, t_idx)) {
       continue;
     }
-    const auto& tI = ctx.phase.insts[tIdx];
-    if (tI.opcode != dxbc::Opcode::Mul || !tI.saturate) continue;
+    const auto& t_i = ctx.phase.insts[t_idx];
+    if (t_i.opcode != dxbc::Opcode::Mul || !t_i.saturate) continue;
     for (int ts = 0; ts < 2; ++ts) {
-      uint32_t invIdx = 0, numIdx = 0, dIdx = 0;
-      if (!FindSingleProducer(ctx, tIdx, ts == 0 ? 1 : 2, mask, 1, false, false, invIdx) ||
-          !FindSingleProducer(ctx, tIdx, ts == 0 ? 2 : 1, mask, 1, false, false, numIdx)) {
+      uint32_t inv_idx = 0, num_idx = 0, d_idx = 0;
+      if (!FindSingleProducer(ctx, t_idx, ts == 0 ? 1 : 2, mask, 1, false, false, inv_idx) || !FindSingleProducer(ctx, t_idx, ts == 0 ? 2 : 1, mask, 1, false, false, num_idx)) {
         continue;
       }
-      const auto& invI = ctx.phase.insts[invIdx];
-      const auto& numI = ctx.phase.insts[numIdx];
-      if (invI.opcode != dxbc::Opcode::Div || invI.saturate ||
-          !IsImmScalarBits(invI.operands[1], mask, 0x3F800000u)) continue;
-      if (!FindSingleProducer(ctx, invIdx, 2, mask, 1, false, false, dIdx)) {
+      const auto& inv_i = ctx.phase.insts[inv_idx];
+      const auto& num_i = ctx.phase.insts[num_idx];
+      if (inv_i.opcode != dxbc::Opcode::Div || inv_i.saturate || !IsImmScalarBits(inv_i.operands[1], mask, 0x3F800000u)) continue;
+      if (!FindSingleProducer(ctx, inv_idx, 2, mask, 1, false, false, d_idx)) {
         continue;
       }
-      const auto& dI = ctx.phase.insts[dIdx];
-      uint8_t dNeg = 0, dPos = 0, nNeg = 0, nPos = 0;
-      if (!CheckAddSubOperands(dI, dNeg, dPos) ||
-          !CheckAddSubOperands(numI, nNeg, nPos)) continue;
-      if (!OperandsEqual(dI.operands[dNeg], numI.operands[nNeg], mask)) continue;
-      const uint32_t skip[6] = {dIdx, invIdx, numIdx, tIdx, hIdx, t2Idx};
-      if (HasClobberBetween(ctx.phase, dIdx, idx, dI, dNeg, skip, 6) ||
-          HasClobberBetween(ctx.phase, dIdx, idx, dI, dPos, skip, 6) ||
-          HasClobberBetween(ctx.phase, numIdx, idx, numI, nPos, skip, 6)) {
+      const auto& d_i = ctx.phase.insts[d_idx];
+      uint8_t d_neg = 0, d_pos = 0, n_neg = 0, n_pos = 0;
+      if (!CheckAddSubOperands(d_i, d_neg, d_pos) || !CheckAddSubOperands(num_i, n_neg, n_pos)) continue;
+      if (!OperandsEqual(d_i.operands[d_neg], num_i.operands[n_neg], mask)) continue;
+      const uint32_t skip[6] = {d_idx, inv_idx, num_idx, t_idx, h_idx, t2_idx};
+      if (HasClobberBetween(ctx.phase, d_idx, idx, d_i, d_neg, skip, 6) || HasClobberBetween(ctx.phase, d_idx, idx, d_i, d_pos, skip, 6) || HasClobberBetween(ctx.phase, num_idx, idx, num_i, n_pos, skip, 6)) {
         continue;
       }
       CollapsedOp cop;
       cop.kind = CollapseKind::Smoothstep;
       cop.valueType = static_cast<uint8_t>(ValueType::Float32);
       cop.argCount = 3;
-      cop.args[0] = {dIdx, dNeg, mask, false, true};
-      cop.args[1] = {dIdx, dPos, mask, false, false};
-      cop.args[2] = {numIdx, nPos, mask, false, false};
+      cop.args[0] = {d_idx, d_neg, mask, false, true};
+      cop.args[1] = {d_idx, d_pos, mask, false, false};
+      cop.args[2] = {num_idx, n_pos, mask, false, false};
       std::memcpy(cop.consumedInsts, skip, sizeof(skip));
       cop.consumedCount = 6;
       ctx.Commit(idx, cop);
@@ -80,32 +76,31 @@ bool TryMatchSmoothstep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
 bool TryMatchExpPowLog(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode == dxbc::Opcode::Exp) {
-    uint32_t mulIdx = 0;
-    if (FindSingleProducer(ctx, idx, 1, mask, 1, false, false, mulIdx)) {
-      const auto& mulI = ctx.phase.insts[mulIdx];
-      if (mulI.opcode == dxbc::Opcode::Mul && !mulI.saturate) {
+    uint32_t mul_idx = 0;
+    if (FindSingleProducer(ctx, idx, 1, mask, 1, false, false, mul_idx)) {
+      const auto& mul_i = ctx.phase.insts[mul_idx];
+      if (mul_i.opcode == dxbc::Opcode::Mul && !mul_i.saturate) {
         for (int swap = 0; swap < 2; ++swap) {
-          const uint8_t lOp = swap == 0 ? 1 : 2;
-          const uint8_t bOp = swap == 0 ? 2 : 1;
-          uint32_t logIdx = 0;
-          if (!FindSingleProducer(ctx, mulIdx, lOp, mask, 1, false, false, logIdx)) {
+          const uint8_t l_op = swap == 0 ? 1 : 2;
+          const uint8_t b_op = swap == 0 ? 2 : 1;
+          uint32_t log_idx = 0;
+          if (!FindSingleProducer(ctx, mul_idx, l_op, mask, 1, false, false, log_idx)) {
             continue;
           }
-          const auto& logI = ctx.phase.insts[logIdx];
-          if (logI.opcode != dxbc::Opcode::Log || logI.saturate) continue;
-          const uint32_t skip[2] = {logIdx, mulIdx};
-          if (HasClobberBetween(ctx.phase, logIdx, idx, logI, 1, skip, 2) ||
-              HasClobberBetween(ctx.phase, mulIdx, idx, mulI, bOp, skip, 2)) {
+          const auto& log_i = ctx.phase.insts[log_idx];
+          if (log_i.opcode != dxbc::Opcode::Log || log_i.saturate) continue;
+          const uint32_t skip[2] = {log_idx, mul_idx};
+          if (HasClobberBetween(ctx.phase, log_idx, idx, log_i, 1, skip, 2) || HasClobberBetween(ctx.phase, mul_idx, idx, mul_i, b_op, skip, 2)) {
             continue;
           }
           CollapsedOp cop;
           cop.kind = CollapseKind::Pow;
           cop.valueType = static_cast<uint8_t>(ValueType::Float32);
           cop.argCount = 2;
-          cop.args[0] = {logIdx, 1, mask, false, false};
-          cop.args[1] = {mulIdx, bOp, mask, false, false};
-          cop.consumedInsts[0] = logIdx;
-          cop.consumedInsts[1] = mulIdx;
+          cop.args[0] = {log_idx, 1, mask, false, false};
+          cop.args[1] = {mul_idx, b_op, mask, false, false};
+          cop.consumedInsts[0] = log_idx;
+          cop.consumedInsts[1] = mul_idx;
           cop.consumedCount = 2;
           ctx.Commit(idx, cop);
           return true;
@@ -114,22 +109,24 @@ bool TryMatchExpPowLog(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
     }
 
     // 2b. Exp (2-op): mul t, x, 0x3FB8AA3Bu (log2(e)); exp dst, t
-    uint32_t emulIdx = 0;
-    if (FindSingleProducer(ctx, idx, 1, mask, 1, false, false, emulIdx)) {
-      const auto& emulI = ctx.phase.insts[emulIdx];
-      if (emulI.opcode == dxbc::Opcode::Mul && !emulI.saturate) {
-        uint8_t xOp = 0;
-        if (IsImmScalarBits(emulI.operands[2], mask, 0x3FB8AA3Bu)) xOp = 1;
-        else if (IsImmScalarBits(emulI.operands[1], mask, 0x3FB8AA3Bu)) xOp = 2;
-        if (xOp != 0) {
-          const uint32_t skip[1] = {emulIdx};
-          if (!HasClobberBetween(ctx.phase, emulIdx, idx, emulI, xOp, skip, 1)) {
+    uint32_t emul_idx = 0;
+    if (FindSingleProducer(ctx, idx, 1, mask, 1, false, false, emul_idx)) {
+      const auto& emul_i = ctx.phase.insts[emul_idx];
+      if (emul_i.opcode == dxbc::Opcode::Mul && !emul_i.saturate) {
+        uint8_t x_op = 0;
+        if (IsImmScalarBits(emul_i.operands[2], mask, 0x3FB8AA3Bu))
+          x_op = 1;
+        else if (IsImmScalarBits(emul_i.operands[1], mask, 0x3FB8AA3Bu))
+          x_op = 2;
+        if (x_op != 0) {
+          const uint32_t skip[1] = {emul_idx};
+          if (!HasClobberBetween(ctx.phase, emul_idx, idx, emul_i, x_op, skip, 1)) {
             CollapsedOp cop;
             cop.kind = CollapseKind::Exp;
             cop.valueType = static_cast<uint8_t>(ValueType::Float32);
             cop.argCount = 1;
-            cop.args[0] = {emulIdx, xOp, mask, false, false};
-            cop.consumedInsts[0] = emulIdx;
+            cop.args[0] = {emul_idx, x_op, mask, false, false};
+            cop.consumedInsts[0] = emul_idx;
             cop.consumedCount = 1;
             ctx.Commit(idx, cop);
             return true;
@@ -142,22 +139,23 @@ bool TryMatchExpPowLog(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
 
   // 2c. Log (2-op): log t, x; mul dst, t, 0x3F317218u (ln(2))
   if (inst.opcode == dxbc::Opcode::Mul) {
-    uint8_t tOp = 0;
-    if (IsImmScalarBits(inst.operands[2], mask, 0x3F317218u)) tOp = 1;
-    else if (IsImmScalarBits(inst.operands[1], mask, 0x3F317218u)) tOp = 2;
-    if (tOp != 0) {
-      uint32_t logIdx = 0;
-      if (FindSingleProducer(ctx, idx, tOp, mask, 1, false, false, logIdx)) {
-        const auto& logI = ctx.phase.insts[logIdx];
-        const uint32_t skip[1] = {logIdx};
-        if (logI.opcode == dxbc::Opcode::Log && !logI.saturate &&
-            !HasClobberBetween(ctx.phase, logIdx, idx, logI, 1, skip, 1)) {
+    uint8_t t_op = 0;
+    if (IsImmScalarBits(inst.operands[2], mask, 0x3F317218u))
+      t_op = 1;
+    else if (IsImmScalarBits(inst.operands[1], mask, 0x3F317218u))
+      t_op = 2;
+    if (t_op != 0) {
+      uint32_t log_idx = 0;
+      if (FindSingleProducer(ctx, idx, t_op, mask, 1, false, false, log_idx)) {
+        const auto& log_i = ctx.phase.insts[log_idx];
+        const uint32_t skip[1] = {log_idx};
+        if (log_i.opcode == dxbc::Opcode::Log && !log_i.saturate && !HasClobberBetween(ctx.phase, log_idx, idx, log_i, 1, skip, 1)) {
           CollapsedOp cop;
           cop.kind = CollapseKind::Log;
           cop.valueType = static_cast<uint8_t>(ValueType::Float32);
           cop.argCount = 1;
-          cop.args[0] = {logIdx, 1, mask, false, false};
-          cop.consumedInsts[0] = logIdx;
+          cop.args[0] = {log_idx, 1, mask, false, false};
+          cop.consumedInsts[0] = log_idx;
           cop.consumedCount = 1;
           ctx.Commit(idx, cop);
           return true;
@@ -172,33 +170,33 @@ bool TryMatchExpPowLog(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
 bool TryMatchNormalize(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::Mul) return false;
-  uint8_t dummyLane = 0;
-  const uint32_t cnt = SingleMaskLane(mask, dummyLane);
+  uint8_t dummy_lane = 0;
+  const uint32_t cnt = SingleMaskLane(mask, dummy_lane);
   if (cnt < 2 || cnt > 4) return false;
   for (int swap = 0; swap < 2; ++swap) {
-    const uint8_t rsqOp = swap == 0 ? 1 : 2;
-    const uint8_t vOp = swap == 0 ? 2 : 1;
-    uint32_t rsqIdx = 0, dpIdx = 0;
-    if (!SameSingleLaneProd(ctx, idx, rsqOp, 1, false, rsqIdx)) continue;
-    const auto& rsqI = ctx.phase.insts[rsqIdx];
-    if (rsqI.opcode != dxbc::Opcode::Rsq || rsqI.saturate) continue;
-    if (!SameSingleLaneProd(ctx, rsqIdx, 1, 1, false, dpIdx)) continue;
-    const auto& dpI = ctx.phase.insts[dpIdx];
-    const uint8_t dim = DpDim(dpI.opcode);
-    if (dim != cnt || dpI.saturate) continue;
-    const uint8_t dpMask = static_cast<uint8_t>((1u << dim) - 1u);
-    if (!OperandsEqual(dpI.operands[1], dpI.operands[2], dpMask)) continue;
-    if (!SameBaseVecLanes(inst.operands[vOp], dpI.operands[1], mask, dim)) {
+    const uint8_t rsq_op = swap == 0 ? 1 : 2;
+    const uint8_t v_op = swap == 0 ? 2 : 1;
+    uint32_t rsq_idx = 0, dp_idx = 0;
+    if (!SameSingleLaneProd(ctx, idx, rsq_op, 1, false, rsq_idx)) continue;
+    const auto& rsq_i = ctx.phase.insts[rsq_idx];
+    if (rsq_i.opcode != dxbc::Opcode::Rsq || rsq_i.saturate) continue;
+    if (!SameSingleLaneProd(ctx, rsq_idx, 1, 1, false, dp_idx)) continue;
+    const auto& dp_i = ctx.phase.insts[dp_idx];
+    const uint8_t dim = DpDim(dp_i.opcode);
+    if (dim != cnt || dp_i.saturate) continue;
+    const uint8_t dp_mask = static_cast<uint8_t>((1u << dim) - 1u);
+    if (!OperandsEqual(dp_i.operands[1], dp_i.operands[2], dp_mask)) continue;
+    if (!SameBaseVecLanes(inst.operands[v_op], dp_i.operands[1], mask, dim)) {
       continue;
     }
-    if (HasClobberBetween(ctx.phase, dpIdx, idx, inst, vOp)) continue;
+    if (HasClobberBetween(ctx.phase, dp_idx, idx, inst, v_op)) continue;
     CollapsedOp cop;
     cop.kind = CollapseKind::Normalize;
     cop.valueType = static_cast<uint8_t>(ValueType::Float32);
     cop.argCount = 1;
-    cop.args[0] = {idx, vOp, mask, false, false};
-    cop.consumedInsts[0] = dpIdx;
-    cop.consumedInsts[1] = rsqIdx;
+    cop.args[0] = {idx, v_op, mask, false, false};
+    cop.consumedInsts[0] = dp_idx;
+    cop.consumedInsts[1] = rsq_idx;
     cop.consumedCount = 2;
     ctx.Commit(idx, cop);
     return true;
@@ -212,43 +210,41 @@ bool TryMatchLengthDistance(const CollapseCtx& ctx, uint32_t idx,
   (void)mask;
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::Sqrt) return false;
-  uint32_t dpIdx = 0;
-  if (!SameSingleLaneProd(ctx, idx, 1, 1, false, dpIdx)) return false;
-  const auto& dpI = ctx.phase.insts[dpIdx];
-  const uint8_t dim = DpDim(dpI.opcode);
-  if (dim < 2 || dpI.saturate) return false;
-  const uint8_t dpMask = static_cast<uint8_t>((1u << dim) - 1u);
-  if (!OperandsEqual(dpI.operands[1], dpI.operands[2], dpMask)) return false;
+  uint32_t dp_idx = 0;
+  if (!SameSingleLaneProd(ctx, idx, 1, 1, false, dp_idx)) return false;
+  const auto& dp_i = ctx.phase.insts[dp_idx];
+  const uint8_t dim = DpDim(dp_i.opcode);
+  if (dim < 2 || dp_i.saturate) return false;
+  const uint8_t dp_mask = static_cast<uint8_t>((1u << dim) - 1u);
+  if (!OperandsEqual(dp_i.operands[1], dp_i.operands[2], dp_mask)) return false;
 
-  uint32_t addIdx = 0;
-  if (FindSingleProducer(ctx, dpIdx, 1, dpMask, 2, false, false, addIdx)) {
-    const auto& addI = ctx.phase.insts[addIdx];
-    uint8_t aNeg = 0, aPos = 0;
-    const uint32_t skip[2] = {addIdx, dpIdx};
-    if (CheckAddSubOperands(addI, aNeg, aPos) &&
-        !HasClobberBetween(ctx.phase, addIdx, idx, addI, aNeg, skip, 2) &&
-        !HasClobberBetween(ctx.phase, addIdx, idx, addI, aPos, skip, 2)) {
+  uint32_t add_idx = 0;
+  if (FindSingleProducer(ctx, dp_idx, 1, dp_mask, 2, false, false, add_idx)) {
+    const auto& add_i = ctx.phase.insts[add_idx];
+    uint8_t a_neg = 0, a_pos = 0;
+    const uint32_t skip[2] = {add_idx, dp_idx};
+    if (CheckAddSubOperands(add_i, a_neg, a_pos) && !HasClobberBetween(ctx.phase, add_idx, idx, add_i, a_neg, skip, 2) && !HasClobberBetween(ctx.phase, add_idx, idx, add_i, a_pos, skip, 2)) {
       CollapsedOp cop;
       cop.kind = CollapseKind::Distance;
       cop.valueType = static_cast<uint8_t>(ValueType::Float32);
       cop.argCount = 2;
-      cop.args[0] = {addIdx, aPos, dpMask, false, false};
-      cop.args[1] = {addIdx, aNeg, dpMask, false, true};
-      cop.consumedInsts[0] = addIdx;
-      cop.consumedInsts[1] = dpIdx;
+      cop.args[0] = {add_idx, a_pos, dp_mask, false, false};
+      cop.args[1] = {add_idx, a_neg, dp_mask, false, true};
+      cop.consumedInsts[0] = add_idx;
+      cop.consumedInsts[1] = dp_idx;
       cop.consumedCount = 2;
       ctx.Commit(idx, cop);
       return true;
     }
   }
-  const uint32_t skip1[1] = {dpIdx};
-  if (!HasClobberBetween(ctx.phase, dpIdx, idx, dpI, 1, skip1, 1)) {
+  const uint32_t skip1[1] = {dp_idx};
+  if (!HasClobberBetween(ctx.phase, dp_idx, idx, dp_i, 1, skip1, 1)) {
     CollapsedOp cop;
     cop.kind = CollapseKind::Length;
     cop.valueType = static_cast<uint8_t>(ValueType::Float32);
     cop.argCount = 1;
-    cop.args[0] = {dpIdx, 1, dpMask, false, false};
-    cop.consumedInsts[0] = dpIdx;
+    cop.args[0] = {dp_idx, 1, dp_mask, false, false};
+    cop.consumedInsts[0] = dp_idx;
     cop.consumedCount = 1;
     ctx.Commit(idx, cop);
     return true;
@@ -268,56 +264,50 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
 
   // 5b. Reflect (3-op): dpN t.s, i, n; add t2.s, t.s, t.s; mad dst, n, -t2.s, i
   {
-    uint8_t dummyLane = 0;
-    const uint32_t cnt = SingleMaskLane(mask, dummyLane);
+    uint8_t dummy_lane = 0;
+    const uint32_t cnt = SingleMaskLane(mask, dummy_lane);
     if (cnt >= 2 && cnt <= 4) {
       for (int swap = 0; swap < 2; ++swap) {
-        const uint8_t tOp = swap == 0 ? 2 : 1;
-        const uint8_t nOp = swap == 0 ? 1 : 2;
-        const bool tNeg = (inst.operands[tOp].modifier == dxbc::OperandModifier::Neg);
-        const bool nNeg = (inst.operands[nOp].modifier == dxbc::OperandModifier::Neg);
-        if (tNeg == nNeg) continue;
-        uint32_t addIdx = 0, dpIdx = 0;
-        if (!SameSingleLaneProd(ctx, idx, tOp, 1, tNeg, addIdx)) continue;
-        const auto& addI = ctx.phase.insts[addIdx];
-        const uint8_t addWm = MaskForOperandWrite(addI.operands[0]);
-        const bool isDouble =
-            (addI.opcode == dxbc::Opcode::Add && !addI.saturate &&
-             OperandsEqual(addI.operands[1], addI.operands[2], addWm)) ||
-            (addI.opcode == dxbc::Opcode::Mul && !addI.saturate &&
-             (IsImmScalarBits(addI.operands[2], addWm, 0x40000000u) ||
-              IsImmScalarBits(addI.operands[1], addWm, 0x40000000u)));
-        if (!isDouble) continue;
-        const uint8_t dOpInAdd =
-            (addI.opcode == dxbc::Opcode::Add) ? 1
-            : IsImmScalarBits(addI.operands[2], addWm, 0x40000000u) ? 1 : 2;
-        if (!SameSingleLaneProd(ctx, addIdx, dOpInAdd,
-                                addI.opcode == dxbc::Opcode::Add ? 2 : 1,
-                                false, dpIdx)) {
+        const uint8_t t_op = swap == 0 ? 2 : 1;
+        const uint8_t n_op = swap == 0 ? 1 : 2;
+        const bool t_neg = (inst.operands[t_op].modifier == dxbc::OperandModifier::Neg);
+        const bool n_neg = (inst.operands[n_op].modifier == dxbc::OperandModifier::Neg);
+        if (t_neg == n_neg) continue;
+        uint32_t add_idx = 0, dp_idx = 0;
+        if (!SameSingleLaneProd(ctx, idx, t_op, 1, t_neg, add_idx)) continue;
+        const auto& add_i = ctx.phase.insts[add_idx];
+        const uint8_t add_wm = MaskForOperandWrite(add_i.operands[0]);
+        const bool is_double =
+            (add_i.opcode == dxbc::Opcode::Add && !add_i.saturate && OperandsEqual(add_i.operands[1], add_i.operands[2], add_wm)) || (add_i.opcode == dxbc::Opcode::Mul && !add_i.saturate && (IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) || IsImmScalarBits(add_i.operands[1], add_wm, 0x40000000u)));
+        if (!is_double) continue;
+        const uint8_t d_op_in_add =
+            (add_i.opcode == dxbc::Opcode::Add)                       ? 1
+            : IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) ? 1
+                                                                      : 2;
+        if (!SameSingleLaneProd(ctx, add_idx, d_op_in_add,
+                                add_i.opcode == dxbc::Opcode::Add ? 2 : 1,
+                                false, dp_idx)) {
           continue;
         }
-        const auto& dpI = ctx.phase.insts[dpIdx];
-        const uint8_t dim = DpDim(dpI.opcode);
-        if (dim != cnt || dpI.saturate) continue;
-        dxbc::Operand madN = inst.operands[nOp];
-        if (nNeg) madN.modifier = dxbc::OperandModifier::None;
-        const bool m1 = SameBaseVecLanes(inst.operands[3], dpI.operands[1], mask, dim) &&
-                        SameBaseVecLanes(madN, dpI.operands[2], mask, dim);
-        const bool m2 = SameBaseVecLanes(inst.operands[3], dpI.operands[2], mask, dim) &&
-                        SameBaseVecLanes(madN, dpI.operands[1], mask, dim);
+        const auto& dp_i = ctx.phase.insts[dp_idx];
+        const uint8_t dim = DpDim(dp_i.opcode);
+        if (dim != cnt || dp_i.saturate) continue;
+        dxbc::Operand mad_n = inst.operands[n_op];
+        if (n_neg) mad_n.modifier = dxbc::OperandModifier::None;
+        const bool m1 = SameBaseVecLanes(inst.operands[3], dp_i.operands[1], mask, dim) && SameBaseVecLanes(mad_n, dp_i.operands[2], mask, dim);
+        const bool m2 = SameBaseVecLanes(inst.operands[3], dp_i.operands[2], mask, dim) && SameBaseVecLanes(mad_n, dp_i.operands[1], mask, dim);
         if (!m1 && !m2) continue;
-        if (HasClobberBetween(ctx.phase, dpIdx, idx, inst, nOp) ||
-            HasClobberBetween(ctx.phase, dpIdx, idx, inst, 3)) {
+        if (HasClobberBetween(ctx.phase, dp_idx, idx, inst, n_op) || HasClobberBetween(ctx.phase, dp_idx, idx, inst, 3)) {
           continue;
         }
         CollapsedOp cop;
         cop.kind = CollapseKind::Reflect;
         cop.valueType = static_cast<uint8_t>(ValueType::Float32);
         cop.argCount = 2;
-        cop.args[0] = {idx, 3, mask, false, false};   // i
-        cop.args[1] = {idx, nOp, mask, false, nNeg};  // n (un-negated)
-        cop.consumedInsts[0] = dpIdx;
-        cop.consumedInsts[1] = addIdx;
+        cop.args[0] = {idx, 3, mask, false, false};     // i
+        cop.args[1] = {idx, n_op, mask, false, n_neg};  // n (un-negated)
+        cop.consumedInsts[0] = dp_idx;
+        cop.consumedInsts[1] = add_idx;
         cop.consumedCount = 2;
         ctx.Commit(idx, cop);
         return true;
@@ -327,26 +317,26 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
 
   // 5c. Lerp (2-op): add t, -a, b; mad dst, w, t, a
   for (int swap = 0; swap < 2; ++swap) {
-    const uint8_t tOp = swap == 0 ? 2 : 1;
-    const uint8_t wOp = swap == 0 ? 1 : 2;
-    uint32_t addIdx = 0;
-    if (!FindSingleProducer(ctx, idx, tOp, mask, 1, false, false, addIdx)) {
+    const uint8_t t_op = swap == 0 ? 2 : 1;
+    const uint8_t w_op = swap == 0 ? 1 : 2;
+    uint32_t add_idx = 0;
+    if (!FindSingleProducer(ctx, idx, t_op, mask, 1, false, false, add_idx)) {
       continue;
     }
-    const auto& addI = ctx.phase.insts[addIdx];
-    if (addI.opcode != dxbc::Opcode::Add || addI.saturate) continue;
-    uint8_t bOp = 0;
-    if (OperandsOppositeSign(addI.operands[1], inst.operands[3], mask,
+    const auto& add_i = ctx.phase.insts[add_idx];
+    if (add_i.opcode != dxbc::Opcode::Add || add_i.saturate) continue;
+    uint8_t b_op = 0;
+    if (OperandsOppositeSign(add_i.operands[1], inst.operands[3], mask,
                              &ctx.shader.relativeOperands)) {
-      bOp = 2;
-    } else if (OperandsOppositeSign(addI.operands[2], inst.operands[3], mask,
+      b_op = 2;
+    } else if (OperandsOppositeSign(add_i.operands[2], inst.operands[3], mask,
                                     &ctx.shader.relativeOperands)) {
-      bOp = 1;
+      b_op = 1;
     } else {
       continue;
     }
-    const uint32_t skip[1] = {addIdx};
-    if (HasClobberBetween(ctx.phase, addIdx, idx, addI, bOp, skip, 1,
+    const uint32_t skip[1] = {add_idx};
+    if (HasClobberBetween(ctx.phase, add_idx, idx, add_i, b_op, skip, 1,
                           &ctx.shader.relativeOperands)) {
       continue;
     }
@@ -355,9 +345,9 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
     cop.valueType = static_cast<uint8_t>(ValueType::Float32);
     cop.argCount = 3;
     cop.args[0] = {idx, 3, mask, false, false};
-    cop.args[1] = {addIdx, bOp, mask, false, false};
-    cop.args[2] = {idx, wOp, mask, false, false};
-    cop.consumedInsts[0] = addIdx;
+    cop.args[1] = {add_idx, b_op, mask, false, false};
+    cop.args[2] = {idx, w_op, mask, false, false};
+    cop.consumedInsts[0] = add_idx;
     cop.consumedCount = 1;
     ctx.Commit(idx, cop);
     return true;
@@ -369,43 +359,38 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
 bool TryMatchSign(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::ItoF) return false;
-  uint32_t iaddIdx = 0;
-  if (!FindSingleProducer(ctx, idx, 1, mask, 1, false, false, iaddIdx)) {
+  uint32_t iadd_idx = 0;
+  if (!FindSingleProducer(ctx, idx, 1, mask, 1, false, false, iadd_idx)) {
     return false;
   }
-  const auto& ia = ctx.phase.insts[iaddIdx];
+  const auto& ia = ctx.phase.insts[iadd_idx];
   if (ia.opcode != dxbc::Opcode::IAdd) return false;
-  uint8_t negOp = 0, posOp = 0;
-  if (ia.operands[1].modifier == dxbc::OperandModifier::Neg &&
-      ia.operands[2].modifier == dxbc::OperandModifier::None) {
-    negOp = 1; posOp = 2;
-  } else if (ia.operands[2].modifier == dxbc::OperandModifier::Neg &&
-             ia.operands[1].modifier == dxbc::OperandModifier::None) {
-    negOp = 2; posOp = 1;
+  uint8_t neg_op = 0, pos_op = 0;
+  if (ia.operands[1].modifier == dxbc::OperandModifier::Neg && ia.operands[2].modifier == dxbc::OperandModifier::None) {
+    neg_op = 1;
+    pos_op = 2;
+  } else if (ia.operands[2].modifier == dxbc::OperandModifier::Neg && ia.operands[1].modifier == dxbc::OperandModifier::None) {
+    neg_op = 2;
+    pos_op = 1;
   }
-  uint32_t ltPosIdx = 0, ltNegIdx = 0;
-  if (negOp == 0 ||
-      !FindSingleProducer(ctx, iaddIdx, negOp, mask, 1, false, true, ltPosIdx) ||
-      !FindSingleProducer(ctx, iaddIdx, posOp, mask, 1, false, false, ltNegIdx)) {
+  uint32_t lt_pos_idx = 0, lt_neg_idx = 0;
+  if (neg_op == 0 || !FindSingleProducer(ctx, iadd_idx, neg_op, mask, 1, false, true, lt_pos_idx) || !FindSingleProducer(ctx, iadd_idx, pos_op, mask, 1, false, false, lt_neg_idx)) {
     return false;
   }
-  const auto& lp = ctx.phase.insts[ltPosIdx];
-  const auto& ln = ctx.phase.insts[ltNegIdx];
-  if (lp.opcode != dxbc::Opcode::Lt || ln.opcode != dxbc::Opcode::Lt ||
-      !IsImmScalarBits(lp.operands[1], mask, 0u) ||
-      !IsImmScalarBits(ln.operands[2], mask, 0u) ||
-      !OperandsEqual(lp.operands[2], ln.operands[1], mask)) {
+  const auto& lp = ctx.phase.insts[lt_pos_idx];
+  const auto& ln = ctx.phase.insts[lt_neg_idx];
+  if (lp.opcode != dxbc::Opcode::Lt || ln.opcode != dxbc::Opcode::Lt || !IsImmScalarBits(lp.operands[1], mask, 0u) || !IsImmScalarBits(ln.operands[2], mask, 0u) || !OperandsEqual(lp.operands[2], ln.operands[1], mask)) {
     return false;
   }
-  const uint32_t skip[3] = {ltPosIdx, ltNegIdx, iaddIdx};
-  if (HasClobberBetween(ctx.phase, ltPosIdx, idx, lp, 2, skip, 3)) {
+  const uint32_t skip[3] = {lt_pos_idx, lt_neg_idx, iadd_idx};
+  if (HasClobberBetween(ctx.phase, lt_pos_idx, idx, lp, 2, skip, 3)) {
     return false;
   }
   CollapsedOp cop;
   cop.kind = CollapseKind::Sign;
   cop.valueType = static_cast<uint8_t>(ValueType::Float32);
   cop.argCount = 1;
-  cop.args[0] = {ltPosIdx, 2, mask, false, false};
+  cop.args[0] = {lt_pos_idx, 2, mask, false, false};
   std::memcpy(cop.consumedInsts, skip, sizeof(skip));
   cop.consumedCount = 3;
   ctx.Commit(idx, cop);
@@ -416,40 +401,34 @@ bool TryMatchSign(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
 bool TryMatchFaceforward(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::MovC) return false;
-  uint8_t dummyLane = 0;
-  const uint32_t cnt = SingleMaskLane(mask, dummyLane);
-  if (cnt < 2 || cnt > 4 ||
-      !IsNegMod(inst.operands[2].modifier) ||
-      IsNegMod(inst.operands[3].modifier) ||
-      !OperandsOppositeSign(inst.operands[2], inst.operands[3], mask)) {
+  uint8_t dummy_lane = 0;
+  const uint32_t cnt = SingleMaskLane(mask, dummy_lane);
+  if (cnt < 2 || cnt > 4 || !IsNegMod(inst.operands[2].modifier) || IsNegMod(inst.operands[3].modifier) || !OperandsOppositeSign(inst.operands[2], inst.operands[3], mask)) {
     return false;
   }
-  uint32_t geIdx = 0, dpIdx = 0;
-  if (!SameSingleLaneProd(ctx, idx, 1, 1, false, geIdx)) return false;
-  const auto& geI = ctx.phase.insts[geIdx];
-  if (geI.opcode != dxbc::Opcode::Ge ||
-      !IsImmScalarBits(geI.operands[2], MaskForOperandWrite(geI.operands[0]), 0u) ||
-      !SameSingleLaneProd(ctx, geIdx, 1, 1, false, dpIdx)) {
+  uint32_t ge_idx = 0, dp_idx = 0;
+  if (!SameSingleLaneProd(ctx, idx, 1, 1, false, ge_idx)) return false;
+  const auto& ge_i = ctx.phase.insts[ge_idx];
+  if (ge_i.opcode != dxbc::Opcode::Ge || !IsImmScalarBits(ge_i.operands[2], MaskForOperandWrite(ge_i.operands[0]), 0u) || !SameSingleLaneProd(ctx, ge_idx, 1, 1, false, dp_idx)) {
     return false;
   }
-  const auto& dpI = ctx.phase.insts[dpIdx];
-  const uint8_t dim = DpDim(dpI.opcode);
-  if (dim != cnt || dpI.saturate) return false;
-  const uint8_t dpMask = static_cast<uint8_t>((1u << dim) - 1u);
-  const uint32_t skip[2] = {dpIdx, geIdx};
-  if (HasClobberBetween(ctx.phase, dpIdx, idx, dpI, 1, skip, 2) ||
-      HasClobberBetween(ctx.phase, dpIdx, idx, dpI, 2, skip, 2)) {
+  const auto& dp_i = ctx.phase.insts[dp_idx];
+  const uint8_t dim = DpDim(dp_i.opcode);
+  if (dim != cnt || dp_i.saturate) return false;
+  const uint8_t dp_mask = static_cast<uint8_t>((1u << dim) - 1u);
+  const uint32_t skip[2] = {dp_idx, ge_idx};
+  if (HasClobberBetween(ctx.phase, dp_idx, idx, dp_i, 1, skip, 2) || HasClobberBetween(ctx.phase, dp_idx, idx, dp_i, 2, skip, 2)) {
     return false;
   }
   CollapsedOp cop;
   cop.kind = CollapseKind::Faceforward;
   cop.valueType = static_cast<uint8_t>(ValueType::Float32);
   cop.argCount = 3;
-  cop.args[0] = {idx, 3, mask, false, false};     // n
-  cop.args[1] = {dpIdx, 1, dpMask, false, false}; // i
-  cop.args[2] = {dpIdx, 2, dpMask, false, false}; // ng
-  cop.consumedInsts[0] = dpIdx;
-  cop.consumedInsts[1] = geIdx;
+  cop.args[0] = {idx, 3, mask, false, false};        // n
+  cop.args[1] = {dp_idx, 1, dp_mask, false, false};  // i
+  cop.args[2] = {dp_idx, 2, dp_mask, false, false};  // ng
+  cop.consumedInsts[0] = dp_idx;
+  cop.consumedInsts[1] = ge_idx;
   cop.consumedCount = 2;
   ctx.Commit(idx, cop);
   return true;
@@ -459,28 +438,28 @@ bool TryMatchFaceforward(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
 bool TryMatchStep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::And) return false;
-  uint8_t tOp = 0;
-  if (IsImmScalarBits(inst.operands[2], mask, 0x3F800000u)) tOp = 1;
-  else if (IsImmScalarBits(inst.operands[1], mask, 0x3F800000u)) tOp = 2;
-  if (tOp == 0) return false;
-  uint32_t geIdx = 0;
-  if (!FindSingleProducer(ctx, idx, tOp, mask, 1, false, false, geIdx)) {
+  uint8_t t_op = 0;
+  if (IsImmScalarBits(inst.operands[2], mask, 0x3F800000u))
+    t_op = 1;
+  else if (IsImmScalarBits(inst.operands[1], mask, 0x3F800000u))
+    t_op = 2;
+  if (t_op == 0) return false;
+  uint32_t ge_idx = 0;
+  if (!FindSingleProducer(ctx, idx, t_op, mask, 1, false, false, ge_idx)) {
     return false;
   }
-  const auto& geI = ctx.phase.insts[geIdx];
-  const uint32_t skip[1] = {geIdx};
-  if (geI.opcode != dxbc::Opcode::Ge ||
-      HasClobberBetween(ctx.phase, geIdx, idx, geI, 1, skip, 1) ||
-      HasClobberBetween(ctx.phase, geIdx, idx, geI, 2, skip, 1)) {
+  const auto& ge_i = ctx.phase.insts[ge_idx];
+  const uint32_t skip[1] = {ge_idx};
+  if (ge_i.opcode != dxbc::Opcode::Ge || HasClobberBetween(ctx.phase, ge_idx, idx, ge_i, 1, skip, 1) || HasClobberBetween(ctx.phase, ge_idx, idx, ge_i, 2, skip, 1)) {
     return false;
   }
   CollapsedOp cop;
   cop.kind = CollapseKind::Step;
   cop.valueType = static_cast<uint8_t>(ValueType::Float32);
   cop.argCount = 2;
-  cop.args[0] = {geIdx, 2, mask, false, false};
-  cop.args[1] = {geIdx, 1, mask, false, false};
-  cop.consumedInsts[0] = geIdx;
+  cop.args[0] = {ge_idx, 2, mask, false, false};
+  cop.args[1] = {ge_idx, 1, mask, false, false};
+  cop.consumedInsts[0] = ge_idx;
   cop.consumedCount = 1;
   ctx.Commit(idx, cop);
   return true;
@@ -492,7 +471,7 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::And) return false;
 
-  auto isPureFloatUnary = [](dxbc::Opcode op) -> bool {
+  auto is_pure_float_unary = [](dxbc::Opcode op) -> bool {
     switch (op) {
       case dxbc::Opcode::Sqrt:
       case dxbc::Opcode::Rsq:
@@ -510,72 +489,69 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
     }
   };
 
-  uint8_t dummyLane = 0;
-  const bool isScalar = (SingleMaskLane(mask, dummyLane) == 1);
+  uint8_t dummy_lane = 0;
+  const bool is_scalar = (SingleMaskLane(mask, dummy_lane) == 1);
 
   for (int swap = 0; swap < 2; ++swap) {
-    const uint8_t cmpOp = swap == 0 ? 1 : 2;
-    const uint8_t valOp = swap == 0 ? 2 : 1;
-    uint32_t cmpIdx = 0;
-    const bool foundCmp =
-        isScalar ? SameSingleLaneProd(ctx, idx, cmpOp, 1, false, cmpIdx)
-                 : FindSingleProducer(ctx, idx, cmpOp, mask, 1, false, false,
-                                      cmpIdx);
-    if (!foundCmp) {
+    const uint8_t cmp_op = swap == 0 ? 1 : 2;
+    const uint8_t val_op = swap == 0 ? 2 : 1;
+    uint32_t cmp_idx = 0;
+    const bool found_cmp =
+        is_scalar ? SameSingleLaneProd(ctx, idx, cmp_op, 1, false, cmp_idx)
+                  : FindSingleProducer(ctx, idx, cmp_op, mask, 1, false, false,
+                                       cmp_idx);
+    if (!found_cmp) {
       continue;
     }
-    const auto& cmpI = ctx.phase.insts[cmpIdx];
-    const uint8_t cmpMask = MaskForOperandWrite(cmpI.operands[0]);
-    if (!IsComparisonOpcode(cmpI.opcode) || cmpI.saturate) continue;
-    const auto& valOperand = inst.operands[valOp];
-    if (cmpI.opcode == dxbc::Opcode::Ge &&
-        IsImmScalarBits(valOperand, mask, 0x3F800000u)) {
+    const auto& cmp_i = ctx.phase.insts[cmp_idx];
+    const uint8_t cmp_mask = MaskForOperandWrite(cmp_i.operands[0]);
+    if (!IsComparisonOpcode(cmp_i.opcode) || cmp_i.saturate) continue;
+    const auto& val_operand = inst.operands[val_op];
+    if (cmp_i.opcode == dxbc::Opcode::Ge && IsImmScalarBits(val_operand, mask, 0x3F800000u)) {
       continue;
     }
     // Never collapse if val is itself a comparison mask.
-    if (valOperand.type == dxbc::OperandType::Temp) {
-      bool isCmp = false;
+    if (val_operand.type == dxbc::OperandType::Temp) {
+      bool is_cmp = false;
       for (uint32_t ui : ctx.ul.instUses[idx]) {
         const auto& u = ctx.uses[ui];
-        if (u.opIdx == valOp && !u.reachingDefs.empty() &&
-            ctx.defs[u.reachingDefs[0]].isCmp) {
-          isCmp = true;
+        if (u.opIdx == val_op && !u.reachingDefs.empty() && ctx.defs[u.reachingDefs[0]].isCmp) {
+          is_cmp = true;
           break;
         }
       }
-      if (isCmp) continue;
+      if (is_cmp) continue;
     }
 
     // Subcase B: val is produced by a single-use pure float unary op (e.g. sqrt).
-    uint32_t valProdIdx = 0;
-    const bool foundValProd =
-        isScalar ? SameSingleLaneProd(ctx, idx, valOp, 1, false, valProdIdx)
-                 : FindSingleProducer(ctx, idx, valOp, mask, 1, false, false,
-                                      valProdIdx);
-    if (foundValProd) {
-      const auto& valProdI = ctx.phase.insts[valProdIdx];
-      const uint8_t valMask = MaskForOperandWrite(valProdI.operands[0]);
-      if (valProdIdx != cmpIdx && isPureFloatUnary(valProdI.opcode) &&
-          IsDefaultPrec(valProdI) && !valProdI.saturate) {
-        const uint32_t skip2[2] = {cmpIdx, valProdIdx};
-        if (!HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 1, skip2, 2,
-                               &ctx.shader.relativeOperands) &&
-            !HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 2, skip2, 2,
-                               &ctx.shader.relativeOperands) &&
-            !HasClobberBetween(ctx.phase, valProdIdx, idx, valProdI, 1, skip2,
-                               2, &ctx.shader.relativeOperands)) {
+    uint32_t val_prod_idx = 0;
+    const bool found_val_prod =
+        is_scalar ? SameSingleLaneProd(ctx, idx, val_op, 1, false, val_prod_idx)
+                  : FindSingleProducer(ctx, idx, val_op, mask, 1, false, false,
+                                       val_prod_idx);
+    if (found_val_prod) {
+      const auto& val_prod_i = ctx.phase.insts[val_prod_idx];
+      const uint8_t val_mask = MaskForOperandWrite(val_prod_i.operands[0]);
+      if (val_prod_idx != cmp_idx && is_pure_float_unary(val_prod_i.opcode) && IsDefaultPrec(val_prod_i) && !val_prod_i.saturate) {
+        const uint32_t skip2[2] = {cmp_idx, val_prod_idx};
+        if (!HasClobberBetween(ctx.phase, cmp_idx, idx, cmp_i, 1, skip2, 2,
+                               &ctx.shader.relativeOperands)
+            && !HasClobberBetween(ctx.phase, cmp_idx, idx, cmp_i, 2, skip2, 2,
+                                  &ctx.shader.relativeOperands)
+            && !HasClobberBetween(ctx.phase, val_prod_idx, idx, val_prod_i, 1, skip2,
+                                  2, &ctx.shader.relativeOperands)) {
           CollapsedOp cop;
           cop.kind = CollapseKind::SelectZero;
           cop.valueType = static_cast<uint8_t>(ValueType::Float32);
-          cop.cmpOpcode = static_cast<uint16_t>(cmpI.opcode);
-          cop.valOpcode = static_cast<uint16_t>(valProdI.opcode);
-          cop.valSaturate = valProdI.saturate;
+          cop.cmpOpcode = static_cast<uint16_t>(cmp_i.opcode);
+          cop.valOpcode = static_cast<uint16_t>(val_prod_i.opcode);
+          cop.valSaturate = val_prod_i.saturate;
           cop.argCount = 3;
-          cop.args[0] = {cmpIdx, 1, cmpMask, isScalar, false};
-          cop.args[1] = {cmpIdx, 2, cmpMask, isScalar, false};
-          cop.args[2] = {valProdIdx, 1, valMask, isScalar, false};
-          cop.consumedInsts[0] = cmpIdx;
-          cop.consumedInsts[1] = valProdIdx;
+          cop.args[0] = {cmp_idx, 1, cmp_mask, is_scalar, false};
+          cop.args[1] = {cmp_idx, 2, cmp_mask, is_scalar, false};
+          cop.args[2] = {val_prod_idx, 1, val_mask, is_scalar, false};
+          cop.consumedInsts[0] = cmp_idx;
+          cop.consumedInsts[1] = val_prod_idx;
           cop.consumedCount = 2;
           ctx.Commit(idx, cop);
           return true;
@@ -584,60 +560,61 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
     }
 
     // Subcase A: direct known Float32 temp or non-subnormal float immediate.
-    bool valIsFloat = false;
-    if (valOperand.type == dxbc::OperandType::Temp &&
-        valOperand.modifier == dxbc::OperandModifier::None) {
-      valIsFloat = true;
-      for (uint8_t c = 0; c < 4 && valIsFloat; ++c) {
+    bool val_is_float = false;
+    if (val_operand.type == dxbc::OperandType::Temp && val_operand.modifier == dxbc::OperandModifier::None) {
+      val_is_float = true;
+      for (uint8_t c = 0; c < 4 && val_is_float; ++c) {
         if ((mask & (1u << c)) == 0) continue;
-        const uint8_t sl = valOperand.SourceLane(c);
+        const uint8_t sl = val_operand.SourceLane(c);
         bool found = false;
         for (uint32_t ui : ctx.ul.instUses[idx]) {
           const auto& u = ctx.uses[ui];
-          if (u.opIdx != valOp || u.lane != sl) continue;
-          if (u.reachingDefs.empty()) { valIsFloat = false; break; }
+          if (u.opIdx != val_op || u.lane != sl) continue;
+          if (u.reachingDefs.empty()) {
+            val_is_float = false;
+            break;
+          }
           for (uint32_t rd : u.reachingDefs) {
             if (ctx.defBanks[rd] != StorageBank::Float32) {
-              valIsFloat = false;
+              val_is_float = false;
               break;
             }
           }
           found = true;
           break;
         }
-        if (!found) valIsFloat = false;
+        if (!found) val_is_float = false;
       }
-    } else if (valOperand.type == dxbc::OperandType::Immediate32 &&
-               valOperand.modifier == dxbc::OperandModifier::None) {
-      valIsFloat = true;
+    } else if (val_operand.type == dxbc::OperandType::Immediate32 && val_operand.modifier == dxbc::OperandModifier::None) {
+      val_is_float = true;
       for (uint8_t c = 0; c < 4; ++c) {
         if ((mask & (1u << c)) == 0) continue;
-        const uint32_t bits = valOperand.imm32[valOperand.SourceLane(c)];
+        const uint32_t bits = val_operand.imm32[val_operand.SourceLane(c)];
         if (bits != 0u && IsSubnormalOrRawIntBits(bits)) {
-          valIsFloat = false;
+          val_is_float = false;
           break;
         }
       }
     }
-    if (!valIsFloat) continue;
+    if (!val_is_float) continue;
 
-    const uint32_t skip1[1] = {cmpIdx};
-    if (HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 1, skip1, 1,
-                          &ctx.shader.relativeOperands) ||
-        HasClobberBetween(ctx.phase, cmpIdx, idx, cmpI, 2, skip1, 1,
-                          &ctx.shader.relativeOperands)) {
+    const uint32_t skip1[1] = {cmp_idx};
+    if (HasClobberBetween(ctx.phase, cmp_idx, idx, cmp_i, 1, skip1, 1,
+                          &ctx.shader.relativeOperands)
+        || HasClobberBetween(ctx.phase, cmp_idx, idx, cmp_i, 2, skip1, 1,
+                             &ctx.shader.relativeOperands)) {
       continue;
     }
     CollapsedOp cop;
     cop.kind = CollapseKind::SelectZero;
     cop.valueType = static_cast<uint8_t>(ValueType::Float32);
-    cop.cmpOpcode = static_cast<uint16_t>(cmpI.opcode);
+    cop.cmpOpcode = static_cast<uint16_t>(cmp_i.opcode);
     cop.valOpcode = 0;
     cop.argCount = 3;
-    cop.args[0] = {cmpIdx, 1, cmpMask, isScalar, false};
-    cop.args[1] = {cmpIdx, 2, cmpMask, isScalar, false};
-    cop.args[2] = {idx, valOp, mask, isScalar, false};
-    cop.consumedInsts[0] = cmpIdx;
+    cop.args[0] = {cmp_idx, 1, cmp_mask, is_scalar, false};
+    cop.args[1] = {cmp_idx, 2, cmp_mask, is_scalar, false};
+    cop.args[2] = {idx, val_op, mask, is_scalar, false};
+    cop.consumedInsts[0] = cmp_idx;
     cop.consumedCount = 1;
     ctx.Commit(idx, cop);
     return true;
@@ -648,55 +625,55 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
 // 9. Saturate / Clamp (2-op, NaN-exact order!)
 bool TryMatchSaturateClamp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
-  if (inst.opcode != dxbc::Opcode::Min &&
-      inst.opcode != dxbc::Opcode::IMin &&
-      inst.opcode != dxbc::Opcode::UMin) {
+  if (inst.opcode != dxbc::Opcode::Min && inst.opcode != dxbc::Opcode::IMin && inst.opcode != dxbc::Opcode::UMin) {
     return false;
   }
-  const dxbc::Opcode wantMax =
-      inst.opcode == dxbc::Opcode::Min ? dxbc::Opcode::Max
+  const dxbc::Opcode want_max =
+      inst.opcode == dxbc::Opcode::Min    ? dxbc::Opcode::Max
       : inst.opcode == dxbc::Opcode::IMin ? dxbc::Opcode::IMax
                                           : dxbc::Opcode::UMax;
   const ValueType vt =
-      inst.opcode == dxbc::Opcode::Min ? ValueType::Float32
+      inst.opcode == dxbc::Opcode::Min    ? ValueType::Float32
       : inst.opcode == dxbc::Opcode::IMin ? ValueType::Sint32
                                           : ValueType::Uint32;
   for (int swap = 0; swap < 2; ++swap) {
-    const uint8_t mOp = swap == 0 ? 1 : 2;
-    const uint8_t hiOp = swap == 0 ? 2 : 1;
-    uint32_t mxIdx = 0;
-    if (!FindSingleProducer(ctx, idx, mOp, mask, 1, false, false, mxIdx)) {
+    const uint8_t m_op = swap == 0 ? 1 : 2;
+    const uint8_t hi_op = swap == 0 ? 2 : 1;
+    uint32_t mx_idx = 0;
+    if (!FindSingleProducer(ctx, idx, m_op, mask, 1, false, false, mx_idx)) {
       continue;
     }
-    const auto& mxI = ctx.phase.insts[mxIdx];
-    if (mxI.opcode != wantMax || mxI.saturate) continue;
-    uint8_t loOp = 2, xOp = 1;
-    const bool isHiOne = (vt == ValueType::Float32 &&
-                          IsImmScalarBits(inst.operands[hiOp], mask, 0x3F800000u));
-    bool isSat = false;
-    if (isHiOne && IsImmScalarBits(mxI.operands[2], mask, 0u)) {
-      isSat = true; xOp = 1; loOp = 2;
-    } else if (isHiOne && IsImmScalarBits(mxI.operands[1], mask, 0u)) {
-      isSat = true; xOp = 2; loOp = 1;
+    const auto& mx_i = ctx.phase.insts[mx_idx];
+    if (mx_i.opcode != want_max || mx_i.saturate) continue;
+    uint8_t lo_op = 2, x_op = 1;
+    const bool is_hi_one = (vt == ValueType::Float32 && IsImmScalarBits(inst.operands[hi_op], mask, 0x3F800000u));
+    bool is_sat = false;
+    if (is_hi_one && IsImmScalarBits(mx_i.operands[2], mask, 0u)) {
+      is_sat = true;
+      x_op = 1;
+      lo_op = 2;
+    } else if (is_hi_one && IsImmScalarBits(mx_i.operands[1], mask, 0u)) {
+      is_sat = true;
+      x_op = 2;
+      lo_op = 1;
     }
-    const uint32_t skip[1] = {mxIdx};
-    if (HasClobberBetween(ctx.phase, mxIdx, idx, mxI, xOp, skip, 1) ||
-        (!isSat && HasClobberBetween(ctx.phase, mxIdx, idx, mxI, loOp, skip, 1))) {
+    const uint32_t skip[1] = {mx_idx};
+    if (HasClobberBetween(ctx.phase, mx_idx, idx, mx_i, x_op, skip, 1) || (!is_sat && HasClobberBetween(ctx.phase, mx_idx, idx, mx_i, lo_op, skip, 1))) {
       continue;
     }
     CollapsedOp cop;
-    cop.kind = isSat ? CollapseKind::Saturate : CollapseKind::Clamp;
+    cop.kind = is_sat ? CollapseKind::Saturate : CollapseKind::Clamp;
     cop.valueType = static_cast<uint8_t>(vt);
-    if (isSat) {
+    if (is_sat) {
       cop.argCount = 1;
-      cop.args[0] = {mxIdx, xOp, mask, false, false};
+      cop.args[0] = {mx_idx, x_op, mask, false, false};
     } else {
       cop.argCount = 3;
-      cop.args[0] = {mxIdx, xOp, mask, false, false};
-      cop.args[1] = {mxIdx, loOp, mask, false, false};
-      cop.args[2] = {idx, hiOp, mask, false, false};
+      cop.args[0] = {mx_idx, x_op, mask, false, false};
+      cop.args[1] = {mx_idx, lo_op, mask, false, false};
+      cop.args[2] = {idx, hi_op, mask, false, false};
     }
-    cop.consumedInsts[0] = mxIdx;
+    cop.consumedInsts[0] = mx_idx;
     cop.consumedCount = 1;
     ctx.Commit(idx, cop);
     return true;

@@ -11,11 +11,11 @@ namespace dxbc2hlsl::emit {
 namespace {
 
 std::string RegisterDecl(char prefix, uint32_t slot, uint32_t space,
-                         uint32_t lower, uint32_t upper, bool isSm51) {
+                         uint32_t lower, uint32_t upper, bool is_sm51) {
   std::string s = " : register(";
   s.push_back(prefix);
-  s += std::to_string(isSm51 ? lower : slot);
-  if (isSm51 && space > 0) {
+  s += std::to_string(is_sm51 ? lower : slot);
+  if (is_sm51 && space > 0) {
     s += ", space" + std::to_string(space);
   }
   s.push_back(')');
@@ -23,8 +23,8 @@ std::string RegisterDecl(char prefix, uint32_t slot, uint32_t space,
   return s;
 }
 
-std::string ArraySuffix(uint32_t lower, uint32_t upper, bool isSm51) {
-  if (!isSm51 || upper == lower) return "";
+std::string ArraySuffix(uint32_t lower, uint32_t upper, bool is_sm51) {
+  if (!is_sm51 || upper == lower) return "";
   if (upper == 0xFFFFFFFFu) return "[]";
   return "[" + std::to_string(upper - lower + 1u) + "]";
 }
@@ -56,11 +56,9 @@ std::string SrvTypeName(const analysis::SrvLayout& s) {
     case dxbc::ResourceDim::Texture2DArray:
       return "Texture2DArray<" + elem + ">";
     case dxbc::ResourceDim::Texture2DMS:
-      return "Texture2DMS<" + elem + ", " +
-             std::to_string(s.sampleCount ? s.sampleCount : 4u) + ">";
+      return "Texture2DMS<" + elem + ", " + std::to_string(s.sampleCount ? s.sampleCount : 4u) + ">";
     case dxbc::ResourceDim::Texture2DMSArray:
-      return "Texture2DMSArray<" + elem + ", " +
-             std::to_string(s.sampleCount ? s.sampleCount : 4u) + ">";
+      return "Texture2DMSArray<" + elem + ", " + std::to_string(s.sampleCount ? s.sampleCount : 4u) + ">";
     case dxbc::ResourceDim::Texture3D:
       return "Texture3D<" + elem + ">";
     case dxbc::ResourceDim::TextureCube:
@@ -128,17 +126,17 @@ std::string HexU32(uint32_t v) {
 }  // namespace
 
 void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
-                   const char* indentStr) {
+                   const char* indent_str) {
   const auto& pt = ctx.PhaseTypes();
-  static constexpr StorageBank kBanks[7] = {
-      StorageBank::Float32,    StorageBank::Uint32,     StorageBank::Sint32,
-      StorageBank::Bool,       StorageBank::Min16Float, StorageBank::Min16Int,
+  static constexpr StorageBank BANKS[7] = {
+      StorageBank::Float32, StorageBank::Uint32, StorageBank::Sint32,
+      StorageBank::Bool, StorageBank::Min16Float, StorageBank::Min16Int,
       StorageBank::Min16Uint};
   for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
     if (ctx.mode == Mode::Readable) continue;
-    for (StorageBank b : kBanks) {
+    for (StorageBank b : BANKS) {
       if (!pt.IsTempBankUsed(r, b)) continue;
-      std::string decl = indentStr;
+      std::string decl = indent_str;
       decl += prefix;
       if (pt.IsTempBankPrecise(r, b)) decl += "precise ";
       const std::string vt = VectorTypeName(BankToValueType(b), 4);
@@ -147,23 +145,23 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
     }
   }
   if (ctx.mode == Mode::Readable) {
-    constexpr size_t kPerLine = 8;
-    for (StorageBank b : kBanks) {
+    constexpr size_t k_per_line = 8;
+    for (StorageBank b : BANKS) {
       const std::string vt = VectorTypeName(BankToValueType(b), 4);
       const char* zero = (b == StorageBank::Bool) ? "false" : "0";
-      auto emitGroup = [&](bool wantPrecise) {
+      auto emit_group = [&](bool want_precise) {
         std::vector<std::string> names;
         for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
           if (!pt.IsTempBankUsed(r, b)) continue;
-          if (pt.IsTempBankPrecise(r, b) != wantPrecise) continue;
+          if (pt.IsTempBankPrecise(r, b) != want_precise) continue;
           names.push_back(TempName(r, b));
         }
-        for (size_t i = 0; i < names.size(); i += kPerLine) {
-          out += indentStr;
+        for (size_t i = 0; i < names.size(); i += k_per_line) {
+          out += indent_str;
           out += prefix;
-          if (wantPrecise) out += "precise ";
+          if (want_precise) out += "precise ";
           out += vt + " ";
-          const size_t end = std::min(names.size(), i + kPerLine);
+          const size_t end = std::min(names.size(), i + k_per_line);
           for (size_t j = i; j < end; ++j) {
             if (j > i) out += ", ";
             out += names[j] + " = " + zero;
@@ -171,30 +169,27 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
           out += ";\n";
         }
       };
-      emitGroup(false);
-      emitGroup(true);
+      emit_group(false);
+      emit_group(true);
     }
   }
   for (const auto& xt : ctx.layout.indexableTemps) {
     if (xt.phaseIdx != ctx.phaseIdx) continue;
     const std::string t =
         VectorTypeName(xt.storageType, static_cast<uint8_t>(xt.components));
-    out += std::string(indentStr) + prefix + t + " x" +
-           std::to_string(xt.reg) + "[" + std::to_string(xt.count) +
-           "] = (" + t + "[" + std::to_string(xt.count) + "])0;\n";
+    out += std::string(indent_str) + prefix + t + " x" + std::to_string(xt.reg) + "[" + std::to_string(xt.count) + "] = (" + t + "[" + std::to_string(xt.count) + "])0;\n";
   }
 }
 
 void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
-  const bool isSm51 = ctx.shader.IsSm51();
+  const bool is_sm51 = ctx.shader.IsSm51();
 
   // 0. Optional debug metadata header from SDBG/SPDB when requested
-  if (ctx.emitDebugNames && (ctx.mode == Mode::Readable || ctx.emitComments) &&
-      ctx.debugInfo && ctx.debugInfo->valid) {
-    bool emittedHeader = false;
+  if (ctx.emitDebugNames && (ctx.mode == Mode::Readable || ctx.emitComments) && ctx.debugInfo && ctx.debugInfo->valid) {
+    bool emitted_header = false;
     if (!ctx.debugInfo->sourceFile.empty()) {
       out += "// Source: " + ctx.debugInfo->sourceFile + "\n";
-      emittedHeader = true;
+      emitted_header = true;
     }
     if (!ctx.debugInfo->entryPoint.empty()) {
       out += "// Entry: " + ctx.debugInfo->entryPoint;
@@ -202,13 +197,13 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
         out += " (" + ctx.debugInfo->profile + ")";
       }
       out.push_back('\n');
-      emittedHeader = true;
+      emitted_header = true;
     }
     if (!ctx.debugInfo->compilerInfo.empty()) {
       out += "// Compiler: " + ctx.debugInfo->compilerInfo + "\n";
-      emittedHeader = true;
+      emitted_header = true;
     }
-    if (emittedHeader) out.push_back('\n');
+    if (emitted_header) out.push_back('\n');
   }
 
   // 1. Conditional helper macros/functions (ONLY emitted if used!)
@@ -277,68 +272,57 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
         "  return (x == 0 || x == -1) ? -1 : (31 - firstbithigh(x));\n"
         "}\n";
   }
-  if (ctx.needAsFloatBits || ctx.needUmulHi || ctx.needImulHi || ctx.needBfi ||
-      ctx.needUbfe || ctx.needIbfe || ctx.needFirstBitHi ||
-      ctx.needFirstBitSHi) {
+  if (ctx.needAsFloatBits || ctx.needUmulHi || ctx.needImulHi || ctx.needBfi || ctx.needUbfe || ctx.needIbfe || ctx.needFirstBitHi || ctx.needFirstBitSHi) {
     out.push_back('\n');
   }
 
-  auto ensureBlankLine = [](std::string& s) {
+  auto ensure_blank_line = [](std::string& s) {
     if (!s.empty() && !s.ends_with("\n\n")) s.push_back('\n');
   };
 
   // 2. Structured buffer element structs
-  bool anyElemStruct = false;
+  bool any_elem_struct = false;
   for (const auto& s : ctx.layout.srvs) {
     if (!s.isStructured) continue;
-    anyElemStruct = true;
+    any_elem_struct = true;
     const uint32_t dwords = std::max(1u, (s.stride + 3u) / 4u);
-    out += "struct " + s.elemTypeName + " {\n  uint d[" +
-           std::to_string(dwords) + "];\n};\n";
+    out += "struct " + s.elemTypeName + " {\n  uint d[" + std::to_string(dwords) + "];\n};\n";
   }
   for (const auto& u : ctx.layout.uavs) {
     if (!u.isStructured) continue;
-    anyElemStruct = true;
+    any_elem_struct = true;
     const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
     if (u.hasSignedAtomic) {
       out += "struct " + u.elemTypeName + " {\n";
       for (uint32_t d = 0; d < dwords; ++d) {
-        const bool isInt =
+        const bool is_int =
             d < u.signedDwordSlots.size() && u.signedDwordSlots[d];
-        out += "  " + std::string(isInt ? "int" : "uint") + " f" +
-               std::to_string(d) + ";\n";
+        out += "  " + std::string(is_int ? "int" : "uint") + " f" + std::to_string(d) + ";\n";
       }
       out += "};\n";
     } else {
-      out += "struct " + u.elemTypeName + " {\n  uint d[" +
-             std::to_string(dwords) + "];\n};\n";
+      out += "struct " + u.elemTypeName + " {\n  uint d[" + std::to_string(dwords) + "];\n};\n";
     }
   }
-  if (anyElemStruct) ensureBlankLine(out);
+  if (any_elem_struct) ensure_blank_line(out);
 
   // 3. Constant buffers (hoisted structs paired directly above first using
   //    cbuffer; named packoffset members in Mode::Readable; raw float4 array
   //    with in-cbuffer RDEF layout comment placed before the array otherwise)
-  std::unordered_set<std::string> emittedHoistedStructs;
+  std::unordered_set<std::string> emitted_hoisted_structs;
   for (const auto& cb : ctx.layout.cbuffers) {
-    ensureBlankLine(out);
-    if (isSm51 && cb.upperBound != cb.lowerBound) {
-      out += "struct " + cb.name + "_t {\n  float4 d[" +
-             std::to_string(cb.vec4Size) + "];\n};\n";
-      out += "ConstantBuffer<" + cb.name + "_t> " + cb.name +
-             ArraySuffix(cb.lowerBound, cb.upperBound, true) +
-             RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
-                          cb.upperBound, true) +
-             ";\n";
+    ensure_blank_line(out);
+    if (is_sm51 && cb.upperBound != cb.lowerBound) {
+      out += "struct " + cb.name + "_t {\n  float4 d[" + std::to_string(cb.vec4Size) + "];\n};\n";
+      out += "ConstantBuffer<" + cb.name + "_t> " + cb.name + ArraySuffix(cb.lowerBound, cb.upperBound, true) + RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound, cb.upperBound, true) + ";\n";
     } else if (ctx.mode == Mode::Readable && cb.canUseNamedMembers) {
       for (const auto& item : cb.declItems) {
-        if (!item.isStruct ||
-            emittedHoistedStructs.count(item.structTypeName) > 0) {
+        if (!item.isStruct || emitted_hoisted_structs.count(item.structTypeName) > 0) {
           continue;
         }
         for (const auto& st : ctx.layout.hoistedCBufferStructs) {
           if (st.typeName == item.structTypeName) {
-            emittedHoistedStructs.insert(st.typeName);
+            emitted_hoisted_structs.insert(st.typeName);
             out += "struct " + st.typeName + " {\n";
             for (const auto& f : st.fields) {
               out += "  " + VectorTypeName(f.type, f.cols) + " " + f.name;
@@ -352,12 +336,9 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
           }
         }
       }
-      const std::string& blkName =
+      const std::string& blk_name =
           cb.declBufferName.empty() ? cb.name : cb.declBufferName;
-      out += "cbuffer " + blkName +
-             RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
-                          cb.upperBound, isSm51) +
-             " {\n";
+      out += "cbuffer " + blk_name + RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound, cb.upperBound, is_sm51) + " {\n";
       for (const auto& item : cb.declItems) {
         const uint32_t row = item.startOffset / 16u;
         const uint8_t comp =
@@ -369,8 +350,7 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
           }
           out += " : packoffset(c" + std::to_string(row) + ");\n";
         } else {
-          out += "  " + VectorTypeName(item.type, item.cols) + " " +
-                 item.varName;
+          out += "  " + VectorTypeName(item.type, item.cols) + " " + item.varName;
           if (item.arrayLen > 0) {
             out += "[" + std::to_string(item.arrayLen) + "]";
           }
@@ -384,16 +364,13 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
       }
       out += "};\n";
     } else {
-      out += "cbuffer " + cb.name + "_cb" +
-             RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound,
-                          cb.upperBound, isSm51) +
-             " {\n";
+      out += "cbuffer " + cb.name + "_cb" + RegisterDecl('b', cb.bindSlot, cb.space, cb.lowerBound, cb.upperBound, is_sm51) + " {\n";
       if (ctx.mode == Mode::Readable && cb.rdef && !cb.rdef->vars.empty()) {
         int emitted = 0;
         std::string comment = "  // RDEF layout:\n";
-        auto emitVar = [&](auto& self, const dxbc::ReflectionVarType& t,
-                           const std::string& path, uint32_t off,
-                           int depth) -> void {
+        auto emit_var = [&](auto& self, const dxbc::ReflectionVarType& t,
+                            const std::string& path, uint32_t off,
+                            int depth) -> void {
           if (depth > 8) return;
           if (!t.members.empty() && t.elements == 0) {
             for (const auto& m : t.members) {
@@ -414,22 +391,20 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
           ++emitted;
         };
         for (const auto& v : cb.rdef->vars) {
-          emitVar(emitVar, v.type, v.name, v.startOffset, 0);
+          emit_var(emit_var, v.type, v.name, v.startOffset, 0);
         }
         if (emitted > 0) out += comment;
       }
-      out += "  float4 " + cb.name + "[" + std::to_string(cb.vec4Size) +
-             "];\n};\n";
+      out += "  float4 " + cb.name + "[" + std::to_string(cb.vec4Size) + "];\n};\n";
     }
   }
 
   // 4. Immediate constant buffer
   if (!ctx.shader.icb.empty()) {
-    ensureBlankLine(out);
+    ensure_blank_line(out);
     const std::string t =
         ctx.layout.icbStorageType == ValueType::Uint32 ? "uint4" : "float4";
-    out += "static const " + t + " icb[" +
-           std::to_string(ctx.shader.icb.size()) + "] = {\n";
+    out += "static const " + t + " icb[" + std::to_string(ctx.shader.icb.size()) + "] = {\n";
     for (size_t i = 0; i < ctx.shader.icb.size(); ++i) {
       const auto& v = ctx.shader.icb[i];
       out += "  " + t + "(";
@@ -448,42 +423,30 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
 
   // 5. SRVs, Samplers, UAVs
   if (!ctx.layout.srvs.empty()) {
-    ensureBlankLine(out);
+    ensure_blank_line(out);
     for (const auto& s : ctx.layout.srvs) {
-      out += SrvTypeName(s) + " " + s.name +
-             ArraySuffix(s.bindSlot, s.upperBound, isSm51) +
-             RegisterDecl('t', s.bindSlot, s.space, s.bindSlot, s.upperBound,
-                          isSm51) +
-             ";\n";
+      out += SrvTypeName(s) + " " + s.name + ArraySuffix(s.bindSlot, s.upperBound, is_sm51) + RegisterDecl('t', s.bindSlot, s.space, s.bindSlot, s.upperBound, is_sm51) + ";\n";
     }
   }
   if (!ctx.layout.samplers.empty()) {
-    ensureBlankLine(out);
+    ensure_blank_line(out);
     for (const auto& s : ctx.layout.samplers) {
       const char* st = (s.mode == dxbc::SamplerMode::Comparison)
                            ? "SamplerComparisonState"
                            : "SamplerState";
-      out += std::string(st) + " " + s.name +
-             ArraySuffix(s.bindSlot, s.upperBound, isSm51) +
-             RegisterDecl('s', s.bindSlot, s.space, s.bindSlot, s.upperBound,
-                          isSm51) +
-             ";\n";
+      out += std::string(st) + " " + s.name + ArraySuffix(s.bindSlot, s.upperBound, is_sm51) + RegisterDecl('s', s.bindSlot, s.space, s.bindSlot, s.upperBound, is_sm51) + ";\n";
     }
   }
   if (!ctx.layout.uavs.empty()) {
-    ensureBlankLine(out);
+    ensure_blank_line(out);
     for (const auto& u : ctx.layout.uavs) {
       if (u.globallyCoherent) out += "globallycoherent ";
-      out += UavTypeName(u) + " " + u.name +
-             ArraySuffix(u.bindSlot, u.upperBound, isSm51) +
-             RegisterDecl('u', u.bindSlot, u.space, u.bindSlot, u.upperBound,
-                          isSm51) +
-             ";\n";
+      out += UavTypeName(u) + " " + u.name + ArraySuffix(u.bindSlot, u.upperBound, is_sm51) + RegisterDecl('u', u.bindSlot, u.space, u.bindSlot, u.upperBound, is_sm51) + ";\n";
     }
   }
 
   // 6. TGSM (groupshared)
-  if (!ctx.layout.tgsm.empty()) ensureBlankLine(out);
+  if (!ctx.layout.tgsm.empty()) ensure_blank_line(out);
   for (const auto& g : ctx.layout.tgsm) {
     const uint32_t dwords = g.isStructured
                                 ? std::max(1u, (g.stride + 3u) / 4u)
@@ -492,71 +455,60 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
       case analysis::TgsmMode::StructTypedFields:
         out += "struct " + g.name + "_t {\n";
         for (uint32_t d = 0; d < dwords; ++d) {
-          const bool isInt =
+          const bool is_int =
               d < g.signedDwordSlots.size() && g.signedDwordSlots[d];
-          out += "  " + std::string(isInt ? "int" : "uint") + " f" +
-                 std::to_string(d) + ";\n";
+          out += "  " + std::string(is_int ? "int" : "uint") + " f" + std::to_string(d) + ";\n";
         }
         out += "};\n";
-        out += "groupshared " + g.name + "_t " + g.name + "[" +
-               std::to_string(g.count) + "];\n";
+        out += "groupshared " + g.name + "_t " + g.name + "[" + std::to_string(g.count) + "];\n";
         break;
       case analysis::TgsmMode::StructUintArray:
-        out += "struct " + g.name + "_t {\n  uint d[" + std::to_string(dwords) +
-               "];\n};\n";
-        out += "groupshared " + g.name + "_t " + g.name + "[" +
-               std::to_string(g.count) + "];\n";
+        out += "struct " + g.name + "_t {\n  uint d[" + std::to_string(dwords) + "];\n};\n";
+        out += "groupshared " + g.name + "_t " + g.name + "[" + std::to_string(g.count) + "];\n";
         break;
       case analysis::TgsmMode::RawMixedStruct:
         out += "struct " + g.name + "_t {\n";
         for (uint32_t d = 0; d < dwords; ++d) {
-          const bool isInt =
+          const bool is_int =
               d < g.signedDwordSlots.size() && g.signedDwordSlots[d];
-          out += "  " + std::string(isInt ? "int" : "uint") + " f" +
-                 std::to_string(d) + ";\n";
+          out += "  " + std::string(is_int ? "int" : "uint") + " f" + std::to_string(d) + ";\n";
         }
         out += "};\n";
         out += "groupshared " + g.name + "_t " + g.name + ";\n";
         break;
       case analysis::TgsmMode::RawSintArray:
-        out += "groupshared int " + g.name + "[" + std::to_string(dwords) +
-               "];\n";
+        out += "groupshared int " + g.name + "[" + std::to_string(dwords) + "];\n";
         break;
       case analysis::TgsmMode::RawUintArray:
       default:
-        out += "groupshared uint " + g.name + "[" + std::to_string(dwords) +
-               "];\n";
+        out += "groupshared uint " + g.name + "[" + std::to_string(dwords) + "];\n";
         break;
     }
   }
 
-  ensureBlankLine(out);
+  ensure_blank_line(out);
 }
 
 void EmitDecls(EmitContext& ctx, std::string& out) {
   EmitResourceDeclsOnly(ctx, out);
 
   // 7. Entry point output struct (for VS/PS/DS/etc.)
-  const bool isCs = (ctx.shader.stage == dxbc::ShaderStage::Compute);
-  const std::string outStruct = OutStructName(ctx.shader.stage);
-  if (ctx.returnsStruct && !isCs && !ctx.sigs.outputs.empty()) {
-    out += "struct " + outStruct + " {\n";
+  const bool is_cs = (ctx.shader.stage == dxbc::ShaderStage::Compute);
+  const std::string out_struct = OutStructName(ctx.shader.stage);
+  if (ctx.returnsStruct && !is_cs && !ctx.sigs.outputs.empty()) {
+    out += "struct " + out_struct + " {\n";
     for (const auto& f : ctx.sigs.outputs) {
-      out += std::string("  ") +
-             (f.interp == dxbc::InterpolationMode::Constant ? "nointerpolation " : "") +
-             FormatSigType(f) + " " + f.fieldName +
-             (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
+      out += std::string("  ") + (f.interp == dxbc::InterpolationMode::Constant ? "nointerpolation " : "") + FormatSigType(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") + " : " + f.semantic + ";\n";
     }
     out += "};\n\n";
   }
 
   // Emit static globals + subroutine forward decls if the phase has Label/Call.
   if (ctx.hasSubroutines) {
-    if (ctx.returnsStruct) out += "static " + outStruct + " o;\n";
-    if (!isCs) {
+    if (ctx.returnsStruct) out += "static " + out_struct + " o;\n";
+    if (!is_cs) {
       for (const auto& f : ctx.sigs.inputs) {
-        out += "static " + FormatSigType(f) + " " + f.fieldName +
-               (f.isArray1 ? "[1]" : "") + ";\n";
+        out += "static " + FormatSigType(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") + ";\n";
       }
       if (HasSysValInput(ctx.shader, dxbc::OperandType::InputPrimitiveId)) {
         out += "static uint vPrim;\n";
@@ -593,79 +545,74 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   }
 
   // 8. Entry point attributes & signature
-  if (isCs) {
-    out += "[numthreads(" + std::to_string(ctx.shader.threadGroupSize[0]) +
-           ", " + std::to_string(ctx.shader.threadGroupSize[1]) + ", " +
-           std::to_string(ctx.shader.threadGroupSize[2]) + ")]\n";
+  if (is_cs) {
+    out += "[numthreads(" + std::to_string(ctx.shader.threadGroupSize[0]) + ", " + std::to_string(ctx.shader.threadGroupSize[1]) + ", " + std::to_string(ctx.shader.threadGroupSize[2]) + ")]\n";
   }
   if ((ctx.shader.globalFlags & dxbc::GlobalFlags::kForceEarlyDepthStencil) != 0) {
     out += "[earlydepthstencil]\n";
   }
 
-  std::string sigHeader;
+  std::string sig_header;
   if (ctx.returnsStruct) {
-    sigHeader = outStruct + " main(";
+    sig_header = out_struct + " main(";
   } else if (ctx.singleReturnOutput) {
-    sigHeader = FormatSigType(ctx.sigs.outputs[0]) + " main(";
+    sig_header = FormatSigType(ctx.sigs.outputs[0]) + " main(";
   } else {
-    sigHeader = "void main(";
+    sig_header = "void main(";
   }
-  out += sigHeader;
-  const std::string paramCont = ",\n" + std::string(sigHeader.size(), ' ');
+  out += sig_header;
+  const std::string param_cont = ",\n" + std::string(sig_header.size(), ' ');
 
-  bool firstParam = true;
-  auto addParam = [&](const std::string& p) {
-    if (!firstParam) out += paramCont;
-    firstParam = false;
+  bool first_param = true;
+  auto add_param = [&](const std::string& p) {
+    if (!first_param) out += param_cont;
+    first_param = false;
     out += p;
   };
 
-  if (!isCs) {
+  if (!is_cs) {
     for (const auto& f : ctx.sigs.inputs) {
       std::string p;
-      if (ctx.shader.stage == dxbc::ShaderStage::Pixel &&
-          !f.isPostInterpSysVal) {
+      if (ctx.shader.stage == dxbc::ShaderStage::Pixel && !f.isPostInterpSysVal) {
         p += analysis::InterpolationQualifier(f.interp);
       }
-      p += FormatSigType(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") +
-           ": " + f.semantic;
-      addParam(p);
+      p += FormatSigType(f) + " " + f.fieldName + (f.isArray1 ? "[1]" : "") + ": " + f.semantic;
+      add_param(p);
     }
-    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputPrimitiveId) &&
-        !ctx.sigs.FindInput(0xFFFFFFFFu, 0)) {
+    if (HasSysValInput(ctx.shader, dxbc::OperandType::InputPrimitiveId) && !ctx.sigs.FindInput(0xFFFFFFFFu, 0)) {
       bool already = false;
       for (const auto& f : ctx.sigs.inputs) {
         if (f.sysVal == dxbc::SystemValue::PrimitiveId) already = true;
       }
-      if (!already) addParam("uint vPrim: SV_PrimitiveID");
+      if (!already) add_param("uint vPrim: SV_PrimitiveID");
     }
     if (HasSysValInput(ctx.shader, dxbc::OperandType::InputCoverageMask)) {
       bool already = false;
       for (const auto& f : ctx.sigs.inputs) {
         if (f.sysVal == dxbc::SystemValue::Coverage) already = true;
       }
-      if (!already) addParam("uint vCoverage: SV_Coverage");
+      if (!already) add_param("uint vCoverage: SV_Coverage");
     }
     if (HasSysValInput(ctx.shader, dxbc::OperandType::InnerCoverage)) {
       bool already = false;
       for (const auto& f : ctx.sigs.inputs) {
         if (f.sysVal == dxbc::SystemValue::InnerCoverage) already = true;
       }
-      if (!already) addParam("uint vInnerCoverage: SV_InnerCoverage");
+      if (!already) add_param("uint vInnerCoverage: SV_InnerCoverage");
     }
   } else {
     if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadId)) {
-      addParam("uint3 vThreadID: SV_DispatchThreadID");
+      add_param("uint3 vThreadID: SV_DispatchThreadID");
     }
     if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadGroupId)) {
-      addParam("uint3 vThreadGroupID: SV_GroupID");
+      add_param("uint3 vThreadGroupID: SV_GroupID");
     }
     if (HasSysValInput(ctx.shader, dxbc::OperandType::InputThreadIdInGroup)) {
-      addParam("uint3 vThreadIDInGroup: SV_GroupThreadID");
+      add_param("uint3 vThreadIDInGroup: SV_GroupThreadID");
     }
     if (HasSysValInput(ctx.shader,
                        dxbc::OperandType::InputThreadIdInGroupFlattened)) {
-      addParam("uint vThreadIDInGroupFlattened: SV_GroupIndex");
+      add_param("uint vThreadIDInGroupFlattened: SV_GroupIndex");
     }
   }
   out += ")";
@@ -674,9 +621,9 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   }
   out += " {\n";
 
-  const size_t localsStart = out.size();
+  const size_t locals_start = out.size();
   if (ctx.returnsStruct) {
-    out += "  " + outStruct + " o = (" + outStruct + ")0;\n";
+    out += "  " + out_struct + " o = (" + out_struct + ")0;\n";
   } else if (ctx.singleReturnOutput) {
     const auto& f = ctx.sigs.outputs[0];
     const char* zero = (f.type == ValueType::Bool) ? "false" : "0";
@@ -685,8 +632,7 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
 
   // 9. Local typed temp declarations + 10. Indexable temps (xN)
   EmitTempDecls(ctx, out, "", "  ");
-  if (ctx.mode == Mode::Readable && out.size() > localsStart &&
-      !ctx.body.empty()) {
+  if (ctx.mode == Mode::Readable && out.size() > locals_start && !ctx.body.empty()) {
     out.push_back('\n');
   }
 }

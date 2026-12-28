@@ -4,10 +4,10 @@
 #include "test_common.h"
 
 #if defined(_WIN32)
-  #ifndef WIN32_LEAN_AND_MEAN
-    #define WIN32_LEAN_AND_MEAN
-  #endif
-  #include <windows.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 void TestInvalidInputs() {
@@ -32,7 +32,7 @@ void TestInvalidInputs() {
   CHECK(!dxbc2hlsl::dxbc::ParseContainer(trunc, c, err));
 }
 
-void TestDecodeAsmEdgeOps(const char* path, bool expectRdef) {
+void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef) {
   const auto bytes = ReadFile(path);
   CHECK(!bytes.empty());
   if (bytes.empty()) return;
@@ -41,7 +41,7 @@ void TestDecodeAsmEdgeOps(const char* path, bool expectRdef) {
   dxbc2hlsl::dxbc::Container c;
   CHECK(dxbc2hlsl::dxbc::ParseContainer(bytes, c, err));
   CHECK(!c.shdr.empty());
-  CHECK(expectRdef ? !c.rdef.empty() : c.rdef.empty());
+  CHECK(expect_rdef ? !c.rdef.empty() : c.rdef.empty());
 
   dxbc2hlsl::dxbc::DecodedShader shader;
   CHECK(dxbc2hlsl::dxbc::DecodeShader(c.shdr, shader, err));
@@ -53,27 +53,26 @@ void TestDecodeAsmEdgeOps(const char* path, bool expectRdef) {
   CHECK(shader.threadGroupSize[2] == 1);
   CHECK(!shader.phases.empty());
 
-  bool sawUAddC = false, sawUSubB = false, sawUMul = false, sawDAdd = false;
-  bool sawCallC = false, sawRetC = false, sawLabel = false;
+  bool saw_u_add_c = false, saw_u_sub_b = false, saw_u_mul = false, saw_d_add = false;
+  bool saw_call_c = false, saw_ret_c = false, saw_label = false;
   for (const auto& inst : shader.phases[0].insts) {
     using Op = dxbc2hlsl::dxbc::Opcode;
-    if (inst.opcode == Op::UAddC) sawUAddC = true;
-    if (inst.opcode == Op::USubB) sawUSubB = true;
-    if (inst.opcode == Op::UMul) sawUMul = true;
-    if (inst.opcode == Op::DAdd) sawDAdd = true;
-    if (inst.opcode == Op::CallC) sawCallC = true;
-    if (inst.opcode == Op::RetC) sawRetC = true;
-    if (inst.opcode == Op::Label) sawLabel = true;
+    if (inst.opcode == Op::UAddC) saw_u_add_c = true;
+    if (inst.opcode == Op::USubB) saw_u_sub_b = true;
+    if (inst.opcode == Op::UMul) saw_u_mul = true;
+    if (inst.opcode == Op::DAdd) saw_d_add = true;
+    if (inst.opcode == Op::CallC) saw_call_c = true;
+    if (inst.opcode == Op::RetC) saw_ret_c = true;
+    if (inst.opcode == Op::Label) saw_label = true;
   }
-  CHECK(sawUAddC);
-  CHECK(sawUSubB);
-  CHECK(sawUMul);
-  CHECK(sawDAdd);
-  CHECK(sawCallC);
-  CHECK(sawRetC);
-  CHECK(sawLabel);
+  CHECK(saw_u_add_c);
+  CHECK(saw_u_sub_b);
+  CHECK(saw_u_mul);
+  CHECK(saw_d_add);
+  CHECK(saw_call_c);
+  CHECK(saw_ret_c);
+  CHECK(saw_label);
 }
-
 
 void TestSdbgParser() {
   using namespace dxbc2hlsl::dxbc;
@@ -82,24 +81,23 @@ void TestSdbgParser() {
   const std::string comp = "Microsoft (R) HLSL Shader Compiler 9.29.952.3111";
   const std::string entry = "ps_main";
   const std::string prof = "ps_5_0";
-  const uint32_t compRel = static_cast<uint32_t>(src.size());
-  const uint32_t entryRel = compRel + static_cast<uint32_t>(comp.size()) + 1u;
-  const uint32_t profRel = entryRel + static_cast<uint32_t>(entry.size()) + 1u;
+  const uint32_t comp_rel = static_cast<uint32_t>(src.size());
+  const uint32_t entry_rel = comp_rel + static_cast<uint32_t>(comp.size()) + 1u;
+  const uint32_t prof_rel = entry_rel + static_cast<uint32_t>(entry.size()) + 1u;
   const std::string payload =
-      src + comp + std::string(1, '\0') + entry + std::string(1, '\0') + prof +
-      std::string(1, '\0');
+      src + comp + std::string(1, '\0') + entry + std::string(1, '\0') + prof + std::string(1, '\0');
   std::vector<uint8_t> buf(84 + payload.size(), 0);
-  auto writeU32 = [&](size_t off, uint32_t v) {
+  auto write_u32 = [&](size_t off, uint32_t v) {
     buf[off] = static_cast<uint8_t>(v & 0xFFu);
     buf[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
     buf[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
     buf[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
   };
-  writeU32(0, 84);
-  writeU32(1 * 4, compRel);
-  writeU32(2 * 4, entryRel);
-  writeU32(3 * 4, profRel);
-  writeU32(20 * 4, 0);  // asciiBase = headerSize + 0
+  write_u32(0, 84);
+  write_u32(1 * 4, comp_rel);
+  write_u32(2 * 4, entry_rel);
+  write_u32(3 * 4, prof_rel);
+  write_u32(20 * 4, 0);  // asciiBase = headerSize + 0
   for (size_t i = 0; i < payload.size(); ++i) {
     buf[84 + i] = static_cast<uint8_t>(payload[i]);
   }
@@ -117,28 +115,27 @@ void TestSdbgParser() {
   CHECK(!info.valid);
 }
 
-
 void TestWave3SdbgExtractInspectAndCAbi() {
   using namespace dxbc2hlsl;
   // 1. Build a minimal synthetic SDBG chunk with 1 file entry.
   const std::string fname = "test_shader.hlsl";
   const std::string fsrc = "float4 main() : SV_Target { return 1.0; }\n";
   std::vector<uint8_t> chunk(84u + 16u + fname.size() + fsrc.size(), 0);
-  auto putU32 = [&](size_t off, uint32_t v) {
+  auto put_u32 = [&](size_t off, uint32_t v) {
     chunk[off + 0] = static_cast<uint8_t>(v & 0xFFu);
     chunk[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
     chunk[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
     chunk[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
   };
-  putU32(0, 84u);                  // headerSize
-  putU32(5u * 4u, 1u);             // numFiles
-  putU32(6u * 4u, 0u);             // filesRel (at headerSize + 0)
-  putU32(20u * 4u, 16u);           // asciiRel (at headerSize + 16)
+  put_u32(0, 84u);         // headerSize
+  put_u32(5u * 4u, 1u);    // numFiles
+  put_u32(6u * 4u, 0u);    // filesRel (at headerSize + 0)
+  put_u32(20u * 4u, 16u);  // asciiRel (at headerSize + 16)
   // file[0]: {nameOff, nameLen, srcOff, srcLen}
-  putU32(84u + 0u, 0u);
-  putU32(84u + 4u, static_cast<uint32_t>(fname.size()));
-  putU32(84u + 8u, static_cast<uint32_t>(fname.size()));
-  putU32(84u + 12u, static_cast<uint32_t>(fsrc.size()));
+  put_u32(84u + 0u, 0u);
+  put_u32(84u + 4u, static_cast<uint32_t>(fname.size()));
+  put_u32(84u + 8u, static_cast<uint32_t>(fname.size()));
+  put_u32(84u + 12u, static_cast<uint32_t>(fsrc.size()));
   std::copy(fname.begin(), fname.end(), chunk.begin() + 100);
   std::copy(fsrc.begin(), fsrc.end(), chunk.begin() + 100 + fname.size());
 
@@ -149,7 +146,7 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   CHECK(extracted[0].content == fsrc);
 
   // Out-of-bounds srcLen must be rejected cleanly.
-  putU32(84u + 12u, 999999u);
+  put_u32(84u + 12u, 999999u);
   CHECK(!dxbc::ExtractSdbgSources(chunk, dxbc::kFourCC_SDBG, extracted));
   CHECK(extracted.empty());
 
@@ -175,8 +172,7 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   CHECK(dxbc2hlsl_decompile(bytes.data(), bytes.size(), &copts, &cres) == 1);
   CHECK(cres.ok == 1);
   CHECK(cres.hlsl != nullptr && cres.hlsl_len > 0);
-  CHECK(cres.target_profile != nullptr &&
-        std::string(cres.target_profile) == "cs_5_0");
+  CHECK(cres.target_profile != nullptr && std::string(cres.target_profile) == "cs_5_0");
   dxbc2hlsl_free_result(&cres);
   CHECK(cres.hlsl == nullptr);
 
@@ -190,15 +186,15 @@ void TestWave3SdbgExtractInspectAndCAbi() {
 
 void TestSharedLibraryDllExports() {
 #if defined(_WIN32)
-  char exePath[MAX_PATH] = {};
-  const DWORD len = GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+  char exe_path[MAX_PATH] = {};
+  const DWORD len = GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
   CHECK(len > 0 && len < MAX_PATH);
-  std::string dllPath(exePath, len);
-  const size_t slash = dllPath.find_last_of("\\/");
-  dllPath = (slash == std::string::npos) ? "dxbc2hlsl.dll"
-                                         : (dllPath.substr(0, slash + 1) + "dxbc2hlsl.dll");
+  std::string dll_path(exe_path, len);
+  const size_t slash = dll_path.find_last_of("\\/");
+  dll_path = (slash == std::string::npos) ? "dxbc2hlsl.dll"
+                                          : (dll_path.substr(0, slash + 1) + "dxbc2hlsl.dll");
 
-  HMODULE dll = LoadLibraryA(dllPath.c_str());
+  HMODULE dll = LoadLibraryA(dll_path.c_str());
   CHECK(dll != nullptr);
   if (!dll) return;
 
@@ -208,29 +204,27 @@ void TestSharedLibraryDllExports() {
   using FnExtract = char* (*)(const uint8_t*, size_t, size_t*, char**);
   using FnFreeStr = void (*)(char*);
 
-  auto fnDefault = reinterpret_cast<FnDefaultOpts>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_default_options")));
-  auto fnDecomp = reinterpret_cast<FnDecompile>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_decompile")));
-  auto fnFreeRes = reinterpret_cast<FnFreeResult>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_result")));
-  auto fnExtract = reinterpret_cast<FnExtract>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_extract_source")));
-  auto fnFreeStr = reinterpret_cast<FnFreeStr>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_string")));
+  auto fn_default = reinterpret_cast<FnDefaultOpts>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_default_options")));
+  auto fn_decomp = reinterpret_cast<FnDecompile>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_decompile")));
+  auto fn_free_res = reinterpret_cast<FnFreeResult>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_result")));
+  auto fn_extract = reinterpret_cast<FnExtract>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_extract_source")));
+  auto fn_free_str = reinterpret_cast<FnFreeStr>(reinterpret_cast<void*>(GetProcAddress(dll, "dxbc2hlsl_free_string")));
 
-  CHECK(fnDefault != nullptr);
-  CHECK(fnDecomp != nullptr);
-  CHECK(fnFreeRes != nullptr);
-  CHECK(fnExtract != nullptr);
-  CHECK(fnFreeStr != nullptr);
+  CHECK(fn_default != nullptr);
+  CHECK(fn_decomp != nullptr);
+  CHECK(fn_free_res != nullptr);
+  CHECK(fn_extract != nullptr);
+  CHECK(fn_free_str != nullptr);
 
-  if (fnDefault && fnDecomp && fnFreeRes) {
+  if (fn_default && fn_decomp && fn_free_res) {
     const auto bytes = ReadFile("tests/fixtures/asm_edge_ops-cs_5_0-full.cso");
     CHECK(!bytes.empty());
-    dxbc2hlsl_options_t opts = fnDefault();
+    dxbc2hlsl_options_t opts = fn_default();
     dxbc2hlsl_result_t res{};
-    CHECK(fnDecomp(bytes.data(), bytes.size(), &opts, &res) == 1);
+    CHECK(fn_decomp(bytes.data(), bytes.size(), &opts, &res) == 1);
     CHECK(res.ok == 1 && res.hlsl != nullptr && res.hlsl_len > 0);
-    fnFreeRes(&res);
+    fn_free_res(&res);
   }
   FreeLibrary(dll);
 #endif
 }
-
-

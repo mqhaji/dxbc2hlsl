@@ -29,13 +29,13 @@ void WriteU32(std::vector<uint8_t>& buf, size_t off, uint32_t v) {
 }
 
 void ExerciseAllApis(const std::vector<uint8_t>& buf) {
-  Options optsR;
-  optsR.mode = Mode::Readable;
-  (void)dxbc2hlsl::Decompile(buf, optsR);
+  Options opts_r;
+  opts_r.mode = Mode::Readable;
+  (void)dxbc2hlsl::Decompile(buf, opts_r);
 
-  Options optsE;
-  optsE.mode = Mode::Exact;
-  (void)dxbc2hlsl::Decompile(buf, optsE);
+  Options opts_e;
+  opts_e.mode = Mode::Exact;
+  (void)dxbc2hlsl::Decompile(buf, opts_e);
 
   (void)dxbc2hlsl::Inspect(buf);
   (void)dxbc2hlsl::ExtractDebugSources(buf);
@@ -48,18 +48,21 @@ void ExerciseAllApis(const std::vector<uint8_t>& buf) {
 
 std::vector<uint8_t> MakeMinimalDxbc(uint32_t fourcc,
                                      const std::vector<uint8_t>& payload) {
-  const uint32_t headerSize = 32u + 4u;  // 32B DXBC header + 1 chunk offset
-  const uint32_t chunkSize = 8u + static_cast<uint32_t>(payload.size());
-  std::vector<uint8_t> out(headerSize + chunkSize, 0);
-  out[0] = 'D'; out[1] = 'X'; out[2] = 'B'; out[3] = 'C';
+  const uint32_t header_size = 32u + 4u;  // 32B DXBC header + 1 chunk offset
+  const uint32_t chunk_size = 8u + static_cast<uint32_t>(payload.size());
+  std::vector<uint8_t> out(header_size + chunk_size, 0);
+  out[0] = 'D';
+  out[1] = 'X';
+  out[2] = 'B';
+  out[3] = 'C';
   WriteU32(out, 20, 1u);  // version
   WriteU32(out, 24, static_cast<uint32_t>(out.size()));
   WriteU32(out, 28, 1u);  // chunkCount
-  WriteU32(out, 32, headerSize);
-  WriteU32(out, headerSize, fourcc);
-  WriteU32(out, headerSize + 4u, static_cast<uint32_t>(payload.size()));
+  WriteU32(out, 32, header_size);
+  WriteU32(out, header_size, fourcc);
+  WriteU32(out, header_size + 4u, static_cast<uint32_t>(payload.size()));
   if (!payload.empty()) {
-    std::memcpy(out.data() + headerSize + 8u, payload.data(), payload.size());
+    std::memcpy(out.data() + header_size + 8u, payload.data(), payload.size());
   }
   return out;
 }
@@ -85,7 +88,10 @@ void TestFuzzDecoderAndCAbi() {
   // 2. Crafted pathological containers.
   {
     std::vector<uint8_t> bad(64, 0);
-    bad[0] = 'D'; bad[1] = 'X'; bad[2] = 'B'; bad[3] = 'C';
+    bad[0] = 'D';
+    bad[1] = 'X';
+    bad[2] = 'B';
+    bad[3] = 'C';
     WriteU32(bad, 24, 0xFFFFFFFFu);  // huge totalSize
     WriteU32(bad, 28, 0xFFFFFFFFu);  // huge chunkCount
     ExerciseAllApis(bad);
@@ -98,17 +104,17 @@ void TestFuzzDecoderAndCAbi() {
   // Huge RDEF counts / cyclic member offsets.
   {
     std::vector<uint8_t> rdef(64, 0);
-    WriteU32(rdef, 0, 0x7FFFFFFFu);   // cbCount
+    WriteU32(rdef, 0, 0x7FFFFFFFu);  // cbCount
     WriteU32(rdef, 4, 28u);
-    WriteU32(rdef, 8, 0x7FFFFFFFu);   // resCount
+    WriteU32(rdef, 8, 0x7FFFFFFFu);  // resCount
     WriteU32(rdef, 12, 28u);
     WriteU32(rdef, 16, 0x0501u);
     ExerciseAllApis(MakeMinimalDxbc(dxbc::kFourCC_RDEF, rdef));
 
     // Self-referential struct type (depth cap must stop recursion cleanly).
     std::vector<uint8_t> cyc(160, 0);
-    WriteU32(cyc, 0, 1u);     // cbCount
-    WriteU32(cyc, 4, 28u);    // cbOffset
+    WriteU32(cyc, 0, 1u);   // cbCount
+    WriteU32(cyc, 4, 28u);  // cbOffset
     WriteU32(cyc, 16, 0x0500u);
     // cb[0] at 28 (24 bytes): varCount=1, varOffset=52
     WriteU32(cyc, 32, 1u);
@@ -116,8 +122,8 @@ void TestFuzzDecoderAndCAbi() {
     // var[0] at 52 (40 bytes): typeOffset=92
     WriteU32(cyc, 52 + 12, 92u);
     // type at 92 (16 bytes): Struct, memberCount=1, memberOffset=108
-    cyc[92] = 3;  // ShaderVarClass::Struct
-    cyc[102] = 1; // memberCount = 1
+    cyc[92] = 3;   // ShaderVarClass::Struct
+    cyc[102] = 1;  // memberCount = 1
     WriteU32(cyc, 104, 108u);
     // member[0] at 108 (12 bytes): typeOff=92 (cycle!)
     WriteU32(cyc, 112, 92u);
@@ -137,8 +143,8 @@ void TestFuzzDecoderAndCAbi() {
   // Malformed SHEX with huge tempCount / indexable temp / invalid opcodes.
   {
     std::vector<uint8_t> shex(48, 0);
-    WriteU32(shex, 0, 0x00050050u);  // cs_5_0
-    WriteU32(shex, 4, 12u);          // len in dwords
+    WriteU32(shex, 0, 0x00050050u);         // cs_5_0
+    WriteU32(shex, 4, 12u);                 // len in dwords
     WriteU32(shex, 8, (1u << 11) | 0x4Du);  // dcl_temps 0x7FFFFFFF (wait: clamped?)
     WriteU32(shex, 12, 0x00100000u);
     WriteU32(shex, 16, 0xFFFFFFFFu);
@@ -169,7 +175,10 @@ void TestFuzzDecoderAndCAbi() {
     }
     // Keep DXBC magic intact on most iterations so parser dives deeper.
     if ((i % 10) != 0 && mut.size() >= 4) {
-      mut[0] = 'D'; mut[1] = 'X'; mut[2] = 'B'; mut[3] = 'C';
+      mut[0] = 'D';
+      mut[1] = 'X';
+      mut[2] = 'B';
+      mut[3] = 'C';
     }
     ExerciseAllApis(mut);
   }

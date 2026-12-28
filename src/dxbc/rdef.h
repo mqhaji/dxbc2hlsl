@@ -17,7 +17,7 @@ namespace dxbc2hlsl::dxbc {
 struct ReflectionVarType {
   std::string name;
   std::string typeName;  // RD11 struct/type name (empty when absent)
-  uint32_t offset = 0;  // byte offset relative to parent struct (0 for top-level)
+  uint32_t offset = 0;   // byte offset relative to parent struct (0 for top-level)
   ShaderVarClass varClass = ShaderVarClass::Scalar;
   ShaderVarType varType = ShaderVarType::Float;
   uint16_t rows = 1;

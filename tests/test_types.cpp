@@ -14,13 +14,13 @@ void TestLiveRangeSplittingAndNoOpCoerce() {
   dxbc::Phase phase;
   phase.tempCount = 2;
 
-  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+  auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false, uint8_t lane = 0) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Temp;
     op.numComponents = 4;
     op.indexDims = 1;
     op.indices[0].imm = reg;
-    if (isSrc) {
+    if (is_src) {
       op.selMode = dxbc::OperandSelectionMode::Select1;
       op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
     } else {
@@ -29,7 +29,7 @@ void TestLiveRangeSplittingAndNoOpCoerce() {
     }
     return op;
   };
-  auto makeImm = [](uint32_t bits) {
+  auto make_imm = [](uint32_t bits) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Immediate32;
     op.numComponents = 4;
@@ -42,32 +42,32 @@ void TestLiveRangeSplittingAndNoOpCoerce() {
   dxbc::Instruction i0;
   i0.opcode = dxbc::Opcode::Mov;
   i0.numOperands = 2;
-  i0.operands[0] = makeTemp(0, 1);
-  i0.operands[1] = makeImm(0x3FC00000u);  // 1.5f
+  i0.operands[0] = make_temp(0, 1);
+  i0.operands[1] = make_imm(0x3FC00000u);  // 1.5f
   phase.insts.push_back(i0);
 
   dxbc::Instruction i1;
   i1.opcode = dxbc::Opcode::Add;
   i1.numOperands = 3;
-  i1.operands[0] = makeTemp(1, 1);
-  i1.operands[1] = makeTemp(0, 0, true, 0);
-  i1.operands[2] = makeImm(0x40000000u);  // 2.0f
+  i1.operands[0] = make_temp(1, 1);
+  i1.operands[1] = make_temp(0, 0, true, 0);
+  i1.operands[2] = make_imm(0x40000000u);  // 2.0f
   phase.insts.push_back(i1);
 
   // Live range 2: r0.x = 1u (subnormal bit pattern); r1.y = r0.x ^ 3u;  (pure Uint32!)
   dxbc::Instruction i2;
   i2.opcode = dxbc::Opcode::Mov;
   i2.numOperands = 2;
-  i2.operands[0] = makeTemp(0, 1);
-  i2.operands[1] = makeImm(1u);
+  i2.operands[0] = make_temp(0, 1);
+  i2.operands[1] = make_imm(1u);
   phase.insts.push_back(i2);
 
   dxbc::Instruction i3;
   i3.opcode = dxbc::Opcode::Xor;
   i3.numOperands = 3;
-  i3.operands[0] = makeTemp(1, 2);
-  i3.operands[1] = makeTemp(0, 0, true, 0);
-  i3.operands[2] = makeImm(3u);
+  i3.operands[0] = make_temp(1, 2);
+  i3.operands[1] = make_temp(0, 0, true, 0);
+  i3.operands[2] = make_imm(3u);
   phase.insts.push_back(i3);
 
   shader.phases.push_back(phase);
@@ -175,8 +175,7 @@ void TestAtomicUavAndTgsmLayout() {
   CHECK(u0 != nullptr && u0->isScalar);
   const auto* g0 = layout.FindTgsm(0);
   CHECK(g0 != nullptr && g0->mode == analysis::TgsmMode::RawMixedStruct);
-  CHECK(g0 != nullptr && g0->signedDwordSlots.size() == 2 &&
-        g0->signedDwordSlots[0] && !g0->signedDwordSlots[1]);
+  CHECK(g0 != nullptr && g0->signedDwordSlots.size() == 2 && g0->signedDwordSlots[0] && !g0->signedDwordSlots[1]);
 }
 
 void TestSm51ResourceAccessAndMin16() {
@@ -212,15 +211,15 @@ void TestSm51ResourceAccessAndMin16() {
   CHECK(types.phases[0].GetDefBank(0, 0, 0) == analysis::StorageBank::Min16Float);
 
   emit::EmitContext ctx{shader, layout, sigs, types};
-  dxbc::Operand resOp;
-  resOp.type = dxbc::OperandType::Resource;
-  resOp.indexDims = 2;
-  resOp.indices[0].imm = 0;
-  resOp.indices[1].rep = dxbc::IndexRep::Imm32;
-  resOp.indices[1].imm = 7;  // lowerBound = 5 -> array index 2u
-  resOp.nonUniform = true;
+  dxbc::Operand res_op;
+  res_op.type = dxbc::OperandType::Resource;
+  res_op.indexDims = 2;
+  res_op.indices[0].imm = 0;
+  res_op.indices[1].rep = dxbc::IndexRep::Imm32;
+  res_op.indices[1].imm = 7;  // lowerBound = 5 -> array index 2u
+  res_op.nonUniform = true;
   const std::string acc =
-      emit::FormatResourceAccess("texArr", resOp, 5, 12, 0, 0, ctx);
+      emit::FormatResourceAccess("texArr", res_op, 5, 12, 0, 0, ctx);
   CHECK(acc == "texArr[NonUniformResourceIndex(2u)]");
 }
 
@@ -320,7 +319,6 @@ void TestCaseInsensitiveSemantics() {
   CHECK(sigs.hasOutputDepth && sigs.outputs[2].fieldName == "oDepth");
 }
 
-
 void TestBitsetReachingDefsLoop() {
   using namespace dxbc2hlsl;
   dxbc::DecodedShader shader;
@@ -332,13 +330,13 @@ void TestBitsetReachingDefsLoop() {
   dxbc::Phase phase;
   phase.tempCount = 2;
 
-  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+  auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false, uint8_t lane = 0) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Temp;
     op.numComponents = 4;
     op.indexDims = 1;
     op.indices[0].imm = reg;
-    if (isSrc) {
+    if (is_src) {
       op.selMode = dxbc::OperandSelectionMode::Select1;
       op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
     } else {
@@ -347,7 +345,7 @@ void TestBitsetReachingDefsLoop() {
     }
     return op;
   };
-  auto makeImm = [](uint32_t bits) {
+  auto make_imm = [](uint32_t bits) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Immediate32;
     op.numComponents = 4;
@@ -358,39 +356,52 @@ void TestBitsetReachingDefsLoop() {
 
   // r0.x = 1.0f (def 0, float)
   dxbc::Instruction i0;
-  i0.opcode = dxbc::Opcode::Mov; i0.numOperands = 2;
-  i0.operands[0] = makeTemp(0, 1); i0.operands[1] = makeImm(0x3F800000u);
+  i0.opcode = dxbc::Opcode::Mov;
+  i0.numOperands = 2;
+  i0.operands[0] = make_temp(0, 1);
+  i0.operands[1] = make_imm(0x3F800000u);
   phase.insts.push_back(i0);
   // loop
-  dxbc::Instruction lp; lp.opcode = dxbc::Opcode::Loop; phase.insts.push_back(lp);
+  dxbc::Instruction lp;
+  lp.opcode = dxbc::Opcode::Loop;
+  phase.insts.push_back(lp);
   // r1.x = r0.x + 1.0f (upward-exposed use of r0.x: reaches def 0 and def 1 -> Float32!)
   dxbc::Instruction i2;
-  i2.opcode = dxbc::Opcode::Add; i2.numOperands = 3;
-  i2.operands[0] = makeTemp(1, 1);
-  i2.operands[1] = makeTemp(0, 0, true, 0);
-  i2.operands[2] = makeImm(0x3F800000u);
+  i2.opcode = dxbc::Opcode::Add;
+  i2.numOperands = 3;
+  i2.operands[0] = make_temp(1, 1);
+  i2.operands[1] = make_temp(0, 0, true, 0);
+  i2.operands[2] = make_imm(0x3F800000u);
   phase.insts.push_back(i2);
   // r0.x = r1.x * 2.0f (def 1, float)
   dxbc::Instruction i3;
-  i3.opcode = dxbc::Opcode::Mul; i3.numOperands = 3;
-  i3.operands[0] = makeTemp(0, 1);
-  i3.operands[1] = makeTemp(1, 0, true, 0);
-  i3.operands[2] = makeImm(0x40000000u);
+  i3.opcode = dxbc::Opcode::Mul;
+  i3.numOperands = 3;
+  i3.operands[0] = make_temp(0, 1);
+  i3.operands[1] = make_temp(1, 0, true, 0);
+  i3.operands[2] = make_imm(0x40000000u);
   phase.insts.push_back(i3);
   // break
-  dxbc::Instruction br; br.opcode = dxbc::Opcode::Break; phase.insts.push_back(br);
+  dxbc::Instruction br;
+  br.opcode = dxbc::Opcode::Break;
+  phase.insts.push_back(br);
   // endloop
-  dxbc::Instruction el; el.opcode = dxbc::Opcode::EndLoop; phase.insts.push_back(el);
+  dxbc::Instruction el;
+  el.opcode = dxbc::Opcode::EndLoop;
+  phase.insts.push_back(el);
   // Separate live range after loop: r0.x = 5u; r1.y = r0.x & 3u (Uint32!)
   dxbc::Instruction i6;
-  i6.opcode = dxbc::Opcode::Mov; i6.numOperands = 2;
-  i6.operands[0] = makeTemp(0, 1); i6.operands[1] = makeImm(5u);
+  i6.opcode = dxbc::Opcode::Mov;
+  i6.numOperands = 2;
+  i6.operands[0] = make_temp(0, 1);
+  i6.operands[1] = make_imm(5u);
   phase.insts.push_back(i6);
   dxbc::Instruction i7;
-  i7.opcode = dxbc::Opcode::And; i7.numOperands = 3;
-  i7.operands[0] = makeTemp(1, 2);
-  i7.operands[1] = makeTemp(0, 0, true, 0);
-  i7.operands[2] = makeImm(3u);
+  i7.opcode = dxbc::Opcode::And;
+  i7.numOperands = 3;
+  i7.operands[0] = make_temp(1, 2);
+  i7.operands[1] = make_temp(0, 0, true, 0);
+  i7.operands[2] = make_imm(3u);
   phase.insts.push_back(i7);
 
   shader.phases.push_back(phase);
@@ -416,13 +427,13 @@ void TestCfgLoopBreakBeforeElse() {
   dxbc::Phase phase;
   phase.tempCount = 2;
 
-  auto makeTemp = [](uint32_t reg, uint8_t mask, bool isSrc = false, uint8_t lane = 0) {
+  auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false, uint8_t lane = 0) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Temp;
     op.numComponents = 4;
     op.indexDims = 1;
     op.indices[0].imm = reg;
-    if (isSrc) {
+    if (is_src) {
       op.selMode = dxbc::OperandSelectionMode::Select1;
       op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
     } else {
@@ -431,7 +442,7 @@ void TestCfgLoopBreakBeforeElse() {
     }
     return op;
   };
-  auto makeImm = [](uint32_t bits) {
+  auto make_imm = [](uint32_t bits) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Immediate32;
     op.numComponents = 4;
@@ -442,33 +453,52 @@ void TestCfgLoopBreakBeforeElse() {
 
   // if (r1.x) { mov r0.x, 0; loop { mov r0.x, 1.0f; break; } } else { mov r0.x, 2u; }
   // and r1.y, r0.x, 3u
-  dxbc::Instruction iIf;
-  iIf.opcode = dxbc::Opcode::If; iIf.testNonZero = true; iIf.numOperands = 1;
-  iIf.operands[0] = makeTemp(1, 0, true, 0);
-  phase.insts.push_back(iIf);
-  dxbc::Instruction iM0;
-  iM0.opcode = dxbc::Opcode::Mov; iM0.numOperands = 2;
-  iM0.operands[0] = makeTemp(0, 1); iM0.operands[1] = makeImm(0u);
-  phase.insts.push_back(iM0);
-  dxbc::Instruction iLp; iLp.opcode = dxbc::Opcode::Loop; phase.insts.push_back(iLp);
-  dxbc::Instruction iM1;
-  iM1.opcode = dxbc::Opcode::Mov; iM1.numOperands = 2;
-  iM1.operands[0] = makeTemp(0, 1); iM1.operands[1] = makeImm(0x3F800000u);  // def 1 (Float)
-  phase.insts.push_back(iM1);
-  dxbc::Instruction iBr; iBr.opcode = dxbc::Opcode::Break; phase.insts.push_back(iBr);
-  dxbc::Instruction iEl; iEl.opcode = dxbc::Opcode::EndLoop; phase.insts.push_back(iEl);
-  dxbc::Instruction iEs; iEs.opcode = dxbc::Opcode::Else; phase.insts.push_back(iEs);
-  dxbc::Instruction iM2;
-  iM2.opcode = dxbc::Opcode::Mov; iM2.numOperands = 2;
-  iM2.operands[0] = makeTemp(0, 1); iM2.operands[1] = makeImm(2u);  // def 2 (Uint)
-  phase.insts.push_back(iM2);
-  dxbc::Instruction iEi; iEi.opcode = dxbc::Opcode::EndIf; phase.insts.push_back(iEi);
-  dxbc::Instruction iAnd;
-  iAnd.opcode = dxbc::Opcode::And; iAnd.numOperands = 3;
-  iAnd.operands[0] = makeTemp(1, 2);
-  iAnd.operands[1] = makeTemp(0, 0, true, 0);
-  iAnd.operands[2] = makeImm(3u);
-  phase.insts.push_back(iAnd);
+  dxbc::Instruction i_if;
+  i_if.opcode = dxbc::Opcode::If;
+  i_if.testNonZero = true;
+  i_if.numOperands = 1;
+  i_if.operands[0] = make_temp(1, 0, true, 0);
+  phase.insts.push_back(i_if);
+  dxbc::Instruction i_m0;
+  i_m0.opcode = dxbc::Opcode::Mov;
+  i_m0.numOperands = 2;
+  i_m0.operands[0] = make_temp(0, 1);
+  i_m0.operands[1] = make_imm(0u);
+  phase.insts.push_back(i_m0);
+  dxbc::Instruction i_lp;
+  i_lp.opcode = dxbc::Opcode::Loop;
+  phase.insts.push_back(i_lp);
+  dxbc::Instruction i_m1;
+  i_m1.opcode = dxbc::Opcode::Mov;
+  i_m1.numOperands = 2;
+  i_m1.operands[0] = make_temp(0, 1);
+  i_m1.operands[1] = make_imm(0x3F800000u);  // def 1 (Float)
+  phase.insts.push_back(i_m1);
+  dxbc::Instruction i_br;
+  i_br.opcode = dxbc::Opcode::Break;
+  phase.insts.push_back(i_br);
+  dxbc::Instruction i_el;
+  i_el.opcode = dxbc::Opcode::EndLoop;
+  phase.insts.push_back(i_el);
+  dxbc::Instruction i_es;
+  i_es.opcode = dxbc::Opcode::Else;
+  phase.insts.push_back(i_es);
+  dxbc::Instruction i_m2;
+  i_m2.opcode = dxbc::Opcode::Mov;
+  i_m2.numOperands = 2;
+  i_m2.operands[0] = make_temp(0, 1);
+  i_m2.operands[1] = make_imm(2u);  // def 2 (Uint)
+  phase.insts.push_back(i_m2);
+  dxbc::Instruction i_ei;
+  i_ei.opcode = dxbc::Opcode::EndIf;
+  phase.insts.push_back(i_ei);
+  dxbc::Instruction i_and;
+  i_and.opcode = dxbc::Opcode::And;
+  i_and.numOperands = 3;
+  i_and.operands[0] = make_temp(1, 2);
+  i_and.operands[1] = make_temp(0, 0, true, 0);
+  i_and.operands[2] = make_imm(3u);
+  phase.insts.push_back(i_and);
 
   shader.phases.push_back(phase);
   analysis::ShaderLayout layout;
@@ -555,7 +585,7 @@ void TestMixedBankMovUsesUintCarrier() {
   dxbc::Phase phase;
   phase.tempCount = 2;
 
-  auto makeTempLane = [](uint32_t reg, uint8_t lane) {
+  auto make_temp_lane = [](uint32_t reg, uint8_t lane) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Temp;
     op.numComponents = 4;
@@ -565,7 +595,7 @@ void TestMixedBankMovUsesUintCarrier() {
     op.indices[0].imm = reg;
     return op;
   };
-  auto makeTempMask = [](uint32_t reg, uint8_t mask) {
+  auto make_temp_mask = [](uint32_t reg, uint8_t mask) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Temp;
     op.numComponents = 4;
@@ -575,7 +605,7 @@ void TestMixedBankMovUsesUintCarrier() {
     op.indices[0].imm = reg;
     return op;
   };
-  auto makeImmU = [](uint32_t v) {
+  auto make_imm_u = [](uint32_t v) {
     dxbc::Operand op;
     op.type = dxbc::OperandType::Immediate32;
     op.numComponents = 1;
@@ -589,8 +619,8 @@ void TestMixedBankMovUsesUintCarrier() {
     dxbc::Instruction mov0;
     mov0.opcode = dxbc::Opcode::Mov;
     mov0.numOperands = 2;
-    mov0.operands[0] = makeTempMask(0, 0x2u);  // .y
-    mov0.operands[1] = makeImmU(0u);
+    mov0.operands[0] = make_temp_mask(0, 0x2u);  // .y
+    mov0.operands[1] = make_imm_u(0u);
     phase.insts.push_back(mov0);
   }
   // 1: iadd r0.y, r0.y, l(1) -> Uint32/Sint32 integer lane
@@ -598,27 +628,27 @@ void TestMixedBankMovUsesUintCarrier() {
     dxbc::Instruction iadd;
     iadd.opcode = dxbc::Opcode::IAdd;
     iadd.numOperands = 3;
-    iadd.operands[0] = makeTempMask(0, 0x2u);  // .y
-    iadd.operands[1] = makeTempLane(0, 1);     // r0.y
-    iadd.operands[2] = makeImmU(1u);
+    iadd.operands[0] = make_temp_mask(0, 0x2u);  // .y
+    iadd.operands[1] = make_temp_lane(0, 1);     // r0.y
+    iadd.operands[2] = make_imm_u(1u);
     phase.insts.push_back(iadd);
   }
   // 2: add r0.w, r1.w, l(2.0f) -> pure Float32 def on r0.w
   {
-    dxbc::Instruction addW;
-    addW.opcode = dxbc::Opcode::Add;
-    addW.numOperands = 3;
-    addW.operands[0] = makeTempMask(0, 0x8u);  // .w
-    addW.operands[1] = makeTempLane(1, 3);     // r1.w
-    addW.operands[2] = makeImmU(0x40000000u);  // 2.0f
-    phase.insts.push_back(addW);
+    dxbc::Instruction add_w;
+    add_w.opcode = dxbc::Opcode::Add;
+    add_w.numOperands = 3;
+    add_w.operands[0] = make_temp_mask(0, 0x8u);  // .w
+    add_w.operands[1] = make_temp_lane(1, 3);     // r1.w
+    add_w.operands[2] = make_imm_u(0x40000000u);  // 2.0f
+    phase.insts.push_back(add_w);
   }
   // 3: mov r0.yz, r0.yywy -> mixed Uint32 (.y) + Float32 (.z) write
   {
     dxbc::Instruction mov;
     mov.opcode = dxbc::Opcode::Mov;
     mov.numOperands = 2;
-    mov.operands[0] = makeTempMask(0, 0x6u);  // .yz
+    mov.operands[0] = make_temp_mask(0, 0x6u);  // .yz
     mov.operands[1].type = dxbc::OperandType::Temp;
     mov.operands[1].numComponents = 4;
     mov.operands[1].selMode = dxbc::OperandSelectionMode::Swizzle;
@@ -635,20 +665,20 @@ void TestMixedBankMovUsesUintCarrier() {
     dxbc::Instruction uge;
     uge.opcode = dxbc::Opcode::UGe;
     uge.numOperands = 3;
-    uge.operands[0] = makeTempMask(1, 0x1u);  // .x
-    uge.operands[1] = makeTempLane(0, 1);     // r0.y
-    uge.operands[2] = makeImmU(6u);
+    uge.operands[0] = make_temp_mask(1, 0x1u);  // .x
+    uge.operands[1] = make_temp_lane(0, 1);     // r0.y
+    uge.operands[2] = make_imm_u(6u);
     phase.insts.push_back(uge);
   }
   // 5: add r1.y, r0.z, l(1.0f) -> keeps r0.z in Float32
   {
-    dxbc::Instruction addZ;
-    addZ.opcode = dxbc::Opcode::Add;
-    addZ.numOperands = 3;
-    addZ.operands[0] = makeTempMask(1, 0x2u);  // .y
-    addZ.operands[1] = makeTempLane(0, 2);     // r0.z
-    addZ.operands[2] = makeImmU(0x3f800000u);  // 1.0f
-    phase.insts.push_back(addZ);
+    dxbc::Instruction add_z;
+    add_z.opcode = dxbc::Opcode::Add;
+    add_z.numOperands = 3;
+    add_z.operands[0] = make_temp_mask(1, 0x2u);  // .y
+    add_z.operands[1] = make_temp_lane(0, 2);     // r0.z
+    add_z.operands[2] = make_imm_u(0x3f800000u);  // 1.0f
+    phase.insts.push_back(add_z);
   }
 
   shader.phases.push_back(phase);
@@ -663,15 +693,14 @@ void TestMixedBankMovUsesUintCarrier() {
     auto& pt = types.phases[0];
     // Explicitly force mixed destination banks on `mov r0.yz, r0.yywy`:
     // lane 1 (.y) = Uint32, lane 2 (.z) = Float32.
-    const size_t defY = (size_t(3) << 3) | 1u;
-    const size_t defZ = (size_t(3) << 3) | 2u;
-    pt.defBank[defY] = analysis::StorageBank::Uint32;
-    pt.defBank[defZ] = analysis::StorageBank::Float32;
+    const size_t def_y = (size_t(3) << 3) | 1u;
+    const size_t def_z = (size_t(3) << 3) | 2u;
+    pt.defBank[def_y] = analysis::StorageBank::Uint32;
+    pt.defBank[def_z] = analysis::StorageBank::Float32;
     pt.useBank[(size_t(5) << 5) | (size_t(1) << 2) | 2u] =
         analysis::StorageBank::Float32;
     pt.tempBankUsed[0] |=
-        static_cast<uint8_t>((1u << static_cast<uint8_t>(analysis::StorageBank::Float32)) |
-                             (1u << static_cast<uint8_t>(analysis::StorageBank::Uint32)));
+        static_cast<uint8_t>((1u << static_cast<uint8_t>(analysis::StorageBank::Float32)) | (1u << static_cast<uint8_t>(analysis::StorageBank::Uint32)));
     Options opts;
     opts.mode = mode;
     std::string hlsl, err;
@@ -681,5 +710,3 @@ void TestMixedBankMovUsesUintCarrier() {
     CHECK(hlsl.find("asfloatbits(_w.y)") != std::string::npos);
   }
 }
-
-

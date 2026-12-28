@@ -16,23 +16,22 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
     return false;
   }
 
-  const uint32_t classInstCount = ReadU32(chunk, 0);
-  const uint32_t classTypeCount = ReadU32(chunk, 4);
-  const uint32_t slotRecordCount = ReadU32(chunk, 8);
-  const uint32_t classInstOffset = ReadU32(chunk, 16);
-  const uint32_t classTypeOffset = ReadU32(chunk, 20);
-  const uint32_t slotOffset = ReadU32(chunk, 24);
+  const uint32_t class_inst_count = ReadU32(chunk, 0);
+  const uint32_t class_type_count = ReadU32(chunk, 4);
+  const uint32_t slot_record_count = ReadU32(chunk, 8);
+  const uint32_t class_inst_offset = ReadU32(chunk, 16);
+  const uint32_t class_type_offset = ReadU32(chunk, 20);
+  const uint32_t slot_offset = ReadU32(chunk, 24);
 
   // Class types: 12 bytes each (nameOff u32, id u16, cbStride u16, tex u16, samp u16)
-  if (classTypeCount > 0) {
-    if (classTypeOffset > chunk.size() ||
-        classTypeCount > (chunk.size() - classTypeOffset) / 12u) {
+  if (class_type_count > 0) {
+    if (class_type_offset > chunk.size() || class_type_count > (chunk.size() - class_type_offset) / 12u) {
       error = "IFCE class type table out of bounds";
       return false;
     }
-    out.classTypes.resize(classTypeCount);
-    for (uint32_t i = 0; i < classTypeCount; ++i) {
-      const size_t p = static_cast<size_t>(classTypeOffset) + i * 12u;
+    out.classTypes.resize(class_type_count);
+    for (uint32_t i = 0; i < class_type_count; ++i) {
+      const size_t p = static_cast<size_t>(class_type_offset) + i * 12u;
       auto& ct = out.classTypes[i];
       ct.name = ReadCString(chunk, ReadU32(chunk, p));
       ct.id = static_cast<uint16_t>(i);
@@ -43,15 +42,14 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
   }
 
   // Class instances: 16 bytes each (nameOff u32, id u16, flags u16, cb u16, cbOff u16, tex u16, samp u16)
-  if (classInstCount > 0) {
-    if (classInstOffset > chunk.size() ||
-        classInstCount > (chunk.size() - classInstOffset) / 16u) {
+  if (class_inst_count > 0) {
+    if (class_inst_offset > chunk.size() || class_inst_count > (chunk.size() - class_inst_offset) / 16u) {
       error = "IFCE class instance table out of bounds";
       return false;
     }
-    out.classInstances.resize(classInstCount);
-    for (uint32_t i = 0; i < classInstCount; ++i) {
-      const size_t p = static_cast<size_t>(classInstOffset) + i * 16u;
+    out.classInstances.resize(class_inst_count);
+    for (uint32_t i = 0; i < class_inst_count; ++i) {
+      const size_t p = static_cast<size_t>(class_inst_offset) + i * 16u;
       auto& ci = out.classInstances[i];
       ci.name = ReadCString(chunk, ReadU32(chunk, p));
       ci.id = ReadU16(chunk, p + 4);
@@ -63,25 +61,23 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
   }
 
   // Interface slot records: 16 bytes each (span u32, count u32, typeIdsOff u32, tableIdsOff u32)
-  if (slotRecordCount > 0) {
-    if (slotOffset > chunk.size() ||
-        slotRecordCount > (chunk.size() - slotOffset) / 16u) {
+  if (slot_record_count > 0) {
+    if (slot_offset > chunk.size() || slot_record_count > (chunk.size() - slot_offset) / 16u) {
       error = "IFCE interface slot table out of bounds";
       return false;
     }
-    for (uint32_t i = 0; i < slotRecordCount; ++i) {
-      const size_t p = static_cast<size_t>(slotOffset) + i * 16u;
+    for (uint32_t i = 0; i < slot_record_count; ++i) {
+      const size_t p = static_cast<size_t>(slot_offset) + i * 16u;
       const uint32_t count = ReadU32(chunk, p + 4);
-      const uint32_t typeIdsOff = ReadU32(chunk, p + 8);
-      const uint32_t tableIdsOff = ReadU32(chunk, p + 12);
-      if (typeIdsOff > chunk.size() || count > (chunk.size() - typeIdsOff) / 2u ||
-          tableIdsOff > chunk.size() || count > (chunk.size() - tableIdsOff) / 4u) {
+      const uint32_t type_ids_off = ReadU32(chunk, p + 8);
+      const uint32_t table_ids_off = ReadU32(chunk, p + 12);
+      if (type_ids_off > chunk.size() || count > (chunk.size() - type_ids_off) / 2u || table_ids_off > chunk.size() || count > (chunk.size() - table_ids_off) / 4u) {
         continue;
       }
       for (uint32_t k = 0; k < count; ++k) {
-        const uint16_t typeId = ReadU16(chunk, typeIdsOff + k * 2u);
-        const uint32_t tableId = ReadU32(chunk, tableIdsOff + k * 4u);
-        out.tableIdToTypeId[tableId] = typeId;
+        const uint16_t type_id = ReadU16(chunk, type_ids_off + k * 2u);
+        const uint32_t table_id = ReadU32(chunk, table_ids_off + k * 4u);
+        out.tableIdToTypeId[table_id] = type_id;
       }
     }
   }

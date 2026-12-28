@@ -26,30 +26,30 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
     error = "Invalid DXBC magic header";
     return false;
   }
-  const uint32_t totalSize = ReadU32(bytes, 24);
-  const uint32_t chunkCount = ReadU32(bytes, 28);
-  if (totalSize > bytes.size()) {
+  const uint32_t total_size = ReadU32(bytes, 24);
+  const uint32_t chunk_count = ReadU32(bytes, 28);
+  if (total_size > bytes.size()) {
     error = "DXBC totalSize exceeds input buffer";
     return false;
   }
-  if (chunkCount > (bytes.size() - 32) / 4) {
+  if (chunk_count > (bytes.size() - 32) / 4) {
     error = "DXBC chunkCount out of bounds";
     return false;
   }
 
-  for (uint32_t i = 0; i < chunkCount; ++i) {
-    const uint32_t chunkOffset = ReadU32(bytes, 32 + static_cast<size_t>(i) * 4);
-    if (chunkOffset > totalSize || totalSize - chunkOffset < 8) {
+  for (uint32_t i = 0; i < chunk_count; ++i) {
+    const uint32_t chunk_offset = ReadU32(bytes, 32 + static_cast<size_t>(i) * 4);
+    if (chunk_offset > total_size || total_size - chunk_offset < 8) {
       error = "DXBC chunk header out of bounds";
       return false;
     }
-    const uint32_t fourcc = ReadU32(bytes, chunkOffset);
-    const uint32_t size = ReadU32(bytes, chunkOffset + 4);
-    if (size > totalSize - (chunkOffset + 8)) {
+    const uint32_t fourcc = ReadU32(bytes, chunk_offset);
+    const uint32_t size = ReadU32(bytes, chunk_offset + 4);
+    if (size > total_size - (chunk_offset + 8)) {
       error = "DXBC chunk payload out of bounds";
       return false;
     }
-    const auto payload = bytes.subspan(static_cast<size_t>(chunkOffset) + 8, size);
+    const auto payload = bytes.subspan(static_cast<size_t>(chunk_offset) + 8, size);
 
     switch (fourcc) {
       case kFourCC_SHDR:
@@ -117,8 +117,8 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
   return true;
 }
 
-bool ParseSignatureChunk(std::span<const uint8_t> chunk, bool hasStream,
-                         bool hasMinPrec, std::vector<SignatureElement>& out,
+bool ParseSignatureChunk(std::span<const uint8_t> chunk, bool has_stream,
+                         bool has_min_prec, std::vector<SignatureElement>& out,
                          std::string& error) {
   out.clear();
   if (chunk.empty()) return true;
@@ -127,7 +127,7 @@ bool ParseSignatureChunk(std::span<const uint8_t> chunk, bool hasStream,
     return false;
   }
   const uint32_t count = ReadU32(chunk, 0);
-  const size_t stride = 24u + (hasStream ? 4u : 0u) + (hasMinPrec ? 4u : 0u);
+  const size_t stride = 24u + (has_stream ? 4u : 0u) + (has_min_prec ? 4u : 0u);
   if (count > (chunk.size() - 8) / stride) {
     error = "Signature element count exceeds chunk size";
     return false;
@@ -136,11 +136,11 @@ bool ParseSignatureChunk(std::span<const uint8_t> chunk, bool hasStream,
   size_t pos = 8;
   for (uint32_t i = 0; i < count; ++i) {
     SignatureElement el;
-    if (hasStream) {
+    if (has_stream) {
       el.stream = ReadU32(chunk, pos);
       pos += 4;
     }
-    const uint32_t nameOffset = ReadU32(chunk, pos);
+    const uint32_t name_offset = ReadU32(chunk, pos);
     pos += 4;
     el.semanticIndex = ReadU32(chunk, pos);
     pos += 4;
@@ -154,11 +154,11 @@ bool ParseSignatureChunk(std::span<const uint8_t> chunk, bool hasStream,
     pos += 4;
     el.mask = static_cast<uint8_t>(masks & 0xFu);
     el.readWriteMask = static_cast<uint8_t>((masks >> 8) & 0xFu);
-    if (hasMinPrec) {
+    if (has_min_prec) {
       el.minPrecision = static_cast<MinPrecision>(ReadU32(chunk, pos));
       pos += 4;
     }
-    el.semanticName = ReadCString(chunk, nameOffset);
+    el.semanticName = ReadCString(chunk, name_offset);
     out.push_back(std::move(el));
   }
   return true;

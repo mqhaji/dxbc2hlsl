@@ -33,8 +33,8 @@ bool IsExplorerDropLaunch() {
   return GetConsoleProcessList(pids, 2) == 1;
 }
 
-void PauseIfExplorerDrop(bool explorerDrop) {
-  if (explorerDrop) {
+void PauseIfExplorerDrop(bool explorer_drop) {
+  if (explorer_drop) {
     std::fputs("Press Enter to exit...", stderr);
     std::fflush(stderr);
     std::getchar();
@@ -98,26 +98,16 @@ std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,
   std::string out;
   out += "File: " + path.string() + "\n";
   out += "Profile: " + info.targetProfile + " (stage: " + info.stage + ")\n";
-  out += "RDEF: " + std::string(info.hasRdef ? "yes" : "no") +
-         "  DebugInfo: " + std::string(info.hasDebugInfo ? "yes" : "no");
+  out += "RDEF: " + std::string(info.hasRdef ? "yes" : "no") + "  DebugInfo: " + std::string(info.hasDebugInfo ? "yes" : "no");
   if (info.debugSourceFileCount > 0) {
-    out += " (" + std::to_string(info.debugSourceFileCount) +
-           " embedded source file" +
-           (info.debugSourceFileCount == 1 ? "" : "s") + ")";
+    out += " (" + std::to_string(info.debugSourceFileCount) + " embedded source file" + (info.debugSourceFileCount == 1 ? "" : "s") + ")";
   }
   out += "\n";
   if (!info.sourceFile.empty()) out += "Source: " + info.sourceFile + "\n";
   if (!info.entryPoint.empty()) out += "Entry: " + info.entryPoint + "\n";
   if (!info.compilerInfo.empty()) out += "Compiler: " + info.compilerInfo + "\n";
-  out += "Instructions: " + std::to_string(info.instructionCount) +
-         "  Temps: " + std::to_string(info.tempCount) + "\n";
-  out += "Counts: in=" + std::to_string(info.inputCount) +
-         " out=" + std::to_string(info.outputCount) +
-         " cb=" + std::to_string(info.cbufferCount) +
-         " srv=" + std::to_string(info.srvCount) +
-         " uav=" + std::to_string(info.uavCount) +
-         " smp=" + std::to_string(info.samplerCount) +
-         " tgsm=" + std::to_string(info.tgsmCount) + "\n";
+  out += "Instructions: " + std::to_string(info.instructionCount) + "  Temps: " + std::to_string(info.tempCount) + "\n";
+  out += "Counts: in=" + std::to_string(info.inputCount) + " out=" + std::to_string(info.outputCount) + " cb=" + std::to_string(info.cbufferCount) + " srv=" + std::to_string(info.srvCount) + " uav=" + std::to_string(info.uavCount) + " smp=" + std::to_string(info.samplerCount) + " tgsm=" + std::to_string(info.tgsmCount) + "\n";
   if (!info.inputSemantics.empty()) {
     out += "Inputs:";
     for (const auto& s : info.inputSemantics) out += " " + s;
@@ -131,8 +121,7 @@ std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,
   if (!info.resources.empty()) {
     out += "Resources:\n";
     for (const auto& r : info.resources) {
-      out += "  " + r.kind + " " + r.name + " (slot=" +
-             std::to_string(r.bindSlot);
+      out += "  " + r.kind + " " + r.name + " (slot=" + std::to_string(r.bindSlot);
       if (r.space > 0) out += ", space=" + std::to_string(r.space);
       out += ")\n";
     }
@@ -148,9 +137,9 @@ bool ValidateHlsl(const dxbc2hlsl::Result& result, const fs::path& label,
   }
   Microsoft::WRL::ComPtr<ID3DBlob> code;
   Microsoft::WRL::ComPtr<ID3DBlob> errors;
-  const std::string srcName = label.string();
+  const std::string src_name = label.string();
   const HRESULT hr = D3DCompile(
-      result.hlsl.data(), result.hlsl.size(), srcName.c_str(), nullptr, nullptr,
+      result.hlsl.data(), result.hlsl.size(), src_name.c_str(), nullptr, nullptr,
       result.entryPoint.c_str(), result.targetProfile.c_str(), flags, 0,
       code.GetAddressOf(), errors.GetAddressOf());
   if (FAILED(hr)) {
@@ -205,14 +194,8 @@ std::string FormatInspectJson(const dxbc2hlsl::InspectInfo& info,
   out += "  \"compilerInfo\": \"" + JsonEscape(info.compilerInfo) + "\",\n";
   out += "  \"instructionCount\": " + std::to_string(info.instructionCount) + ",\n";
   out += "  \"tempCount\": " + std::to_string(info.tempCount) + ",\n";
-  out += "  \"counts\": { \"in\": " + std::to_string(info.inputCount) +
-         ", \"out\": " + std::to_string(info.outputCount) +
-         ", \"cb\": " + std::to_string(info.cbufferCount) +
-         ", \"srv\": " + std::to_string(info.srvCount) +
-         ", \"uav\": " + std::to_string(info.uavCount) +
-         ", \"smp\": " + std::to_string(info.samplerCount) +
-         ", \"tgsm\": " + std::to_string(info.tgsmCount) + " },\n";
-  auto writeStrArr = [&](const char* key, const std::vector<std::string>& arr) {
+  out += "  \"counts\": { \"in\": " + std::to_string(info.inputCount) + ", \"out\": " + std::to_string(info.outputCount) + ", \"cb\": " + std::to_string(info.cbufferCount) + ", \"srv\": " + std::to_string(info.srvCount) + ", \"uav\": " + std::to_string(info.uavCount) + ", \"smp\": " + std::to_string(info.samplerCount) + ", \"tgsm\": " + std::to_string(info.tgsmCount) + " },\n";
+  auto write_str_arr = [&](const char* key, const std::vector<std::string>& arr) {
     out += std::string("  \"") + key + "\": [";
     for (size_t i = 0; i < arr.size(); ++i) {
       if (i > 0) out += ", ";
@@ -220,17 +203,13 @@ std::string FormatInspectJson(const dxbc2hlsl::InspectInfo& info,
     }
     out += "],\n";
   };
-  writeStrArr("inputSemantics", info.inputSemantics);
-  writeStrArr("outputSemantics", info.outputSemantics);
+  write_str_arr("inputSemantics", info.inputSemantics);
+  write_str_arr("outputSemantics", info.outputSemantics);
   out += "  \"resources\": [";
   for (size_t i = 0; i < info.resources.size(); ++i) {
     const auto& r = info.resources[i];
     if (i > 0) out += ",";
-    out += "\n    { \"kind\": \"" + JsonEscape(r.kind) +
-           "\", \"name\": \"" + JsonEscape(r.name) +
-           "\", \"slot\": " + std::to_string(r.bindSlot) +
-           ", \"space\": " + std::to_string(r.space) +
-           ", \"rangeId\": " + std::to_string(r.rangeId) + " }";
+    out += "\n    { \"kind\": \"" + JsonEscape(r.kind) + "\", \"name\": \"" + JsonEscape(r.name) + "\", \"slot\": " + std::to_string(r.bindSlot) + ", \"space\": " + std::to_string(r.space) + ", \"rangeId\": " + std::to_string(r.rangeId) + " }";
   }
   if (!info.resources.empty()) out += "\n  ";
   out += "]\n}\n";
@@ -247,29 +226,29 @@ void PrintUsage() {
 
 struct InputItem {
   fs::path src;
-  fs::path relDir;  // preserved under -o when -r is used on a directory
+  fs::path rel_dir;  // preserved under -o when -r is used on a directory
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  const bool explorerDrop = IsExplorerDropLaunch();
+  const bool explorer_drop = IsExplorerDropLaunch();
   if (argc < 2) {
     PrintUsage();
-    PauseIfExplorerDrop(explorerDrop);
+    PauseIfExplorerDrop(explorer_drop);
     return 2;
   }
 
   std::vector<fs::path> inputs;
   fs::path output;
   int jobs = 1;
-  bool jobsSpecified = false;
+  bool jobs_specified = false;
   bool recursive = false;
   bool validate = false;
-  bool infoMode = false;
-  bool jsonMode = false;
-  bool extractSource = false;
-  std::unordered_set<std::string> stageFilter;
+  bool info_mode = false;
+  bool json_mode = false;
+  bool extract_source = false;
+  std::unordered_set<std::string> stage_filter;
   dxbc2hlsl::Options options;
 
   for (int i = 1; i < argc; ++i) {
@@ -278,19 +257,19 @@ int main(int argc, char** argv) {
       output = argv[++i];
     } else if (arg == "-j" && i + 1 < argc) {
       jobs = std::clamp(std::atoi(argv[++i]), 1, 4);
-      jobsSpecified = true;
+      jobs_specified = true;
     } else if (arg == "-r" || arg == "--recursive") {
       recursive = true;
     } else if (arg == "--stage" && i + 1 < argc) {
-      stageFilter = ParseStageFilter(argv[++i]);
+      stage_filter = ParseStageFilter(argv[++i]);
     } else if (arg == "--validate") {
       validate = true;
     } else if (arg == "--info") {
-      infoMode = true;
+      info_mode = true;
     } else if (arg == "--json") {
-      jsonMode = true;
+      json_mode = true;
     } else if (arg == "--extract-source") {
-      extractSource = true;
+      extract_source = true;
     } else if (arg == "--mode" && i + 1 < argc) {
       const std::string_view mode = argv[++i];
       if (mode == "exact") {
@@ -299,7 +278,7 @@ int main(int argc, char** argv) {
         options.mode = dxbc2hlsl::Mode::Readable;
       } else {
         std::fprintf(stderr, "Unknown mode: %s\n", argv[i]);
-        PauseIfExplorerDrop(explorerDrop);
+        PauseIfExplorerDrop(explorer_drop);
         return 2;
       }
     } else if (arg == "-h" || arg == "--help") {
@@ -312,7 +291,7 @@ int main(int argc, char** argv) {
 
   if (inputs.empty()) {
     PrintUsage();
-    PauseIfExplorerDrop(explorerDrop);
+    PauseIfExplorerDrop(explorer_drop);
     return 2;
   }
 
@@ -323,24 +302,24 @@ int main(int argc, char** argv) {
     const auto bytes = ReadFileBytes(input);
     if (bytes.empty()) {
       std::fprintf(stderr, "Failed to read input: %s\n", input.string().c_str());
-      PauseIfExplorerDrop(explorerDrop);
+      PauseIfExplorerDrop(explorer_drop);
       return 1;
     }
 
-    if (!MatchesStageFilter(bytes, stageFilter)) {
+    if (!MatchesStageFilter(bytes, stage_filter)) {
       return 0;
     }
 
-    if (infoMode) {
+    if (info_mode) {
       const auto info = dxbc2hlsl::Inspect(bytes);
       if (!info.ok) {
         std::fprintf(stderr, "Inspect failed: %s\n", info.error.c_str());
-        PauseIfExplorerDrop(explorerDrop);
+        PauseIfExplorerDrop(explorer_drop);
         return 1;
       }
       const std::string text =
-          jsonMode ? FormatInspectJson(info, input)
-                   : FormatInspectInfo(info, input);
+          json_mode ? FormatInspectJson(info, input)
+                    : FormatInspectInfo(info, input);
       if (!output.empty()) {
         if (!WriteFileBytes(output, text)) {
           std::fprintf(stderr, "Failed to write output: %s\n",
@@ -350,27 +329,27 @@ int main(int argc, char** argv) {
       } else {
         std::fwrite(text.data(), 1, text.size(), stdout);
       }
-      PauseIfExplorerDrop(explorerDrop);
+      PauseIfExplorerDrop(explorer_drop);
       return 0;
     }
 
-    if (extractSource) {
+    if (extract_source) {
       const auto files = dxbc2hlsl::ExtractDebugSources(bytes);
       if (files.empty()) {
         std::fprintf(stderr, "No embedded SDBG source found in %s\n",
                      input.string().c_str());
-        PauseIfExplorerDrop(explorerDrop);
+        PauseIfExplorerDrop(explorer_drop);
         return 1;
       }
-      fs::path outPath = output;
-      if (outPath.empty() && explorerDrop) {
-        outPath = input.parent_path() / (input.stem().string() + ".orig.hlsl");
+      fs::path out_path = output;
+      if (out_path.empty() && explorer_drop) {
+        out_path = input.parent_path() / (input.stem().string() + ".orig.hlsl");
       }
-      if (!outPath.empty()) {
-        if (!WriteFileBytes(outPath, files[0].content)) {
+      if (!out_path.empty()) {
+        if (!WriteFileBytes(out_path, files[0].content)) {
           std::fprintf(stderr, "Failed to write output: %s\n",
-                       outPath.string().c_str());
-          PauseIfExplorerDrop(explorerDrop);
+                       out_path.string().c_str());
+          PauseIfExplorerDrop(explorer_drop);
           return 1;
         }
       } else {
@@ -379,32 +358,32 @@ int main(int argc, char** argv) {
       return 0;
     }
 
-    fs::path outPath = output;
-    if (outPath.empty() && explorerDrop) {
-      outPath = input.parent_path() / (input.stem().string() + ".hlsl");
+    fs::path out_path = output;
+    if (out_path.empty() && explorer_drop) {
+      out_path = input.parent_path() / (input.stem().string() + ".hlsl");
     }
 
     const auto result = dxbc2hlsl::Decompile(bytes, options);
     if (!result.ok) {
       std::fprintf(stderr, "Decompile failed: %s\n", result.error.c_str());
-      PauseIfExplorerDrop(explorerDrop);
+      PauseIfExplorerDrop(explorer_drop);
       return 1;
     }
 
     if (validate) {
-      std::string vErr;
-      if (!ValidateHlsl(result, outPath.empty() ? input : outPath, vErr)) {
-        std::fprintf(stderr, "Validation failed: %s\n", vErr.c_str());
-        PauseIfExplorerDrop(explorerDrop);
+      std::string v_err;
+      if (!ValidateHlsl(result, out_path.empty() ? input : out_path, v_err)) {
+        std::fprintf(stderr, "Validation failed: %s\n", v_err.c_str());
+        PauseIfExplorerDrop(explorer_drop);
         return 1;
       }
     }
 
-    if (!outPath.empty()) {
-      if (!WriteFileBytes(outPath, result.hlsl)) {
+    if (!out_path.empty()) {
+      if (!WriteFileBytes(out_path, result.hlsl)) {
         std::fprintf(stderr, "Failed to write output: %s\n",
-                     outPath.string().c_str());
-        PauseIfExplorerDrop(explorerDrop);
+                     out_path.string().c_str());
+        PauseIfExplorerDrop(explorer_drop);
         return 1;
       }
     } else {
@@ -418,63 +397,61 @@ int main(int argc, char** argv) {
   for (const auto& inp : inputs) {
     ec.clear();
     if (fs::is_directory(inp, ec)) {
-      std::vector<InputItem> dirFiles;
+      std::vector<InputItem> dir_files;
       if (recursive) {
         for (const auto& entry : fs::recursive_directory_iterator(inp, ec)) {
-          if (entry.is_regular_file() &&
-              ToLower(entry.path().extension().string()) == ".cso") {
-            std::error_code relEc;
-            fs::path rel = fs::relative(entry.path().parent_path(), inp, relEc);
-            if (relEc || rel == ".") rel.clear();
-            dirFiles.push_back({entry.path(), rel});
+          if (entry.is_regular_file() && ToLower(entry.path().extension().string()) == ".cso") {
+            std::error_code rel_ec;
+            fs::path rel = fs::relative(entry.path().parent_path(), inp, rel_ec);
+            if (rel_ec || rel == ".") rel.clear();
+            dir_files.push_back({entry.path(), rel});
           }
         }
       } else {
         for (const auto& entry : fs::directory_iterator(inp, ec)) {
-          if (entry.is_regular_file() &&
-              ToLower(entry.path().extension().string()) == ".cso") {
-            dirFiles.push_back({entry.path(), {}});
+          if (entry.is_regular_file() && ToLower(entry.path().extension().string()) == ".cso") {
+            dir_files.push_back({entry.path(), {}});
           }
         }
       }
-      std::sort(dirFiles.begin(), dirFiles.end(),
+      std::sort(dir_files.begin(), dir_files.end(),
                 [](const InputItem& a, const InputItem& b) {
                   return a.src < b.src;
                 });
-      files.insert(files.end(), dirFiles.begin(), dirFiles.end());
+      files.insert(files.end(), dir_files.begin(), dir_files.end());
     } else {
       files.push_back({inp, {}});
     }
   }
   if (files.empty()) {
     std::fprintf(stderr, "No .cso files found in inputs\n");
-    PauseIfExplorerDrop(explorerDrop);
+    PauseIfExplorerDrop(explorer_drop);
     return 1;
   }
 
-  if (infoMode) {
-    size_t failCount = 0;
+  if (info_mode) {
+    size_t fail_count = 0;
     size_t emitted = 0;
-    std::string combined = jsonMode ? "[\n" : "";
+    std::string combined = json_mode ? "[\n" : "";
     for (const auto& item : files) {
       const auto bytes = ReadFileBytes(item.src);
       if (bytes.empty()) {
         std::fprintf(stderr, "READ_FAIL %s\n", item.src.string().c_str());
-        ++failCount;
+        ++fail_count;
         continue;
       }
-      if (!MatchesStageFilter(bytes, stageFilter)) continue;
+      if (!MatchesStageFilter(bytes, stage_filter)) continue;
       const auto info = dxbc2hlsl::Inspect(bytes);
       if (!info.ok) {
         std::fprintf(stderr, "INSPECT_FAIL %s: %s\n", item.src.string().c_str(),
                      info.error.c_str());
-        ++failCount;
+        ++fail_count;
         continue;
       }
       const std::string text =
-          jsonMode ? FormatInspectJson(info, item.src)
-                   : FormatInspectInfo(info, item.src);
-      if (jsonMode) {
+          json_mode ? FormatInspectJson(info, item.src)
+                    : FormatInspectInfo(info, item.src);
+      if (json_mode) {
         if (emitted > 0) combined += ",\n";
         combined += text;
         ++emitted;
@@ -485,7 +462,7 @@ int main(int argc, char** argv) {
         std::fputc('\n', stdout);
       }
     }
-    if (jsonMode) {
+    if (json_mode) {
       combined += "]\n";
       if (!output.empty()) {
         if (!WriteFileBytes(output, combined)) {
@@ -501,91 +478,91 @@ int main(int argc, char** argv) {
                    output.string().c_str());
       return 1;
     }
-    return failCount == 0 ? 0 : 1;
+    return fail_count == 0 ? 0 : 1;
   }
 
-  if (explorerDrop && !jobsSpecified) {
+  if (explorer_drop && !jobs_specified) {
     jobs = 4;
   }
 
-  std::atomic<size_t> nextIdx{0};
-  std::atomic<size_t> failCount{0};
-  std::atomic<size_t> extractedCount{0};
-  std::mutex errMutex;
-  const int threadCount = std::min(jobs, static_cast<int>(files.size()));
+  std::atomic<size_t> next_idx{0};
+  std::atomic<size_t> fail_count{0};
+  std::atomic<size_t> extracted_count{0};
+  std::mutex err_mutex;
+  const int thread_count = std::min(jobs, static_cast<int>(files.size()));
 
   auto worker = [&]() {
     while (true) {
-      const size_t i = nextIdx.fetch_add(1);
+      const size_t i = next_idx.fetch_add(1);
       if (i >= files.size()) break;
       const InputItem& item = files[i];
       const fs::path& src = item.src;
-      const std::string outName =
-          src.stem().string() + (extractSource ? ".orig.hlsl" : ".hlsl");
+      const std::string out_name =
+          src.stem().string() + (extract_source ? ".orig.hlsl" : ".hlsl");
       const fs::path dst =
           output.empty()
-              ? (src.parent_path() / outName)
-              : (item.relDir.empty() ? (output / outName)
-                                     : (output / item.relDir / outName));
+              ? (src.parent_path() / out_name)
+              : (item.rel_dir.empty() ? (output / out_name)
+                                      : (output / item.rel_dir / out_name));
       const auto bytes = ReadFileBytes(src);
       if (bytes.empty()) {
-        std::lock_guard<std::mutex> lock(errMutex);
+        std::lock_guard<std::mutex> lock(err_mutex);
         std::fprintf(stderr, "READ_FAIL %s\n", src.string().c_str());
-        failCount.fetch_add(1);
+        fail_count.fetch_add(1);
         continue;
       }
-      if (!MatchesStageFilter(bytes, stageFilter)) continue;
+      if (!MatchesStageFilter(bytes, stage_filter)) continue;
 
-      if (extractSource) {
+      if (extract_source) {
         const auto sources = dxbc2hlsl::ExtractDebugSources(bytes);
         if (sources.empty()) continue;
         if (!WriteFileBytes(dst, sources[0].content)) {
-          std::lock_guard<std::mutex> lock(errMutex);
+          std::lock_guard<std::mutex> lock(err_mutex);
           std::fprintf(stderr, "WRITE_FAIL %s\n", dst.string().c_str());
-          failCount.fetch_add(1);
+          fail_count.fetch_add(1);
           continue;
         }
-        extractedCount.fetch_add(1);
+        extracted_count.fetch_add(1);
         continue;
       }
 
       const auto result = dxbc2hlsl::Decompile(bytes, options);
       if (!result.ok) {
-        std::lock_guard<std::mutex> lock(errMutex);
+        std::lock_guard<std::mutex> lock(err_mutex);
         std::fprintf(stderr, "DECOMP_FAIL %s: %s\n", src.string().c_str(),
                      result.error.c_str());
-        failCount.fetch_add(1);
+        fail_count.fetch_add(1);
         continue;
       }
       if (validate) {
-        std::string vErr;
-        if (!ValidateHlsl(result, dst, vErr)) {
-          std::lock_guard<std::mutex> lock(errMutex);
+        std::string v_err;
+        if (!ValidateHlsl(result, dst, v_err)) {
+          std::lock_guard<std::mutex> lock(err_mutex);
           std::fprintf(stderr, "VALIDATE_FAIL %s: %s\n", src.string().c_str(),
-                       vErr.c_str());
-          failCount.fetch_add(1);
+                       v_err.c_str());
+          fail_count.fetch_add(1);
           continue;
         }
       }
       if (!WriteFileBytes(dst, result.hlsl)) {
-        std::lock_guard<std::mutex> lock(errMutex);
+        std::lock_guard<std::mutex> lock(err_mutex);
         std::fprintf(stderr, "WRITE_FAIL %s\n", dst.string().c_str());
-        failCount.fetch_add(1);
+        fail_count.fetch_add(1);
       }
     }
   };
 
   std::vector<std::thread> threads;
-  threads.reserve(static_cast<size_t>(threadCount));
-  for (int t = 0; t < threadCount; ++t) threads.emplace_back(worker);
+  threads.reserve(static_cast<size_t>(thread_count));
+  for (int t = 0; t < thread_count; ++t) threads.emplace_back(worker);
   for (auto& t : threads) t.join();
 
-  const size_t fails = failCount.load();
-  if (extractSource) {
+  const size_t fails = fail_count.load();
+  if (extract_source) {
     std::fprintf(stderr, "Extracted %zu embedded source file(s).\n",
-                 extractedCount.load());
+                 extracted_count.load());
   }
-  if (fails > 0 && explorerDrop) {
+  if (fails > 0 && explorer_drop) {
     std::fprintf(stderr, "Finished with %zu error(s) out of %zu file(s).\n",
                  fails, files.size());
     PauseIfExplorerDrop(true);

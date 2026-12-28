@@ -77,7 +77,7 @@ dxbc2hlsl::Options opts;
 opts.mode = dxbc2hlsl::Mode::Readable;
 dxbc2hlsl::Result res = dxbc2hlsl::Decompile(dxbcBytes, opts);
 if (res.ok) {
-    // res.hlsl, res.targetProfile, res.entryPoint
+    // res.hlsl, res.target_profile, res.entry_point
 }
 ```
 

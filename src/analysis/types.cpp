@@ -36,17 +36,16 @@ ValueType ExpectedInputOrOutputType(const dxbc::Operand& op,
   switch (op.type) {
     case dxbc::OperandType::Input: {
       const uint8_t lane =
-          op.numComponents == 1 ? 0 : (op.selMode == dxbc::OperandSelectionMode::Select1
-                                           ? op.swizzle[0]
-                                           : op.SourceLane(0));
+          op.numComponents == 1 ? 0 : (op.selMode == dxbc::OperandSelectionMode::Select1 ? op.swizzle[0] : op.SourceLane(0));
       if (const auto* f = sigs.FindInput(op.Reg(), lane)) return f->type;
       return ValueType::Float32;
     }
     case dxbc::OperandType::Output: {
       const uint8_t lane =
-          op.numComponents == 1 ? 0 : (op.selMode == dxbc::OperandSelectionMode::Mask
-                                           ? (op.writeMask & 1 ? 0 : op.writeMask & 2 ? 1 : op.writeMask & 4 ? 2 : 3)
-                                           : op.SourceLane(0));
+          op.numComponents == 1 ? 0 : (op.selMode == dxbc::OperandSelectionMode::Mask ? (op.writeMask & 1 ? 0 : op.writeMask & 2 ? 1
+                                                                                                            : op.writeMask & 4   ? 2
+                                                                                                                                 : 3)
+                                                                                      : op.SourceLane(0));
       if (const auto* f = sigs.FindOutput(op.Reg(), lane)) return f->type;
       return ValueType::Float32;
     }
@@ -85,32 +84,30 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
                            const dxbc::Phase& phase,
                            const ShaderLayout& layout,
                            const SignatureLayout& sigs,
-                           uint32_t maxTemps, Mode mode) {
+                           uint32_t max_temps, Mode mode) {
   PhaseTypeInfo info;
   const uint32_t n = static_cast<uint32_t>(phase.insts.size());
-  const uint32_t tempCount = std::max(phase.tempCount, maxTemps);
+  const uint32_t temp_count = std::max(phase.tempCount, max_temps);
   info.instCount = n;
-  info.tempBankUsed.assign(tempCount, 0);
-  info.tempBankPrecise.assign(tempCount, 0);
+  info.tempBankUsed.assign(temp_count, 0);
+  info.tempBankPrecise.assign(temp_count, 0);
   info.defBank.assign(static_cast<size_t>(n) * 8u, StorageBank::Float32);
   info.useBank.assign(static_cast<size_t>(n) * 32u, StorageBank::Float32);
   info.fusedDefSkip.assign(n, 0);
   info.instHasFusedUse.assign(n, 0);
   info.madNeedsPrecise.assign(n, 0);
 
-  if (n == 0 || tempCount == 0) return info;
+  if (n == 0 || temp_count == 0) return info;
 
   for (const auto& decl : phase.decls) {
-    if (decl.opcode == dxbc::Opcode::DclInterface ||
-        decl.opcode == dxbc::Opcode::DclFunctionBody) {
+    if (decl.opcode == dxbc::Opcode::DclInterface || decl.opcode == dxbc::Opcode::DclFunctionBody) {
       info.hasSubroutines = true;
       break;
     }
   }
   if (!info.hasSubroutines) {
     for (const auto& inst : phase.insts) {
-      if (inst.opcode == dxbc::Opcode::Label ||
-          inst.opcode == dxbc::Opcode::InterfaceCall) {
+      if (inst.opcode == dxbc::Opcode::Label || inst.opcode == dxbc::Opcode::InterfaceCall) {
         info.hasSubroutines = true;
         break;
       }
@@ -118,22 +115,22 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   }
 
   const Cfg cfg = BuildCfg(phase.insts);
-  const uint32_t numBlocks = static_cast<uint32_t>(cfg.blocks.size());
-  const uint32_t numLanes = tempCount * 4u;
+  const uint32_t num_blocks = static_cast<uint32_t>(cfg.blocks.size());
+  const uint32_t num_lanes = temp_count * 4u;
 
-  constexpr uint32_t kInvalidId = std::numeric_limits<uint32_t>::max();
+  constexpr uint32_t k_invalid_id = std::numeric_limits<uint32_t>::max();
   std::vector<TypeDefRec> defs;
   defs.reserve(static_cast<size_t>(n) * 2u);
-  std::vector<std::vector<uint32_t>> laneDefs(numLanes);
-  std::vector<uint32_t> defIdTable(static_cast<size_t>(n) * 8u, kInvalidId);
+  std::vector<std::vector<uint32_t>> lane_defs(num_lanes);
+  std::vector<uint32_t> def_id_table(static_cast<size_t>(n) * 8u, k_invalid_id);
 
   // Step 1: Collect all temp defs in ascending instIdx order.
   for (uint32_t i = 0; i < n; ++i) {
     const auto& inst = phase.insts[i];
-    const uint32_t numDst = NumDestOperands(inst);
+    const uint32_t num_dst = NumDestOperands(inst);
     const auto hints = ClassifyOpcode(inst.opcode);
     const uint32_t blk = cfg.instToBlock[i];
-    for (uint32_t d = 0; d < numDst; ++d) {
+    for (uint32_t d = 0; d < num_dst; ++d) {
       const auto& dst = inst.operands[d];
       const uint8_t mask = MaskForOperandWrite(dst);
       for (uint8_t c = 0; c < 4; ++c) {
@@ -204,10 +201,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           } else {
             dr.flags = kF;
           }
-        } else if (inst.opcode == dxbc::Opcode::Ld ||
-                   inst.opcode == dxbc::Opcode::LdMs ||
-                   inst.opcode == dxbc::Opcode::LdS ||
-                   inst.opcode == dxbc::Opcode::LdMsS) {
+        } else if (inst.opcode == dxbc::Opcode::Ld || inst.opcode == dxbc::Opcode::LdMs || inst.opcode == dxbc::Opcode::LdS || inst.opcode == dxbc::Opcode::LdMsS) {
           dxbc::ReturnType rt = dxbc::ReturnType::Float;
           for (uint32_t oi = 1; oi < inst.numOperands; ++oi) {
             if (inst.operands[oi].type == dxbc::OperandType::Resource) {
@@ -226,8 +220,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           } else {
             dr.flags = kF;
           }
-        } else if (inst.opcode == dxbc::Opcode::LdUavTyped ||
-                   inst.opcode == dxbc::Opcode::LdUavTypedS) {
+        } else if (inst.opcode == dxbc::Opcode::LdUavTyped || inst.opcode == dxbc::Opcode::LdUavTypedS) {
           dxbc::ReturnType rt = dxbc::ReturnType::Float;
           for (uint32_t oi = 1; oi < inst.numOperands; ++oi) {
             if (inst.operands[oi].type == dxbc::OperandType::UnorderedAccessView) {
@@ -246,11 +239,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           } else {
             dr.flags = kF;
           }
-        } else if (inst.opcode == dxbc::Opcode::LdStructured ||
-                   inst.opcode == dxbc::Opcode::LdStructuredS) {
-          bool isIntElem = true;
-          if (inst.numOperands >= 4 &&
-              inst.operands[3].type == dxbc::OperandType::Resource) {
+        } else if (inst.opcode == dxbc::Opcode::LdStructured || inst.opcode == dxbc::Opcode::LdStructuredS) {
+          bool is_int_elem = true;
+          if (inst.numOperands >= 4 && inst.operands[3].type == dxbc::OperandType::Resource) {
             if (const auto* srv = layout.FindSrv(inst.operands[3].Reg())) {
               if (srv->rdefStruct && !srv->rdefStruct->vars.empty()) {
                 CBufferMemberRef ref;
@@ -258,38 +249,22 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
                                          ? inst.operands[2].imm32[0] + c * 4u
                                          : 0u;
                 if (ResolveCBufferMemberAtByteOffset(*srv->rdefStruct, off, ref)) {
-                  isIntElem = (ref.baseType == ValueType::Uint32 ||
-                               ref.baseType == ValueType::Sint32);
+                  is_int_elem = (ref.baseType == ValueType::Uint32 || ref.baseType == ValueType::Sint32);
                 }
               }
             }
           }
-          dr.flags = isIntElem ? kU : kF;
-          dr.hasRawBits = isIntElem;
-        } else if (inst.opcode == dxbc::Opcode::LdRaw ||
-                   inst.opcode == dxbc::Opcode::LdRawS ||
-                   inst.opcode == dxbc::Opcode::F32toF16 ||
-                   inst.opcode == dxbc::Opcode::DAdd ||
-                   inst.opcode == dxbc::Opcode::DMul ||
-                   inst.opcode == dxbc::Opcode::DMin ||
-                   inst.opcode == dxbc::Opcode::DMax ||
-                   inst.opcode == dxbc::Opcode::DDiv ||
-                   inst.opcode == dxbc::Opcode::DRcp ||
-                   inst.opcode == dxbc::Opcode::DFma ||
-                   inst.opcode == dxbc::Opcode::DMov ||
-                   inst.opcode == dxbc::Opcode::DMovC ||
-                   inst.opcode == dxbc::Opcode::FtoD ||
-                   inst.opcode == dxbc::Opcode::ItoD ||
-                   inst.opcode == dxbc::Opcode::UtoD ||
-                   hints.defFlags == kU || hints.defFlags == kS) {
+          dr.flags = is_int_elem ? kU : kF;
+          dr.hasRawBits = is_int_elem;
+        } else if (inst.opcode == dxbc::Opcode::LdRaw || inst.opcode == dxbc::Opcode::LdRawS || inst.opcode == dxbc::Opcode::F32toF16 || inst.opcode == dxbc::Opcode::DAdd || inst.opcode == dxbc::Opcode::DMul || inst.opcode == dxbc::Opcode::DMin || inst.opcode == dxbc::Opcode::DMax || inst.opcode == dxbc::Opcode::DDiv || inst.opcode == dxbc::Opcode::DRcp || inst.opcode == dxbc::Opcode::DFma || inst.opcode == dxbc::Opcode::DMov || inst.opcode == dxbc::Opcode::DMovC || inst.opcode == dxbc::Opcode::FtoD || inst.opcode == dxbc::Opcode::ItoD || inst.opcode == dxbc::Opcode::UtoD || hints.defFlags == kU || hints.defFlags == kS) {
           dr.hasRawBits = true;
         }
 
         const uint32_t id = static_cast<uint32_t>(defs.size());
         defs.push_back(dr);
-        if (dr.reg < tempCount && dr.lane < 4u) {
-          laneDefs[static_cast<size_t>(dr.reg) * 4u + dr.lane].push_back(id);
-          defIdTable[DefSlotIdx(i, d, c)] = id;
+        if (dr.reg < temp_count && dr.lane < 4u) {
+          lane_defs[static_cast<size_t>(dr.reg) * 4u + dr.lane].push_back(id);
+          def_id_table[DefSlotIdx(i, d, c)] = id;
         }
       }
     }
@@ -299,162 +274,156 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   // immediately and queue only upward-exposed multi-def uses for bitset dataflow.
   std::vector<TypeUseRec> uses;
   uses.reserve(static_cast<size_t>(n) * 3u);
-  std::vector<uint32_t> curDef(numLanes, kInvalidId);
-  std::vector<uint32_t> touchedLanes;
-  touchedLanes.reserve(64);
-  std::vector<std::vector<uint32_t>> upwardUses(numLanes);
+  std::vector<uint32_t> cur_def(num_lanes, k_invalid_id);
+  std::vector<uint32_t> touched_lanes;
+  touched_lanes.reserve(64);
+  std::vector<std::vector<uint32_t>> upward_uses(num_lanes);
 
-  for (uint32_t b = 0; b < numBlocks; ++b) {
+  for (uint32_t b = 0; b < num_blocks; ++b) {
     const auto& blk = cfg.blocks[b];
     for (uint32_t i = blk.start; i < blk.end; ++i) {
       const auto& inst = phase.insts[i];
-      const uint32_t numDst = NumDestOperands(inst);
-      const uint8_t dstMask = [&]() -> uint8_t {
-        if (numDst == 0) return 0xFu;
+      const uint32_t num_dst = NumDestOperands(inst);
+      const uint8_t dst_mask = [&]() -> uint8_t {
+        if (num_dst == 0) return 0xFu;
         uint8_t m = MaskForOperandWrite(inst.operands[0]);
-        if (numDst > 1) m |= MaskForOperandWrite(inst.operands[1]);
+        if (num_dst > 1) m |= MaskForOperandWrite(inst.operands[1]);
         return m;
       }();
       const auto hints = ClassifyOpcode(inst.opcode);
-      const bool scalarOp =
+      const bool scalar_op =
           hints.isBoolCondOp || inst.opcode == dxbc::Opcode::Switch;
-      const bool isMultiLaneOp = IsMultiLaneReadOpcode(inst.opcode);
+      const bool is_multi_lane_op = IsMultiLaneReadOpcode(inst.opcode);
 
-      auto recordTempUse = [&](uint32_t opIdx, const dxbc::Operand& op,
-                               uint8_t readMask, uint8_t useFlags,
-                               bool boolOnly, bool rawBits,
-                               bool isRel = false, uint32_t relDim = 0) {
+      auto record_temp_use = [&](uint32_t op_idx, const dxbc::Operand& op,
+                                 uint8_t read_mask, uint8_t use_flags,
+                                 bool bool_only, bool raw_bits,
+                                 bool is_rel = false, uint32_t rel_dim = 0) {
         if (op.type != dxbc::OperandType::Temp) return;
         for (uint8_t c = 0; c < 4; ++c) {
-          if ((readMask & (1u << c)) == 0) continue;
-          if (op.Reg() >= tempCount) continue;
+          if ((read_mask & (1u << c)) == 0) continue;
+          if (op.Reg() >= temp_count) continue;
           const uint32_t l = op.Reg() * 4u + c;
-          if (l >= numLanes) continue;
+          if (l >= num_lanes) continue;
           TypeUseRec ur;
           ur.instIdx = i;
           ur.blockIdx = b;
-          ur.opIdx = static_cast<uint8_t>(opIdx);
+          ur.opIdx = static_cast<uint8_t>(op_idx);
           ur.reg = op.Reg();
           ur.lane = c;
-          ur.flags = useFlags;
-          ur.boolOnlyUse = boolOnly;
-          ur.wantsRawBits = rawBits;
-          ur.isRelIndex = isRel;
-          ur.relDim = static_cast<uint8_t>(relDim);
+          ur.flags = use_flags;
+          ur.boolOnlyUse = bool_only;
+          ur.wantsRawBits = raw_bits;
+          ur.isRelIndex = is_rel;
+          ur.relDim = static_cast<uint8_t>(rel_dim);
 
-          const uint32_t useIdx = static_cast<uint32_t>(uses.size());
-          if (curDef[l] != kInvalidId) {
-            ur.reachingDefs.push_back(curDef[l]);
-            defs[curDef[l]].useCount++;
-          } else if (laneDefs[l].size() == 1 ||
-                     (info.hasSubroutines && !laneDefs[l].empty())) {
-            ur.reachingDefs.push_back(laneDefs[l][0]);
-            defs[laneDefs[l][0]].useCount++;
-          } else if (laneDefs[l].size() > 1) {
-            upwardUses[l].push_back(useIdx);
+          const uint32_t use_idx = static_cast<uint32_t>(uses.size());
+          if (cur_def[l] != k_invalid_id) {
+            ur.reachingDefs.push_back(cur_def[l]);
+            defs[cur_def[l]].useCount++;
+          } else if (lane_defs[l].size() == 1 || (info.hasSubroutines && !lane_defs[l].empty())) {
+            ur.reachingDefs.push_back(lane_defs[l][0]);
+            defs[lane_defs[l][0]].useCount++;
+          } else if (lane_defs[l].size() > 1) {
+            upward_uses[l].push_back(use_idx);
           }
           uses.push_back(std::move(ur));
         }
       };
 
-      for (uint32_t opIdx = numDst; opIdx < inst.numOperands; ++opIdx) {
-        const auto& src = inst.operands[opIdx];
-        uint8_t readMask = ReadLaneMaskForOperand(
-            src, isMultiLaneOp ? 0xFu : (dstMask == 0 ? 0xFu : dstMask),
-            scalarOp || (hints.isMovC && opIdx == 1 && dstMask != 0xFu &&
-                         src.selMode == dxbc::OperandSelectionMode::Select1));
-        if (inst.opcode == dxbc::Opcode::StoreRaw ||
-            inst.opcode == dxbc::Opcode::StoreStructured ||
-            inst.opcode == dxbc::Opcode::StoreUavTyped) {
-          readMask = ReadLaneMaskForOperand(src, 0xFu, false);
+      for (uint32_t op_idx = num_dst; op_idx < inst.numOperands; ++op_idx) {
+        const auto& src = inst.operands[op_idx];
+        uint8_t read_mask = ReadLaneMaskForOperand(
+            src, is_multi_lane_op ? 0xFu : (dst_mask == 0 ? 0xFu : dst_mask),
+            scalar_op || (hints.isMovC && op_idx == 1 && dst_mask != 0xFu && src.selMode == dxbc::OperandSelectionMode::Select1));
+        if (inst.opcode == dxbc::Opcode::StoreRaw || inst.opcode == dxbc::Opcode::StoreStructured || inst.opcode == dxbc::Opcode::StoreUavTyped) {
+          read_mask = ReadLaneMaskForOperand(src, 0xFu, false);
         }
-        uint8_t uFlags = hints.useFlags;
-        bool boolOnly = hints.isBoolCondOp;
-        bool rawBits = (hints.useFlags == kU || hints.useFlags == kS);
+        uint8_t u_flags = hints.useFlags;
+        bool bool_only = hints.isBoolCondOp;
+        bool raw_bits = (hints.useFlags == kU || hints.useFlags == kS);
 
-        if (hints.isMovC && opIdx == 1) {
-          uFlags = kB;
-          boolOnly = true;
-          rawBits = false;
-        } else if (inst.opcode == dxbc::Opcode::Mov && numDst > 0) {
+        if (hints.isMovC && op_idx == 1) {
+          u_flags = kB;
+          bool_only = true;
+          raw_bits = false;
+        } else if (inst.opcode == dxbc::Opcode::Mov && num_dst > 0) {
           const auto dt = ExpectedInputOrOutputType(inst.operands[0], layout, sigs);
           if (dt == ValueType::Uint32 || dt == ValueType::Min16Uint) {
-            uFlags = kU;
-            rawBits = true;
+            u_flags = kU;
+            raw_bits = true;
           } else if (dt == ValueType::Sint32 || dt == ValueType::Min16Int) {
-            uFlags = kS;
-            rawBits = true;
+            u_flags = kS;
+            raw_bits = true;
           } else if (dt == ValueType::Float32 || dt == ValueType::Min16Float) {
-            uFlags = kF;
+            u_flags = kF;
           }
         }
         if (src.minPrecision != dxbc::MinPrecision::Default) {
-          uFlags = MinPrecToFlag(src.minPrecision);
-          rawBits = false;
+          u_flags = MinPrecToFlag(src.minPrecision);
+          raw_bits = false;
         }
-        if (inst.opcode == dxbc::Opcode::StoreRaw ||
-            inst.opcode == dxbc::Opcode::StoreStructured ||
-            inst.opcode == dxbc::Opcode::Switch) {
-          uFlags = kU;
-          rawBits = true;
+        if (inst.opcode == dxbc::Opcode::StoreRaw || inst.opcode == dxbc::Opcode::StoreStructured || inst.opcode == dxbc::Opcode::Switch) {
+          u_flags = kU;
+          raw_bits = true;
         }
-        recordTempUse(opIdx, src, readMask, uFlags, boolOnly, rawBits);
+        record_temp_use(op_idx, src, read_mask, u_flags, bool_only, raw_bits);
 
         for (uint32_t d = 0; d < src.indexDims && d < 3; ++d) {
           const int32_t ridx = src.indices[d].relOperandIdx;
           if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relativeOperands.size()) {
-            const auto& relOp = shader.relativeOperands[ridx];
-            if (relOp.type == dxbc::OperandType::Temp) {
-              const uint8_t rm = ReadLaneMaskForOperand(relOp, 1u, true);
-              recordTempUse(opIdx, relOp, rm, kU, false, true, true, d);
+            const auto& rel_op = shader.relativeOperands[ridx];
+            if (rel_op.type == dxbc::OperandType::Temp) {
+              const uint8_t rm = ReadLaneMaskForOperand(rel_op, 1u, true);
+              record_temp_use(op_idx, rel_op, rm, kU, false, true, true, d);
             }
           }
         }
       }
-      for (uint32_t di = 0; di < numDst; ++di) {
+      for (uint32_t di = 0; di < num_dst; ++di) {
         const auto& dst = inst.operands[di];
         for (uint32_t d = 0; d < dst.indexDims && d < 3; ++d) {
           const int32_t ridx = dst.indices[d].relOperandIdx;
           if (ridx >= 0 && static_cast<size_t>(ridx) < shader.relativeOperands.size()) {
-            const auto& relOp = shader.relativeOperands[ridx];
-            if (relOp.type == dxbc::OperandType::Temp) {
-              const uint8_t rm = ReadLaneMaskForOperand(relOp, 1u, true);
-              recordTempUse(di, relOp, rm, kU, false, true, true, d);
+            const auto& rel_op = shader.relativeOperands[ridx];
+            if (rel_op.type == dxbc::OperandType::Temp) {
+              const uint8_t rm = ReadLaneMaskForOperand(rel_op, 1u, true);
+              record_temp_use(di, rel_op, rm, kU, false, true, true, d);
             }
           }
         }
       }
 
-      for (uint32_t d = 0; d < numDst; ++d) {
+      for (uint32_t d = 0; d < num_dst; ++d) {
         const auto& dst = inst.operands[d];
         const uint8_t mask = MaskForOperandWrite(dst);
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
-          const uint32_t id = defIdTable[DefSlotIdx(i, d, c)];
-          if (id != kInvalidId && dst.Reg() < tempCount) {
+          const uint32_t id = def_id_table[DefSlotIdx(i, d, c)];
+          if (id != k_invalid_id && dst.Reg() < temp_count) {
             const uint32_t l = dst.Reg() * 4u + c;
-            if (l < numLanes) {
-              if (curDef[l] == kInvalidId) touchedLanes.push_back(l);
-              curDef[l] = id;
+            if (l < num_lanes) {
+              if (cur_def[l] == k_invalid_id) touched_lanes.push_back(l);
+              cur_def[l] = id;
             }
           }
         }
       }
     }
-    for (uint32_t l : touchedLanes) curDef[l] = kInvalidId;
-    touchedLanes.clear();
+    for (uint32_t l : touched_lanes) cur_def[l] = k_invalid_id;
+    touched_lanes.clear();
   }
 
   // Step 3: Flat-bitset reaching definitions & narrow Op::Mad precise guard.
-  SolveReachingDefsAndMadPrecise(phase, cfg, numLanes, laneDefs, upwardUses,
-                                  defs, uses, info);
+  SolveReachingDefsAndMadPrecise(phase, cfg, num_lanes, lane_defs, upward_uses,
+                                 defs, uses, info);
 
   // Step 4: Union reaching defs per use into live-range Webs.
   UnionFind uf(defs.size());
   if (info.hasSubroutines) {
-    for (uint32_t l = 0; l < numLanes; ++l) {
-      for (size_t k = 1; k < laneDefs[l].size(); ++k) {
-        uf.Union(laneDefs[l][0], laneDefs[l][k]);
+    for (uint32_t l = 0; l < num_lanes; ++l) {
+      for (size_t k = 1; k < lane_defs[l].size(); ++k) {
+        uf.Union(lane_defs[l][0], lane_defs[l][k]);
       }
     }
   } else {
@@ -466,114 +435,108 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   }
 
   struct WebInfo {
-    uint8_t defFlags = 0;
-    uint8_t useFlags = 0;
-    bool hasRawBits = false;
-    bool anyNonBoolUse = false;
-    bool allDefsCmp = true;
-    bool hasAnyDef = false;
-    bool hasAnyUse = false;
-    bool isPrecise = false;
+    uint8_t def_flags = 0;
+    uint8_t use_flags = 0;
+    bool has_raw_bits = false;
+    bool any_non_bool_use = false;
+    bool all_defs_cmp = true;
+    bool has_any_def = false;
+    bool has_any_use = false;
+    bool is_precise = false;
   };
   std::vector<WebInfo> webs(defs.size());
   for (uint32_t d = 0; d < defs.size(); ++d) {
     auto& w = webs[uf.Find(d)];
-    w.hasAnyDef = true;
-    w.defFlags |= defs[d].flags;
-    w.hasRawBits |= defs[d].hasRawBits;
-    w.isPrecise |= defs[d].isPrecise;
-    if (!defs[d].isCmp) w.allDefsCmp = false;
+    w.has_any_def = true;
+    w.def_flags |= defs[d].flags;
+    w.has_raw_bits |= defs[d].hasRawBits;
+    w.is_precise |= defs[d].isPrecise;
+    if (!defs[d].isCmp) w.all_defs_cmp = false;
   }
   for (const auto& u : uses) {
     if (u.reachingDefs.empty()) continue;
     auto& w = webs[uf.Find(u.reachingDefs[0])];
-    w.hasAnyUse = true;
-    w.useFlags |= u.flags;
-    if (!u.boolOnlyUse) w.anyNonBoolUse = true;
-    if (u.wantsRawBits) w.hasRawBits = true;
+    w.has_any_use = true;
+    w.use_flags |= u.flags;
+    if (!u.boolOnlyUse) w.any_non_bool_use = true;
+    if (u.wantsRawBits) w.has_raw_bits = true;
   }
 
-  bool propChanged = true;
-  int propIter = 0;
-  while (propChanged && propIter < 16) {
-    propChanged = false;
-    ++propIter;
+  bool prop_changed = true;
+  int prop_iter = 0;
+  while (prop_changed && prop_iter < 16) {
+    prop_changed = false;
+    ++prop_iter;
     for (const auto& u : uses) {
       if (u.reachingDefs.empty()) continue;
       const auto& inst = phase.insts[u.instIdx];
       const auto hints = ClassifyOpcode(inst.opcode);
       if (!hints.isCopy) continue;
       if (hints.isMovC && u.opIdx == 1) continue;
-      const auto& srcW = webs[uf.Find(u.reachingDefs[0])];
-      if (!srcW.hasRawBits && !(srcW.defFlags & (kU | kS))) continue;
+      const auto& src_w = webs[uf.Find(u.reachingDefs[0])];
+      if (!src_w.has_raw_bits && !(src_w.def_flags & (kU | kS))) continue;
 
-      const uint32_t numDst = NumDestOperands(inst);
-      for (uint32_t d = 0; d < numDst; ++d) {
+      const uint32_t num_dst = NumDestOperands(inst);
+      for (uint32_t d = 0; d < num_dst; ++d) {
         const auto& dst = inst.operands[d];
         const uint8_t mask = MaskForOperandWrite(dst);
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
-          const uint32_t did = defIdTable[DefSlotIdx(u.instIdx, d, c)];
-          if (did == kInvalidId) continue;
+          const uint32_t did = def_id_table[DefSlotIdx(u.instIdx, d, c)];
+          if (did == k_invalid_id) continue;
           auto& dw = webs[uf.Find(did)];
-          if (!dw.hasRawBits) {
-            dw.hasRawBits = true;
-            dw.defFlags |= (srcW.defFlags & (kU | kS)) ? (srcW.defFlags & (kU | kS)) : kU;
-            propChanged = true;
+          if (!dw.has_raw_bits) {
+            dw.has_raw_bits = true;
+            dw.def_flags |= (src_w.def_flags & (kU | kS)) ? (src_w.def_flags & (kU | kS)) : kU;
+            prop_changed = true;
           }
         }
       }
     }
   }
 
-  std::vector<StorageBank> webBank(defs.size(), StorageBank::Float32);
+  std::vector<StorageBank> web_bank(defs.size(), StorageBank::Float32);
   for (uint32_t d = 0; d < defs.size(); ++d) {
     if (uf.Find(d) != d) continue;
     const auto& w = webs[d];
-    const uint8_t allFlags = w.defFlags | w.useFlags;
+    const uint8_t all_flags = w.def_flags | w.use_flags;
 
-    if (w.allDefsCmp && w.hasAnyDef && w.hasAnyUse && !w.anyNonBoolUse &&
-        !w.hasRawBits) {
-      webBank[d] = StorageBank::Bool;
-    } else if (w.allDefsCmp && w.hasAnyDef && w.anyNonBoolUse) {
-      webBank[d] = StorageBank::Uint32;
-    } else if (!w.hasRawBits && w.defFlags == kMF &&
-               (w.useFlags == 0 || w.useFlags == kMF)) {
-      webBank[d] = StorageBank::Min16Float;
-    } else if (!w.hasRawBits && w.defFlags == kMI &&
-               (w.useFlags == 0 || w.useFlags == kMI)) {
-      webBank[d] = StorageBank::Min16Int;
-    } else if (!w.hasRawBits && w.defFlags == kMU &&
-               (w.useFlags == 0 || w.useFlags == kMU)) {
-      webBank[d] = StorageBank::Min16Uint;
-    } else if (w.hasRawBits || (allFlags & kU) != 0) {
-      if ((allFlags & kS) != 0 && (allFlags & kU) == 0 && (allFlags & kF) == 0 &&
-          !w.hasAnyUse) {
-        webBank[d] = StorageBank::Sint32;
-      } else if ((w.defFlags & kS) != 0 && (w.defFlags & (kU | kF)) == 0 &&
-                 (w.useFlags & (kU | kF)) == 0) {
-        webBank[d] = StorageBank::Sint32;
+    if (w.all_defs_cmp && w.has_any_def && w.has_any_use && !w.any_non_bool_use && !w.has_raw_bits) {
+      web_bank[d] = StorageBank::Bool;
+    } else if (w.all_defs_cmp && w.has_any_def && w.any_non_bool_use) {
+      web_bank[d] = StorageBank::Uint32;
+    } else if (!w.has_raw_bits && w.def_flags == kMF && (w.use_flags == 0 || w.use_flags == kMF)) {
+      web_bank[d] = StorageBank::Min16Float;
+    } else if (!w.has_raw_bits && w.def_flags == kMI && (w.use_flags == 0 || w.use_flags == kMI)) {
+      web_bank[d] = StorageBank::Min16Int;
+    } else if (!w.has_raw_bits && w.def_flags == kMU && (w.use_flags == 0 || w.use_flags == kMU)) {
+      web_bank[d] = StorageBank::Min16Uint;
+    } else if (w.has_raw_bits || (all_flags & kU) != 0) {
+      if ((all_flags & kS) != 0 && (all_flags & kU) == 0 && (all_flags & kF) == 0 && !w.has_any_use) {
+        web_bank[d] = StorageBank::Sint32;
+      } else if ((w.def_flags & kS) != 0 && (w.def_flags & (kU | kF)) == 0 && (w.use_flags & (kU | kF)) == 0) {
+        web_bank[d] = StorageBank::Sint32;
       } else {
-        webBank[d] = StorageBank::Uint32;
+        web_bank[d] = StorageBank::Uint32;
       }
-    } else if ((allFlags & kS) != 0 && (allFlags & kF) == 0) {
-      webBank[d] = StorageBank::Sint32;
+    } else if ((all_flags & kS) != 0 && (all_flags & kF) == 0) {
+      web_bank[d] = StorageBank::Sint32;
     } else {
-      webBank[d] = StorageBank::Float32;
+      web_bank[d] = StorageBank::Float32;
     }
   }
 
   for (uint32_t d = 0; d < defs.size(); ++d) {
-    const StorageBank bank = webBank[uf.Find(d)];
+    const StorageBank bank = web_bank[uf.Find(d)];
     info.defBank[DefSlotIdx(defs[d].instIdx, defs[d].dstSlot, defs[d].lane)] = bank;
-    if (defs[d].reg < tempCount && defs[d].isPrecise) {
+    if (defs[d].reg < temp_count && defs[d].isPrecise) {
       info.tempBankPrecise[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
   }
   for (const auto& u : uses) {
     StorageBank bank = StorageBank::Float32;
     if (!u.reachingDefs.empty()) {
-      bank = webBank[uf.Find(u.reachingDefs[0])];
+      bank = web_bank[uf.Find(u.reachingDefs[0])];
     }
     if (u.isRelIndex) {
       info.relUseBank[RelUseKey(u.instIdx, u.opIdx, u.relDim, u.lane)] = bank;
@@ -582,121 +545,118 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     }
   }
 
-  std::vector<uint8_t> collapseClaimed;
+  std::vector<uint8_t> collapse_claimed;
   if (!info.hasSubroutines) {
-    std::vector<StorageBank> defBanks(defs.size(), StorageBank::Float32);
+    std::vector<StorageBank> def_banks(defs.size(), StorageBank::Float32);
     for (uint32_t d = 0; d < defs.size(); ++d) {
-      defBanks[d] = webBank[uf.Find(d)];
+      def_banks[d] = web_bank[uf.Find(d)];
     }
-    RunCollapsePass(shader, phase, cfg, defIdTable, defs, uses, defBanks, mode,
-                    info, collapseClaimed);
+    RunCollapsePass(shader, phase, cfg, def_id_table, defs, uses, def_banks, mode,
+                    info, collapse_claimed);
 
     // Promote Uint32 webs whose every non-skipped def is a Float32 collapse
     // sink (e.g. SelectZero / Step) and whose every live use is pure float.
     if (!info.collapsedOps.empty()) {
-      std::vector<uint8_t> webHasDef(defs.size(), 0);
-      std::vector<uint8_t> webAllFloatCollapse(defs.size(), 1);
-      std::vector<uint8_t> webAllFloatUse(defs.size(), 1);
+      std::vector<uint8_t> web_has_def(defs.size(), 0);
+      std::vector<uint8_t> web_all_float_collapse(defs.size(), 1);
+      std::vector<uint8_t> web_all_float_use(defs.size(), 1);
       for (uint32_t d = 0; d < defs.size(); ++d) {
         if (info.fusedDefSkip[defs[d].instIdx]) continue;
         const uint32_t root = uf.Find(d);
-        if (webBank[root] != StorageBank::Uint32) continue;
-        webHasDef[root] = 1;
+        if (web_bank[root] != StorageBank::Uint32) continue;
+        web_has_def[root] = 1;
         const auto cit = info.collapsedOps.find(defs[d].instIdx);
-        if (cit == info.collapsedOps.end() ||
-            cit->second.valueType != static_cast<uint8_t>(ValueType::Float32)) {
-          webAllFloatCollapse[root] = 0;
+        if (cit == info.collapsedOps.end() || cit->second.valueType != static_cast<uint8_t>(ValueType::Float32)) {
+          web_all_float_collapse[root] = 0;
         }
       }
       for (const auto& u : uses) {
         if (u.reachingDefs.empty()) continue;
-        if (info.fusedDefSkip[u.instIdx] && u.instIdx < collapseClaimed.size() &&
-            collapseClaimed[u.instIdx]) {
+        if (info.fusedDefSkip[u.instIdx] && u.instIdx < collapse_claimed.size() && collapse_claimed[u.instIdx]) {
           continue;
         }
         const uint32_t root = uf.Find(u.reachingDefs[0]);
-        if (!webHasDef[root]) continue;
+        if (!web_has_def[root]) continue;
         if (u.isRelIndex || u.wantsRawBits || u.flags != kF) {
-          webAllFloatUse[root] = 0;
+          web_all_float_use[root] = 0;
         }
       }
-      bool promotedAny = false;
+      bool promoted_any = false;
       for (uint32_t r = 0; r < defs.size(); ++r) {
-        if (webHasDef[r] && webAllFloatCollapse[r] && webAllFloatUse[r]) {
-          webBank[r] = StorageBank::Float32;
-          promotedAny = true;
+        if (web_has_def[r] && web_all_float_collapse[r] && web_all_float_use[r]) {
+          web_bank[r] = StorageBank::Float32;
+          promoted_any = true;
         }
       }
-      if (promotedAny) {
+      if (promoted_any) {
         for (uint32_t d = 0; d < defs.size(); ++d) {
-          const StorageBank bank = webBank[uf.Find(d)];
+          const StorageBank bank = web_bank[uf.Find(d)];
           info.defBank[DefSlotIdx(defs[d].instIdx, defs[d].dstSlot,
                                   defs[d].lane)] = bank;
         }
         for (const auto& u : uses) {
           if (u.isRelIndex || u.reachingDefs.empty()) continue;
-          const StorageBank bank = webBank[uf.Find(u.reachingDefs[0])];
+          const StorageBank bank = web_bank[uf.Find(u.reachingDefs[0])];
           info.useBank[UseSlotIdx(u.instIdx, u.opIdx, u.lane)] = bank;
         }
       }
     }
 
-    std::vector<FusionDefInfo> fDefs;
-    fDefs.reserve(defs.size());
+    std::vector<FusionDefInfo> f_defs;
+    f_defs.reserve(defs.size());
     for (uint32_t d = 0; d < defs.size(); ++d) {
-      fDefs.push_back({defs[d].instIdx, defs[d].blockIdx, defs[d].useCount,
-                       defs[d].lane, defs[d].isCmp, webBank[uf.Find(d)]});
+      f_defs.push_back({defs[d].instIdx, defs[d].blockIdx, defs[d].useCount,
+                        defs[d].lane, defs[d].isCmp, web_bank[uf.Find(d)]});
     }
-    std::vector<FusionUseInfo> fUses;
-    fUses.reserve(uses.size());
+    std::vector<FusionUseInfo> f_uses;
+    f_uses.reserve(uses.size());
     for (const auto& u : uses) {
-      if (collapseClaimed[u.instIdx]) continue;
-      fUses.push_back({u.instIdx, u.blockIdx, u.reg,
-                       u.reachingDefs.empty() ? 0u : u.reachingDefs[0],
-                       static_cast<uint32_t>(u.reachingDefs.size()), u.opIdx,
-                       u.lane, u.boolOnlyUse, u.isRelIndex});
+      if (collapse_claimed[u.instIdx]) continue;
+      f_uses.push_back({u.instIdx, u.blockIdx, u.reg,
+                        u.reachingDefs.empty() ? 0u : u.reachingDefs[0],
+                        static_cast<uint32_t>(u.reachingDefs.size()), u.opIdx,
+                        u.lane, u.boolOnlyUse, u.isRelIndex});
     }
     // Suppress fusion of any def claimed by a collapse.
-    for (auto& fd : fDefs) {
-      if (collapseClaimed[fd.instIdx]) fd.useCount = 0;
+    for (auto& fd : f_defs) {
+      if (collapse_claimed[fd.instIdx]) fd.useCount = 0;
     }
-    RunFusionPass(shader, phase, fDefs, fUses, mode, info);
+    RunFusionPass(shader, phase, f_defs, f_uses, mode, info);
   }
 
-  std::vector<uint64_t> collapseArgKeys;
+  std::vector<uint64_t> collapse_arg_keys;
   if (!info.collapsedOps.empty()) {
-    collapseArgKeys.reserve(info.collapsedOps.size() * 3);
+    collapse_arg_keys.reserve(info.collapsedOps.size() * 3);
     for (const auto& kv : info.collapsedOps) {
       for (uint8_t a = 0; a < kv.second.argCount; ++a) {
         const auto& ref = kv.second.args[a];
-        collapseArgKeys.push_back(
+        collapse_arg_keys.push_back(
             (static_cast<uint64_t>(ref.instIdx) << 8) | ref.opIdx);
       }
     }
-    std::sort(collapseArgKeys.begin(), collapseArgKeys.end());
+    std::sort(collapse_arg_keys.begin(), collapse_arg_keys.end());
   }
 
   for (uint32_t d = 0; d < defs.size(); ++d) {
     if (info.fusedDefSkip[defs[d].instIdx]) continue;
-    const StorageBank bank = webBank[uf.Find(d)];
-    if (defs[d].reg < tempCount) {
+    const StorageBank bank = web_bank[uf.Find(d)];
+    if (defs[d].reg < temp_count) {
       info.tempBankUsed[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
   }
   for (const auto& u : uses) {
     if (!u.isRelIndex && info.GetFusedDefInst(u.instIdx, u.opIdx, u.lane) >= 0) continue;
-    if (info.fusedDefSkip[u.instIdx] && u.instIdx < collapseClaimed.size() &&
-        collapseClaimed[u.instIdx]) {
-      const uint64_t argKey =
+    if (info.fusedDefSkip[u.instIdx] && u.instIdx < collapse_claimed.size() && collapse_claimed[u.instIdx]) {
+      const uint64_t arg_key =
           (static_cast<uint64_t>(u.instIdx) << 8) | u.opIdx;
-      if (!std::binary_search(collapseArgKeys.begin(), collapseArgKeys.end(),
-                              argKey)) {
+      if (!std::binary_search(collapse_arg_keys.begin(), collapse_arg_keys.end(),
+                              arg_key)) {
         continue;
       }
     }
     StorageBank bank = StorageBank::Float32;
-    if (!u.reachingDefs.empty()) bank = webBank[uf.Find(u.reachingDefs[0])];
-    if (u.reg < tempCount) {
+    if (!u.reachingDefs.empty()) bank = web_bank[uf.Find(u.reachingDefs[0])];
+    if (u.reg < temp_count) {
       info.tempBankUsed[u.reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
   }
@@ -706,38 +666,38 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
 }  // namespace
 
-StorageBank PhaseTypeInfo::GetDefBank(uint32_t instIdx, uint32_t dstSlot,
+StorageBank PhaseTypeInfo::GetDefBank(uint32_t inst_idx, uint32_t dst_slot,
                                       uint8_t lane) const {
-  const size_t idx = DefSlotIdx(instIdx, dstSlot, lane);
+  const size_t idx = DefSlotIdx(inst_idx, dst_slot, lane);
   return idx < defBank.size() ? defBank[idx] : StorageBank::Float32;
 }
 
-StorageBank PhaseTypeInfo::GetUseBank(uint32_t instIdx, uint32_t opIdx,
+StorageBank PhaseTypeInfo::GetUseBank(uint32_t inst_idx, uint32_t op_idx,
                                       uint8_t lane) const {
-  const size_t idx = UseSlotIdx(instIdx, opIdx, lane);
+  const size_t idx = UseSlotIdx(inst_idx, op_idx, lane);
   return idx < useBank.size() ? useBank[idx] : StorageBank::Float32;
 }
 
-StorageBank PhaseTypeInfo::GetRelUseBank(uint32_t instIdx, uint32_t opIdx,
+StorageBank PhaseTypeInfo::GetRelUseBank(uint32_t inst_idx, uint32_t op_idx,
                                          uint32_t dim, uint8_t lane) const {
-  auto it = relUseBank.find(RelUseKey(instIdx, opIdx, dim, lane));
+  auto it = relUseBank.find(RelUseKey(inst_idx, op_idx, dim, lane));
   return it != relUseBank.end() ? it->second : StorageBank::Float32;
 }
 
-bool PhaseTypeInfo::IsDefSkipped(uint32_t instIdx) const {
-  return instIdx < fusedDefSkip.size() && fusedDefSkip[instIdx] != 0;
+bool PhaseTypeInfo::IsDefSkipped(uint32_t inst_idx) const {
+  return inst_idx < fusedDefSkip.size() && fusedDefSkip[inst_idx] != 0;
 }
 
-bool PhaseTypeInfo::MadNeedsPrecise(uint32_t instIdx) const {
-  return instIdx < madNeedsPrecise.size() && madNeedsPrecise[instIdx] != 0;
+bool PhaseTypeInfo::MadNeedsPrecise(uint32_t inst_idx) const {
+  return inst_idx < madNeedsPrecise.size() && madNeedsPrecise[inst_idx] != 0;
 }
 
-int32_t PhaseTypeInfo::GetFusedDefInst(uint32_t instIdx, uint32_t opIdx,
+int32_t PhaseTypeInfo::GetFusedDefInst(uint32_t inst_idx, uint32_t op_idx,
                                        uint8_t lane) const {
-  if (instIdx >= instHasFusedUse.size() || instHasFusedUse[instIdx] == 0) {
+  if (inst_idx >= instHasFusedUse.size() || instHasFusedUse[inst_idx] == 0) {
     return -1;
   }
-  auto it = fusedUseToDef.find(FuseKey(instIdx, opIdx, lane));
+  auto it = fusedUseToDef.find(FuseKey(inst_idx, op_idx, lane));
   return it != fusedUseToDef.end() ? static_cast<int32_t>(it->second) : -1;
 }
 

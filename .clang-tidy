@@ -1,0 +1,61 @@
+# https://clang.llvm.org/extra/clang-tidy/checks/list.html
+---
+Checks:
+  - bugprone-*
+  - cppcoreguidelines-*
+  - google-*
+  - llvm-*
+  - misc-*
+  - modernize-*
+  - performance-*
+  - portability-*
+  - readability-*
+  - -bugprone-branch-clone
+  - -bugprone-easily-swappable-parameters
+  - -cppcoreguidelines-avoid-c-arrays
+  - -cppcoreguidelines-avoid-magic-numbers
+  - -cppcoreguidelines-pro-bounds-array-to-pointer-decay
+  - -cppcoreguidelines-pro-bounds-constant-array-index
+  - -cppcoreguidelines-pro-bounds-pointer-arithmetic
+  - -cppcoreguidelines-pro-type-reinterpret-cast
+  - -cppcoreguidelines-pro-type-union-access
+  - -google-readability-casting
+  - -llvm-header-guard
+  - -llvm-include-order
+  - -misc-non-private-member-variables-in-classes
+  - -misc-unused-parameters
+  - -misc-use-internal-linkage
+  - -modernize-avoid-c-arrays
+  - -modernize-use-trailing-return-type
+  - -readability-function-cognitive-complexity
+  - -readability-identifier-length
+  - -readability-implicit-bool-conversion
+  - -readability-magic-numbers
+  - -readability-uppercase-literal-suffix
+CheckOptions:
+  readability-braces-around-statements.ShortStatementLines: 1
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.ClassConstantCase: UPPER_CASE
+  readability-identifier-naming.ClassMemberCase: lower_case
+  readability-identifier-naming.ClassMemberSuffix: _
+  readability-identifier-naming.ClassMethodCase: CamelCase
+  readability-identifier-naming.ConstantCase: UPPER_CASE
+  readability-identifier-naming.ConstantMemberCase: UPPER_CASE
+  readability-identifier-naming.ConstantParameterCase: lower_case
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.FunctionCase: CamelCase
+  readability-identifier-naming.GlobalFunctionCase: CamelCase
+  readability-identifier-naming.LocalVariableCase: lower_case
+  readability-identifier-naming.LocalConstantCase: lower_case
+  readability-identifier-naming.MethodCase: CamelCase
+  readability-identifier-naming.MemberCase: lower_case
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.StaticConstantCase: UPPER_CASE
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.VariableCase: lower_case
+
+WarningsAsErrors: ""
+HeaderFilterRegex: "(include/dxbc2hlsl/dxbc2hlsl\\.h|src/.*\\.h|tests/.*\\.h)$"
+HeaderFileExtensions: ["", "h", "hh", "hpp", "hxx"]
+ImplementationFileExtensions: ["c", "cc", "cpp", "cxx"]

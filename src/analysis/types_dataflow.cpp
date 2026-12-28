@@ -10,59 +10,59 @@
 namespace dxbc2hlsl::analysis {
 
 void SolveReachingDefsAndMadPrecise(
-    const dxbc::Phase& phase, const Cfg& cfg, uint32_t numLanes,
-    const std::vector<std::vector<uint32_t>>& laneDefs,
-    const std::vector<std::vector<uint32_t>>& upwardUses,
+    const dxbc::Phase& phase, const Cfg& cfg, uint32_t num_lanes,
+    const std::vector<std::vector<uint32_t>>& lane_defs,
+    const std::vector<std::vector<uint32_t>>& upward_uses,
     std::vector<TypeDefRec>& defs, std::vector<TypeUseRec>& uses,
     PhaseTypeInfo& info) {
-  constexpr uint32_t kInvalidId = std::numeric_limits<uint32_t>::max();
+  constexpr uint32_t k_invalid_id = std::numeric_limits<uint32_t>::max();
   const uint32_t n = static_cast<uint32_t>(phase.insts.size());
-  const uint32_t numBlocks = static_cast<uint32_t>(cfg.blocks.size());
+  const uint32_t num_blocks = static_cast<uint32_t>(cfg.blocks.size());
 
   // Fast flat-bitset reaching definitions ONLY for lanes with upward-exposed uses.
-  std::vector<uint32_t> blockGenLocal(numBlocks, kInvalidId);
-  std::vector<uint64_t> inBits;
-  std::vector<uint64_t> outBits;
-  std::vector<uint64_t> tmpIn;
+  std::vector<uint32_t> block_gen_local(num_blocks, k_invalid_id);
+  std::vector<uint64_t> in_bits;
+  std::vector<uint64_t> out_bits;
+  std::vector<uint64_t> tmp_in;
 
-  for (uint32_t l = 0; l < numLanes; ++l) {
-    if (upwardUses[l].empty()) continue;
-    const auto& ldefs = laneDefs[l];
-    const size_t kCount = ldefs.size();
-    const size_t words = (kCount + 63u) / 64u;
+  for (uint32_t l = 0; l < num_lanes; ++l) {
+    if (upward_uses[l].empty()) continue;
+    const auto& ldefs = lane_defs[l];
+    const size_t k_count = ldefs.size();
+    const size_t words = (k_count + 63u) / 64u;
 
-    std::fill(blockGenLocal.begin(), blockGenLocal.end(), kInvalidId);
-    for (size_t k = 0; k < kCount; ++k) {
-      blockGenLocal[defs[ldefs[k]].blockIdx] = static_cast<uint32_t>(k);
+    std::fill(block_gen_local.begin(), block_gen_local.end(), k_invalid_id);
+    for (size_t k = 0; k < k_count; ++k) {
+      block_gen_local[defs[ldefs[k]].blockIdx] = static_cast<uint32_t>(k);
     }
 
     if (words == 1) {
-      inBits.assign(numBlocks, 0ULL);
-      outBits.assign(numBlocks, 0ULL);
+      in_bits.assign(num_blocks, 0ULL);
+      out_bits.assign(num_blocks, 0ULL);
       bool changed = true;
       int iter = 0;
       while (changed && iter < 64) {
         changed = false;
         ++iter;
-        for (uint32_t b = 0; b < numBlocks; ++b) {
-          uint64_t newIn = 0ULL;
-          for (uint32_t p : cfg.blocks[b].pred) newIn |= outBits[p];
-          if (newIn != inBits[b]) {
-            inBits[b] = newIn;
+        for (uint32_t b = 0; b < num_blocks; ++b) {
+          uint64_t new_in = 0ULL;
+          for (uint32_t p : cfg.blocks[b].pred) new_in |= out_bits[p];
+          if (new_in != in_bits[b]) {
+            in_bits[b] = new_in;
             changed = true;
           }
-          const uint32_t gen = blockGenLocal[b];
-          const uint64_t newOut =
-              (gen != kInvalidId) ? (1ULL << gen) : newIn;
-          if (newOut != outBits[b]) {
-            outBits[b] = newOut;
+          const uint32_t gen = block_gen_local[b];
+          const uint64_t new_out =
+              (gen != k_invalid_id) ? (1ULL << gen) : new_in;
+          if (new_out != out_bits[b]) {
+            out_bits[b] = new_out;
             changed = true;
           }
         }
       }
-      for (uint32_t useIdx : upwardUses[l]) {
-        auto& ur = uses[useIdx];
-        uint64_t bits = inBits[ur.blockIdx];
+      for (uint32_t use_idx : upward_uses[l]) {
+        auto& ur = uses[use_idx];
+        uint64_t bits = in_bits[ur.blockIdx];
         while (bits != 0) {
           const int tz = std::countr_zero(bits);
           const uint32_t did = ldefs[static_cast<size_t>(tz)];
@@ -72,53 +72,53 @@ void SolveReachingDefsAndMadPrecise(
         }
       }
     } else {
-      inBits.assign(static_cast<size_t>(numBlocks) * words, 0ULL);
-      outBits.assign(static_cast<size_t>(numBlocks) * words, 0ULL);
-      tmpIn.assign(words, 0ULL);
+      in_bits.assign(static_cast<size_t>(num_blocks) * words, 0ULL);
+      out_bits.assign(static_cast<size_t>(num_blocks) * words, 0ULL);
+      tmp_in.assign(words, 0ULL);
       bool changed = true;
       int iter = 0;
       while (changed && iter < 64) {
         changed = false;
         ++iter;
-        for (uint32_t b = 0; b < numBlocks; ++b) {
+        for (uint32_t b = 0; b < num_blocks; ++b) {
           const size_t base = static_cast<size_t>(b) * words;
-          std::fill(tmpIn.begin(), tmpIn.end(), 0ULL);
+          std::fill(tmp_in.begin(), tmp_in.end(), 0ULL);
           for (uint32_t p : cfg.blocks[b].pred) {
-            const size_t pBase = static_cast<size_t>(p) * words;
-            for (size_t w = 0; w < words; ++w) tmpIn[w] |= outBits[pBase + w];
+            const size_t p_base = static_cast<size_t>(p) * words;
+            for (size_t w = 0; w < words; ++w) tmp_in[w] |= out_bits[p_base + w];
           }
           for (size_t w = 0; w < words; ++w) {
-            if (tmpIn[w] != inBits[base + w]) {
-              inBits[base + w] = tmpIn[w];
+            if (tmp_in[w] != in_bits[base + w]) {
+              in_bits[base + w] = tmp_in[w];
               changed = true;
             }
           }
-          const uint32_t gen = blockGenLocal[b];
-          if (gen != kInvalidId) {
+          const uint32_t gen = block_gen_local[b];
+          if (gen != k_invalid_id) {
             const size_t gw = gen / 64u;
             const uint64_t gm = 1ULL << (gen & 63u);
             for (size_t w = 0; w < words; ++w) {
               const uint64_t nw = (w == gw) ? gm : 0ULL;
-              if (nw != outBits[base + w]) {
-                outBits[base + w] = nw;
+              if (nw != out_bits[base + w]) {
+                out_bits[base + w] = nw;
                 changed = true;
               }
             }
           } else {
             for (size_t w = 0; w < words; ++w) {
-              if (tmpIn[w] != outBits[base + w]) {
-                outBits[base + w] = tmpIn[w];
+              if (tmp_in[w] != out_bits[base + w]) {
+                out_bits[base + w] = tmp_in[w];
                 changed = true;
               }
             }
           }
         }
       }
-      for (uint32_t useIdx : upwardUses[l]) {
-        auto& ur = uses[useIdx];
+      for (uint32_t use_idx : upward_uses[l]) {
+        auto& ur = uses[use_idx];
         const size_t base = static_cast<size_t>(ur.blockIdx) * words;
         for (size_t w = 0; w < words; ++w) {
-          uint64_t bits = inBits[base + w];
+          uint64_t bits = in_bits[base + w];
           while (bits != 0) {
             const int tz = std::countr_zero(bits);
             const uint32_t did = ldefs[w * 64u + static_cast<size_t>(tz)];
@@ -140,9 +140,7 @@ void SolveReachingDefsAndMadPrecise(
       info.madNeedsPrecise[i] = 1;
       continue;
     }
-    if (inst.numOperands >= 4 &&
-        inst.operands[3].type == dxbc::OperandType::Temp &&
-        info.hasSubroutines) {
+    if (inst.numOperands >= 4 && inst.operands[3].type == dxbc::OperandType::Temp && info.hasSubroutines) {
       info.madNeedsPrecise[i] = 1;
     }
   }
@@ -156,9 +154,8 @@ void SolveReachingDefsAndMadPrecise(
       continue;
     }
     for (uint32_t rd : u.reachingDefs) {
-      const auto defOp = phase.insts[defs[rd].instIdx].opcode;
-      if (defOp == dxbc::Opcode::Mul || defOp == dxbc::Opcode::Mad ||
-          defs[rd].isPrecise) {
+      const auto def_op = phase.insts[defs[rd].instIdx].opcode;
+      if (def_op == dxbc::Opcode::Mul || def_op == dxbc::Opcode::Mad || defs[rd].isPrecise) {
         info.madNeedsPrecise[u.instIdx] = 1;
         break;
       }

@@ -19,14 +19,32 @@ std::string TempLaneExpr(uint32_t reg, StorageBank bank, uint8_t lane) {
   const char* suffix = "";
   size_t slen = 0;
   switch (bank) {
-    case StorageBank::Uint32: suffix = "_u"; slen = 2; break;
-    case StorageBank::Sint32: suffix = "_i"; slen = 2; break;
-    case StorageBank::Bool: suffix = "_b"; slen = 2; break;
-    case StorageBank::Min16Float: suffix = "_f16"; slen = 4; break;
-    case StorageBank::Min16Int: suffix = "_i16"; slen = 4; break;
-    case StorageBank::Min16Uint: suffix = "_u16"; slen = 4; break;
+    case StorageBank::Uint32:
+      suffix = "_u";
+      slen = 2;
+      break;
+    case StorageBank::Sint32:
+      suffix = "_i";
+      slen = 2;
+      break;
+    case StorageBank::Bool:
+      suffix = "_b";
+      slen = 2;
+      break;
+    case StorageBank::Min16Float:
+      suffix = "_f16";
+      slen = 4;
+      break;
+    case StorageBank::Min16Int:
+      suffix = "_i16";
+      slen = 4;
+      break;
+    case StorageBank::Min16Uint:
+      suffix = "_u16";
+      slen = 4;
+      break;
     case StorageBank::Float32:
-    default: break;
+    default:                   break;
   }
   if (slen > 0) {
     std::memcpy(ptr, suffix, slen);
@@ -87,14 +105,14 @@ bool IsScalarSysValOperand(dxbc::OperandType type) {
   }
 }
 
-std::string IdentitySwizzle(uint8_t laneCount) {
-  static constexpr const char* kIds[5] = {"", "x", "xy", "xyz", "xyzw"};
-  return laneCount <= 4 ? kIds[laneCount] : "xyzw";
+std::string IdentitySwizzle(uint8_t lane_count) {
+  static constexpr const char* IDS[5] = {"", "x", "xy", "xyz", "xyzw"};
+  return lane_count <= 4 ? IDS[lane_count] : "xyzw";
 }
 
 std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
-                             bool isOutput) {
-  std::string base = isOutput ? ("o." + f.fieldName) : f.fieldName;
+                             bool is_output) {
+  std::string base = is_output ? ("o." + f.fieldName) : f.fieldName;
   if (f.isArray1) base += "[0]";
   if (f.isScalarSysVal || f.laneCount == 1) return base;
   const uint8_t local = static_cast<uint8_t>((lane - f.firstLane) & 3u);
@@ -106,89 +124,85 @@ std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
 }  // namespace
 
 std::string ReadCBufferRelOnlyIndex(const dxbc::Operand& op, uint32_t dim,
-                                    uint32_t instIdx, uint32_t opIdx,
+                                    uint32_t inst_idx, uint32_t op_idx,
                                     EmitContext& ctx) {
   const auto& idx = op.indices[dim];
-  if (idx.relOperandIdx < 0 ||
-      static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
+  if (idx.relOperandIdx < 0 || static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
     return "0u";
   }
   const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
   if (rel.type == dxbc::OperandType::Temp) {
     const uint8_t lane = rel.SourceLane(0);
     const StorageBank bank =
-        ctx.PhaseTypes().GetRelUseBank(instIdx, opIdx, dim, lane);
-    TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1,
-                 true, false, {}, false};
+        ctx.PhaseTypes().GetRelUseBank(inst_idx, op_idx, dim, lane);
+    TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1, true, false, {}, false};
     return Coerce(te, ValueType::Uint32, ctx).code;
   }
-  return ReadOperandLane(rel, 0, ValueType::Uint32, instIdx, opIdx, ctx).code;
+  return ReadOperandLane(rel, 0, ValueType::Uint32, inst_idx, op_idx, ctx).code;
 }
 
 std::string ReadCBufferIndex(const dxbc::Operand& op, uint32_t dim,
-                             uint32_t instIdx, uint32_t opIdx,
+                             uint32_t inst_idx, uint32_t op_idx,
                              EmitContext& ctx) {
   const auto& idx = op.indices[dim];
   if (idx.rep == dxbc::IndexRep::Imm32 || idx.rep == dxbc::IndexRep::Imm64) {
     return std::to_string(idx.imm);
   }
-  const std::string relCode = ReadCBufferRelOnlyIndex(op, dim, instIdx, opIdx, ctx);
+  const std::string rel_code = ReadCBufferRelOnlyIndex(op, dim, inst_idx, op_idx, ctx);
   if (idx.rep == dxbc::IndexRep::Relative || idx.imm == 0) {
-    return relCode;
+    return rel_code;
   }
-  return relCode + " + " + std::to_string(idx.imm) + "u";
+  return rel_code + " + " + std::to_string(idx.imm) + "u";
 }
 
-std::string FormatResourceAccess(const std::string& baseName,
-                                 const dxbc::Operand& op, uint32_t lowerBound,
-                                 uint32_t upperBound, uint32_t instIdx,
-                                 uint32_t opIdx, EmitContext& ctx) {
-  if (!ctx.shader.IsSm51() || upperBound == lowerBound || op.indexDims < 2) {
-    return baseName;
+std::string FormatResourceAccess(const std::string& base_name,
+                                 const dxbc::Operand& op, uint32_t lower_bound,
+                                 uint32_t upper_bound, uint32_t inst_idx,
+                                 uint32_t op_idx, EmitContext& ctx) {
+  if (!ctx.shader.IsSm51() || upper_bound == lower_bound || op.indexDims < 2) {
+    return base_name;
   }
   const auto& idx = op.indices[1];
-  std::string idxCode;
+  std::string idx_code;
   if (idx.rep == dxbc::IndexRep::Imm32 || idx.rep == dxbc::IndexRep::Imm64) {
-    const uint64_t adj = idx.imm >= lowerBound ? (idx.imm - lowerBound) : 0u;
-    idxCode = std::to_string(adj) + "u";
-  } else if (idx.relOperandIdx < 0 ||
-             static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
-    idxCode = "0u";
+    const uint64_t adj = idx.imm >= lower_bound ? (idx.imm - lower_bound) : 0u;
+    idx_code = std::to_string(adj) + "u";
+  } else if (idx.relOperandIdx < 0 || static_cast<size_t>(idx.relOperandIdx) >= ctx.shader.relativeOperands.size()) {
+    idx_code = "0u";
   } else {
     const auto& rel = ctx.shader.relativeOperands[idx.relOperandIdx];
-    std::string relCode;
+    std::string rel_code;
     if (rel.type == dxbc::OperandType::Temp) {
       const uint8_t lane = rel.SourceLane(0);
       const StorageBank bank =
-          ctx.PhaseTypes().GetRelUseBank(instIdx, opIdx, 1, lane);
-      TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank),
-                   1, true, false, {}, false};
-      relCode = Coerce(te, ValueType::Uint32, ctx).code;
+          ctx.PhaseTypes().GetRelUseBank(inst_idx, op_idx, 1, lane);
+      TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1, true, false, {}, false};
+      rel_code = Coerce(te, ValueType::Uint32, ctx).code;
     } else {
-      relCode =
-          ReadOperandLane(rel, 0, ValueType::Uint32, instIdx, opIdx, ctx).code;
+      rel_code =
+          ReadOperandLane(rel, 0, ValueType::Uint32, inst_idx, op_idx, ctx).code;
     }
     if (idx.rep == dxbc::IndexRep::Relative) {
-      idxCode = lowerBound == 0
-                    ? relCode
-                    : (relCode + " - " + std::to_string(lowerBound) + "u");
+      idx_code = lower_bound == 0
+                     ? rel_code
+                     : (rel_code + " - " + std::to_string(lower_bound) + "u");
     } else {
-      const uint64_t adj = idx.imm >= lowerBound ? (idx.imm - lowerBound) : 0u;
-      idxCode = adj == 0
-                    ? relCode
-                    : (relCode + " + " + std::to_string(adj) + "u");
+      const uint64_t adj = idx.imm >= lower_bound ? (idx.imm - lower_bound) : 0u;
+      idx_code = adj == 0
+                     ? rel_code
+                     : (rel_code + " + " + std::to_string(adj) + "u");
     }
   }
   if (op.nonUniform) {
-    idxCode = "NonUniformResourceIndex(" + idxCode + ")";
+    idx_code = "NonUniformResourceIndex(" + idx_code + ")";
   }
-  return baseName + "[" + idxCode + "]";
+  return base_name + "[" + idx_code + "]";
 }
 
-TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
-                          ValueType expected, uint32_t instIdx, uint32_t opIdx,
+TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
+                          ValueType expected, uint32_t inst_idx, uint32_t op_idx,
                           EmitContext& ctx) {
-  const uint8_t srcLane = op.SourceLane(dstLane);
+  const uint8_t src_lane = op.SourceLane(dst_lane);
   TypedExpr res;
   res.lanes = 1;
   res.isAtomic = true;
@@ -196,7 +210,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
   switch (op.type) {
     case dxbc::OperandType::Immediate32: {
       res.isImmediate = true;
-      res.immBits[0] = op.imm32[srcLane];
+      res.immBits[0] = op.imm32[src_lane];
       res.type = (expected == ValueType::Unknown)
                      ? (analysis::IsSubnormalOrRawIntBits(res.immBits[0])
                             ? ValueType::Uint32
@@ -208,9 +222,9 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
     }
     case dxbc::OperandType::Temp: {
       const auto& pt = ctx.PhaseTypes();
-      const int32_t fusedDef = pt.GetFusedDefInst(instIdx, opIdx, srcLane);
-      if (fusedDef >= 0) {
-        res = FormatFusedExpr(static_cast<uint32_t>(fusedDef), ctx);
+      const int32_t fused_def = pt.GetFusedDefInst(inst_idx, op_idx, src_lane);
+      if (fused_def >= 0) {
+        res = FormatFusedExpr(static_cast<uint32_t>(fused_def), ctx);
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -218,9 +232,9 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         }
         return res;
       }
-      const StorageBank bank = pt.GetUseBank(instIdx, opIdx, srcLane);
+      const StorageBank bank = pt.GetUseBank(inst_idx, op_idx, src_lane);
       res.type = BankToValueType(bank);
-      res.code = TempLaneExpr(op.Reg(), bank, srcLane);
+      res.code = TempLaneExpr(op.Reg(), bank, src_lane);
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -230,15 +244,15 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
     }
     case dxbc::OperandType::Input: {
       if (ctx.useRawRegArrays && op.indexDims == 2) {
-        const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
-        const std::string i1 = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
-        const uint32_t regImm =
+        const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+        const std::string i1 = ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx);
+        const uint32_t reg_imm =
             op.indices[1].rep == dxbc::IndexRep::Imm32
                 ? static_cast<uint32_t>(op.indices[1].imm)
                 : 0u;
-        res.type = regImm < ctx.inputRegTypes.size() ? ctx.inputRegTypes[regImm]
-                                                     : ValueType::Float32;
-        res.code = "vicp[" + i0 + "][" + i1 + "]." + LaneChar(srcLane);
+        res.type = reg_imm < ctx.inputRegTypes.size() ? ctx.inputRegTypes[reg_imm]
+                                                      : ValueType::Float32;
+        res.code = "vicp[" + i0 + "][" + i1 + "]." + LaneChar(src_lane);
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -246,9 +260,9 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         }
         return res;
       }
-      if (const auto* f = ctx.sigs.FindInput(op.Reg(), srcLane)) {
+      if (const auto* f = ctx.sigs.FindInput(op.Reg(), src_lane)) {
         res.type = f->type;
-        res.code = ReadSigFieldLane(*f, srcLane, false);
+        res.code = ReadSigFieldLane(*f, src_lane, false);
         if (f->sysVal == dxbc::SystemValue::IsFrontFace) {
           res.type = ValueType::Bool;
           res.isAtomic = true;
@@ -268,15 +282,15 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::InputControlPoint: {
-      const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
-      const std::string i1 = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
-      const uint32_t regImm =
+      const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+      const std::string i1 = ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx);
+      const uint32_t reg_imm =
           op.indices[1].rep == dxbc::IndexRep::Imm32
               ? static_cast<uint32_t>(op.indices[1].imm)
               : 0u;
-      res.type = regImm < ctx.inputRegTypes.size() ? ctx.inputRegTypes[regImm]
-                                                   : ValueType::Float32;
-      res.code = "vicp[" + i0 + "][" + i1 + "]." + LaneChar(srcLane);
+      res.type = reg_imm < ctx.inputRegTypes.size() ? ctx.inputRegTypes[reg_imm]
+                                                    : ValueType::Float32;
+      res.code = "vicp[" + i0 + "][" + i1 + "]." + LaneChar(src_lane);
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -285,15 +299,15 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::OutputControlPoint: {
-      const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
-      const std::string i1 = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
-      const uint32_t regImm =
+      const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+      const std::string i1 = ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx);
+      const uint32_t reg_imm =
           op.indices[1].rep == dxbc::IndexRep::Imm32
               ? static_cast<uint32_t>(op.indices[1].imm)
               : 0u;
-      res.type = regImm < ctx.outputRegTypes.size() ? ctx.outputRegTypes[regImm]
-                                                    : ValueType::Float32;
-      res.code = "vocp[" + i0 + "][" + i1 + "]." + LaneChar(srcLane);
+      res.type = reg_imm < ctx.outputRegTypes.size() ? ctx.outputRegTypes[reg_imm]
+                                                     : ValueType::Float32;
+      res.code = "vocp[" + i0 + "][" + i1 + "]." + LaneChar(src_lane);
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -302,15 +316,15 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::InputPatchConstant: {
-      const std::string i0 = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
-      const uint32_t regImm =
+      const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+      const uint32_t reg_imm =
           op.indices[0].rep == dxbc::IndexRep::Imm32
               ? static_cast<uint32_t>(op.indices[0].imm)
               : 0u;
-      res.type = regImm < ctx.patchRegTypes.size() ? ctx.patchRegTypes[regImm]
-                                                   : ValueType::Float32;
-      const char* arrName = ctx.inHullPatchFunc ? "oPC" : "vpc";
-      res.code = std::string(arrName) + "[" + i0 + "]." + LaneChar(srcLane);
+      res.type = reg_imm < ctx.patchRegTypes.size() ? ctx.patchRegTypes[reg_imm]
+                                                    : ValueType::Float32;
+      const char* arr_name = ctx.inHullPatchFunc ? "oPC" : "vpc";
+      res.code = std::string(arr_name) + "[" + i0 + "]." + LaneChar(src_lane);
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -320,7 +334,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
     }
     case dxbc::OperandType::InputDomainPoint: {
       res.type = ValueType::Float32;
-      res.code = std::string("vDomain.") + LaneChar(srcLane);
+      res.code = std::string("vDomain.") + LaneChar(src_lane);
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -336,12 +350,11 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
     case dxbc::OperandType::Output: {
       if (ctx.useRawRegArrays) {
         const uint32_t reg = op.Reg();
-        const char* arrName = ctx.inHullPatchFunc ? "oPC" : "oRaw";
+        const char* arr_name = ctx.inHullPatchFunc ? "oPC" : "oRaw";
         const auto& tbl =
             ctx.inHullPatchFunc ? ctx.patchRegTypes : ctx.outputRegTypes;
         res.type = reg < tbl.size() ? tbl[reg] : ValueType::Float32;
-        res.code = std::string(arrName) + "[" + std::to_string(reg) + "]." +
-                   LaneChar(srcLane);
+        res.code = std::string(arr_name) + "[" + std::to_string(reg) + "]." + LaneChar(src_lane);
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -349,9 +362,9 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
         }
         return res;
       }
-      if (const auto* f = ctx.sigs.FindOutput(op.Reg(), srcLane)) {
+      if (const auto* f = ctx.sigs.FindOutput(op.Reg(), src_lane)) {
         res.type = f->type;
-        res.code = ReadSigFieldLane(*f, srcLane, ctx.returnsStruct);
+        res.code = ReadSigFieldLane(*f, src_lane, ctx.returnsStruct);
       } else {
         res.type = ValueType::Float32;
         res.code = "0.0";
@@ -364,28 +377,25 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::ConstantBuffer: {
-      const uint32_t rangeId = op.Reg();
-      const auto* cb = ctx.layout.FindCBuffer(rangeId);
-      const std::string cbName = cb ? cb->name : ("cb" + std::to_string(rangeId));
-      const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
-      if (ctx.mode == Mode::Readable && cb && cb->canUseNamedMembers &&
-          op.indexDims > idxDim) {
-        const auto& rIdx = op.indices[idxDim];
-        if (rIdx.rep == dxbc::IndexRep::Imm32 ||
-            rIdx.rep == dxbc::IndexRep::Imm64) {
-          const uint32_t byteOff =
-              static_cast<uint32_t>(rIdx.imm) * 16u +
-              static_cast<uint32_t>(srcLane) * 4u;
-          uint32_t elemIdx = 0;
-          uint8_t localLane = 0;
-          if (const auto* nv = cb->FindNamedVarAt(byteOff, elemIdx, localLane)) {
+      const uint32_t range_id = op.Reg();
+      const auto* cb = ctx.layout.FindCBuffer(range_id);
+      const std::string cb_name = cb ? cb->name : ("cb" + std::to_string(range_id));
+      const uint32_t idx_dim = ctx.shader.IsSm51() ? 2u : 1u;
+      if (ctx.mode == Mode::Readable && cb && cb->canUseNamedMembers && op.indexDims > idx_dim) {
+        const auto& r_idx = op.indices[idx_dim];
+        if (r_idx.rep == dxbc::IndexRep::Imm32 || r_idx.rep == dxbc::IndexRep::Imm64) {
+          const uint32_t byte_off =
+              static_cast<uint32_t>(r_idx.imm) * 16u + static_cast<uint32_t>(src_lane) * 4u;
+          uint32_t elem_idx = 0;
+          uint8_t local_lane = 0;
+          if (const auto* nv = cb->FindNamedVarAt(byte_off, elem_idx, local_lane)) {
             res.type = nv->type;
             res.code = nv->arrayLen > 0
-                           ? (nv->name + "[" + std::to_string(elemIdx) + "]")
+                           ? (nv->name + "[" + std::to_string(elem_idx) + "]")
                            : nv->name;
             if (nv->cols > 1) {
               res.code.push_back('.');
-              res.code.push_back(LaneChar(localLane));
+              res.code.push_back(LaneChar(local_lane));
             }
             res = Coerce(res, expected, ctx);
             if (op.modifier != dxbc::OperandModifier::None) {
@@ -396,23 +406,22 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
             return res;
           }
         } else {
-          const uint32_t baseRow =
-              (rIdx.rep == dxbc::IndexRep::Relative)
+          const uint32_t base_row =
+              (r_idx.rep == dxbc::IndexRep::Relative)
                   ? 0u
-                  : static_cast<uint32_t>(rIdx.imm);
-          uint32_t elemIdx = 0;
-          uint8_t localLane = 0;
+                  : static_cast<uint32_t>(r_idx.imm);
+          uint32_t elem_idx = 0;
+          uint8_t local_lane = 0;
           const auto* nv =
-              cb->FindNamedVarAt(baseRow * 16u, elemIdx, localLane);
-          if (nv && nv->arrayLen > 0 && nv->startOffset == baseRow * 16u &&
-              srcLane < nv->cols) {
-            const std::string relCode =
-                ReadCBufferRelOnlyIndex(op, idxDim, instIdx, opIdx, ctx);
+              cb->FindNamedVarAt(base_row * 16u, elem_idx, local_lane);
+          if (nv && nv->arrayLen > 0 && nv->startOffset == base_row * 16u && src_lane < nv->cols) {
+            const std::string rel_code =
+                ReadCBufferRelOnlyIndex(op, idx_dim, inst_idx, op_idx, ctx);
             res.type = nv->type;
-            res.code = nv->name + "[" + relCode + "]";
+            res.code = nv->name + "[" + rel_code + "]";
             if (nv->cols > 1) {
               res.code.push_back('.');
-              res.code.push_back(LaneChar(srcLane));
+              res.code.push_back(LaneChar(src_lane));
             }
             res = Coerce(res, expected, ctx);
             if (op.modifier != dxbc::OperandModifier::None) {
@@ -424,17 +433,16 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
           }
         }
       }
-      const std::string rowIdx = ReadCBufferIndex(op, idxDim, instIdx, opIdx, ctx);
+      const std::string row_idx = ReadCBufferIndex(op, idx_dim, inst_idx, op_idx, ctx);
       res.type = ValueType::Float32;
-      if (ctx.inInterfaceBody && op.indexDims >= 2 &&
-          op.indices[0].rep != dxbc::IndexRep::Imm32) {
-        res.code = "_this_cb[" + rowIdx + "]." + LaneChar(srcLane);
+      if (ctx.inInterfaceBody && op.indexDims >= 2 && op.indices[0].rep != dxbc::IndexRep::Imm32) {
+        res.code = "_this_cb[" + row_idx + "]." + LaneChar(src_lane);
       } else if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
-        res.code = FormatResourceAccess(cbName, op, cb->lowerBound, cb->upperBound,
-                                        instIdx, opIdx, ctx) +
-                   ".d[" + rowIdx + "]." + LaneChar(srcLane);
+        res.code = FormatResourceAccess(cb_name, op, cb->lowerBound, cb->upperBound,
+                                        inst_idx, op_idx, ctx)
+                   + ".d[" + row_idx + "]." + LaneChar(src_lane);
       } else {
-        res.code = cbName + "[" + rowIdx + "]." + LaneChar(srcLane);
+        res.code = cb_name + "[" + row_idx + "]." + LaneChar(src_lane);
       }
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
@@ -444,9 +452,9 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
       return res;
     }
     case dxbc::OperandType::ImmediateConstantBuffer: {
-      const std::string rowIdx = ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx);
+      const std::string row_idx = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
       res.type = ctx.layout.icbStorageType;
-      res.code = "icb[" + rowIdx + "]." + LaneChar(srcLane);
+      res.code = "icb[" + row_idx + "]." + LaneChar(src_lane);
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -456,12 +464,12 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
     }
     case dxbc::OperandType::IndexableTemp: {
       const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
-      const std::string rowIdx = ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx);
+      const std::string row_idx = ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx);
       res.type = xt ? xt->storageType : ValueType::Float32;
-      res.code = "x" + std::to_string(op.Reg()) + "[" + rowIdx + "]";
+      res.code = "x" + std::to_string(op.Reg()) + "[" + row_idx + "]";
       if (!xt || xt->components > 1) {
         res.code.push_back('.');
-        res.code.push_back(LaneChar(srcLane));
+        res.code.push_back(LaneChar(src_lane));
       }
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
@@ -480,12 +488,12 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
     case dxbc::OperandType::OutputControlPointId:
     case dxbc::OperandType::InputForkInstanceId:
     case dxbc::OperandType::InputJoinInstanceId:
-    case dxbc::OperandType::InnerCoverage: {
+    case dxbc::OperandType::InnerCoverage:                 {
       res.type = ValueType::Uint32;
       res.code = ReadSysValExpr(op.type);
       if (!IsScalarSysValOperand(op.type)) {
         res.code.push_back('.');
-        res.code.push_back(LaneChar(srcLane));
+        res.code.push_back(LaneChar(src_lane));
       }
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
@@ -502,18 +510,17 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dstLane,
   }
 }
 
-TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
-                      ValueType expected, uint32_t instIdx, uint32_t opIdx,
-                      EmitContext& ctx, bool isScalarRead) {
-  if (isScalarRead || op.numComponents == 1 ||
-      op.selMode == dxbc::OperandSelectionMode::Select1) {
-    return ReadOperandLane(op, 0, expected, instIdx, opIdx, ctx);
+TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
+                      ValueType expected, uint32_t inst_idx, uint32_t op_idx,
+                      EmitContext& ctx, bool is_scalar_read) {
+  if (is_scalar_read || op.numComponents == 1 || op.selMode == dxbc::OperandSelectionMode::Select1) {
+    return ReadOperandLane(op, 0, expected, inst_idx, op_idx, ctx);
   }
-  const uint8_t count = MaskLaneCount(dstMask);
+  const uint8_t count = MaskLaneCount(dst_mask);
   if (count == 1) {
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) != 0) {
-        return ReadOperandLane(op, c, expected, instIdx, opIdx, ctx);
+      if ((dst_mask & (1u << c)) != 0) {
+        return ReadOperandLane(op, c, expected, inst_idx, op_idx, ctx);
       }
     }
   }
@@ -523,10 +530,10 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     TypedExpr res;
     res.isImmediate = true;
     res.lanes = count;
-    uint8_t outIdx = 0;
+    uint8_t out_idx = 0;
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) != 0) {
-        res.immBits[outIdx++] = op.imm32[op.SourceLane(c)];
+      if ((dst_mask & (1u << c)) != 0) {
+        res.immBits[out_idx++] = op.imm32[op.SourceLane(c)];
       }
     }
     res.type = (expected == ValueType::Unknown) ? ValueType::Float32 : expected;
@@ -539,23 +546,23 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   if (op.type == dxbc::OperandType::Temp) {
     const auto& pt = ctx.PhaseTypes();
     if (expected == ValueType::Bool) {
-      bool allSameLane = true;
-      uint8_t firstLane = 0;
+      bool all_same_lane = true;
+      uint8_t first_lane = 0;
       bool first = true;
       for (uint8_t c = 0; c < 4; ++c) {
-        if ((dstMask & (1u << c)) == 0) continue;
+        if ((dst_mask & (1u << c)) == 0) continue;
         const uint8_t sl = op.SourceLane(c);
         if (first) {
-          firstLane = sl;
+          first_lane = sl;
           first = false;
-        } else if (sl != firstLane) {
-          allSameLane = false;
+        } else if (sl != first_lane) {
+          all_same_lane = false;
         }
       }
-      if (!first && allSameLane) {
-        const int32_t fusedDef = pt.GetFusedDefInst(instIdx, opIdx, firstLane);
-        if (fusedDef >= 0) {
-          TypedExpr res = FormatFusedExpr(static_cast<uint32_t>(fusedDef), ctx);
+      if (!first && all_same_lane) {
+        const int32_t fused_def = pt.GetFusedDefInst(inst_idx, op_idx, first_lane);
+        if (fused_def >= 0) {
+          TypedExpr res = FormatFusedExpr(static_cast<uint32_t>(fused_def), ctx);
           res = Coerce(res, expected, ctx);
           if (op.modifier != dxbc::OperandModifier::None) {
             res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -566,32 +573,32 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       }
     }
 
-    bool sameBank = true;
-    bool anyFused = false;
-    StorageBank firstBank = StorageBank::Float32;
+    bool same_bank = true;
+    bool any_fused = false;
+    StorageBank first_bank = StorageBank::Float32;
     bool first = true;
-    char swizBuf[5] = {};
-    uint8_t swizLen = 0;
+    char swiz_buf[5] = {};
+    uint8_t swiz_len = 0;
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) == 0) continue;
+      if ((dst_mask & (1u << c)) == 0) continue;
       const uint8_t sl = op.SourceLane(c);
-      if (pt.GetFusedDefInst(instIdx, opIdx, sl) >= 0) anyFused = true;
-      const StorageBank b = pt.GetUseBank(instIdx, opIdx, sl);
+      if (pt.GetFusedDefInst(inst_idx, op_idx, sl) >= 0) any_fused = true;
+      const StorageBank b = pt.GetUseBank(inst_idx, op_idx, sl);
       if (first) {
-        firstBank = b;
+        first_bank = b;
         first = false;
-      } else if (b != firstBank) {
-        sameBank = false;
+      } else if (b != first_bank) {
+        same_bank = false;
       }
-      swizBuf[swizLen++] = LaneChar(sl);
+      swiz_buf[swiz_len++] = LaneChar(sl);
     }
-    if (sameBank && !anyFused) {
-      const std::string_view swiz(swizBuf, swizLen);
+    if (same_bank && !any_fused) {
+      const std::string_view swiz(swiz_buf, swiz_len);
       TypedExpr res;
-      res.type = BankToValueType(firstBank);
+      res.type = BankToValueType(first_bank);
       res.lanes = count;
       res.isAtomic = true;
-      res.code = TempName(op.Reg(), firstBank);
+      res.code = TempName(op.Reg(), first_bank);
       if (!(ctx.mode == Mode::Readable && swiz == "xyzw")) {
         res.code.push_back('.');
         res.code.append(swiz);
@@ -607,36 +614,35 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
 
   // Vector swizzle fast path for regular Input signature fields.
   if (op.type == dxbc::OperandType::Input && !ctx.useRawRegArrays) {
-    const analysis::SigField* singleField = nullptr;
-    bool sameField = true;
-    char swizBuf[5] = {};
-    uint8_t swizLen = 0;
+    const analysis::SigField* single_field = nullptr;
+    bool same_field = true;
+    char swiz_buf[5] = {};
+    uint8_t swiz_len = 0;
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) == 0) continue;
+      if ((dst_mask & (1u << c)) == 0) continue;
       const uint8_t sl = op.SourceLane(c);
       const auto* f = ctx.sigs.FindInput(op.Reg(), sl);
-      if (!f || f->isScalarSysVal || f->sysVal == dxbc::SystemValue::IsFrontFace ||
-          f->laneCount <= 1) {
-        sameField = false;
+      if (!f || f->isScalarSysVal || f->sysVal == dxbc::SystemValue::IsFrontFace || f->laneCount <= 1) {
+        same_field = false;
         break;
       }
-      if (!singleField) {
-        singleField = f;
-      } else if (f != singleField) {
-        sameField = false;
+      if (!single_field) {
+        single_field = f;
+      } else if (f != single_field) {
+        same_field = false;
         break;
       }
-      swizBuf[swizLen++] = LaneChar(static_cast<uint8_t>((sl - f->firstLane) & 3u));
+      swiz_buf[swiz_len++] = LaneChar(static_cast<uint8_t>((sl - f->firstLane) & 3u));
     }
-    if (sameField && singleField) {
-      const std::string_view swiz(swizBuf, swizLen);
-      std::string base = singleField->fieldName;
-      if (singleField->isArray1) base += "[0]";
+    if (same_field && single_field) {
+      const std::string_view swiz(swiz_buf, swiz_len);
+      std::string base = single_field->fieldName;
+      if (single_field->isArray1) base += "[0]";
       TypedExpr res;
-      res.type = singleField->type;
+      res.type = single_field->type;
       res.lanes = count;
       res.isAtomic = true;
-      if (swiz == IdentitySwizzle(singleField->laneCount)) {
+      if (swiz == IdentitySwizzle(single_field->laneCount)) {
         res.code = std::move(base);
       } else {
         base.push_back('.');
@@ -653,15 +659,13 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   }
 
   // Vector swizzle fast path for vector compute system values.
-  if (op.type == dxbc::OperandType::InputThreadId ||
-      op.type == dxbc::OperandType::InputThreadGroupId ||
-      op.type == dxbc::OperandType::InputThreadIdInGroup) {
-    char swizBuf[5] = {};
-    uint8_t swizLen = 0;
+  if (op.type == dxbc::OperandType::InputThreadId || op.type == dxbc::OperandType::InputThreadGroupId || op.type == dxbc::OperandType::InputThreadIdInGroup) {
+    char swiz_buf[5] = {};
+    uint8_t swiz_len = 0;
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) != 0) swizBuf[swizLen++] = LaneChar(op.SourceLane(c));
+      if ((dst_mask & (1u << c)) != 0) swiz_buf[swiz_len++] = LaneChar(op.SourceLane(c));
     }
-    const std::string_view swiz(swizBuf, swizLen);
+    const std::string_view swiz(swiz_buf, swiz_len);
     TypedExpr res;
     res.type = ValueType::Uint32;
     res.lanes = count;
@@ -680,55 +684,52 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   }
 
   // Named cbuffer member vector fast path in Mode::Readable.
-  bool skipRawCbFastPath = false;
-  if (op.type == dxbc::OperandType::ConstantBuffer &&
-      ctx.mode == Mode::Readable) {
-    const uint32_t rangeId = op.Reg();
-    const auto* cb = ctx.layout.FindCBuffer(rangeId);
-    const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
-    if (cb && cb->canUseNamedMembers && op.indexDims > idxDim) {
-      const auto& rIdx = op.indices[idxDim];
-      if (rIdx.rep == dxbc::IndexRep::Imm32 ||
-          rIdx.rep == dxbc::IndexRep::Imm64) {
-        skipRawCbFastPath = true;
-        const uint32_t rowByte = static_cast<uint32_t>(rIdx.imm) * 16u;
-        const analysis::NamedCBufferVar* singleVar = nullptr;
-        uint32_t firstElemIdx = 0;
-        bool sameVar = true;
-        char swizBuf[5] = {};
-        uint8_t swizLen = 0;
+  bool skip_raw_cb_fast_path = false;
+  if (op.type == dxbc::OperandType::ConstantBuffer && ctx.mode == Mode::Readable) {
+    const uint32_t range_id = op.Reg();
+    const auto* cb = ctx.layout.FindCBuffer(range_id);
+    const uint32_t idx_dim = ctx.shader.IsSm51() ? 2u : 1u;
+    if (cb && cb->canUseNamedMembers && op.indexDims > idx_dim) {
+      const auto& r_idx = op.indices[idx_dim];
+      if (r_idx.rep == dxbc::IndexRep::Imm32 || r_idx.rep == dxbc::IndexRep::Imm64) {
+        skip_raw_cb_fast_path = true;
+        const uint32_t row_byte = static_cast<uint32_t>(r_idx.imm) * 16u;
+        const analysis::NamedCBufferVar* single_var = nullptr;
+        uint32_t first_elem_idx = 0;
+        bool same_var = true;
+        char swiz_buf[5] = {};
+        uint8_t swiz_len = 0;
         for (uint8_t c = 0; c < 4; ++c) {
-          if ((dstMask & (1u << c)) == 0) continue;
+          if ((dst_mask & (1u << c)) == 0) continue;
           const uint8_t sl = op.SourceLane(c);
-          const uint32_t byteOff = rowByte + static_cast<uint32_t>(sl) * 4u;
-          uint32_t elemIdx = 0;
-          uint8_t localLane = 0;
-          const auto* nv = cb->FindNamedVarAt(byteOff, elemIdx, localLane);
+          const uint32_t byte_off = row_byte + static_cast<uint32_t>(sl) * 4u;
+          uint32_t elem_idx = 0;
+          uint8_t local_lane = 0;
+          const auto* nv = cb->FindNamedVarAt(byte_off, elem_idx, local_lane);
           if (!nv) {
-            sameVar = false;
+            same_var = false;
             break;
           }
-          if (!singleVar) {
-            singleVar = nv;
-            firstElemIdx = elemIdx;
-          } else if (nv != singleVar || elemIdx != firstElemIdx) {
-            sameVar = false;
+          if (!single_var) {
+            single_var = nv;
+            first_elem_idx = elem_idx;
+          } else if (nv != single_var || elem_idx != first_elem_idx) {
+            same_var = false;
             break;
           }
-          swizBuf[swizLen++] = LaneChar(localLane);
+          swiz_buf[swiz_len++] = LaneChar(local_lane);
         }
-        if (sameVar && singleVar) {
-          const std::string_view swiz(swizBuf, swizLen);
+        if (same_var && single_var) {
+          const std::string_view swiz(swiz_buf, swiz_len);
           TypedExpr res;
-          res.type = singleVar->type;
+          res.type = single_var->type;
           res.lanes = count;
           res.isAtomic = true;
           res.code =
-              singleVar->arrayLen > 0
-                  ? (singleVar->name + "[" + std::to_string(firstElemIdx) + "]")
-                  : singleVar->name;
-          if (!(singleVar->cols == 1 ||
-                swiz == IdentitySwizzle(singleVar->cols))) {
+              single_var->arrayLen > 0
+                  ? (single_var->name + "[" + std::to_string(first_elem_idx) + "]")
+                  : single_var->name;
+          if (!(single_var->cols == 1 || swiz == IdentitySwizzle(single_var->cols))) {
             res.code.push_back('.');
             res.code.append(swiz);
           }
@@ -741,36 +742,36 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
           return res;
         }
       } else {
-        skipRawCbFastPath = true;
-        const uint32_t baseRow =
-            (rIdx.rep == dxbc::IndexRep::Relative)
+        skip_raw_cb_fast_path = true;
+        const uint32_t base_row =
+            (r_idx.rep == dxbc::IndexRep::Relative)
                 ? 0u
-                : static_cast<uint32_t>(rIdx.imm);
-        uint32_t elemIdx = 0;
-        uint8_t localLane = 0;
-        const auto* nv = cb->FindNamedVarAt(baseRow * 16u, elemIdx, localLane);
-        if (nv && nv->arrayLen > 0 && nv->startOffset == baseRow * 16u) {
-          bool lanesOk = true;
-          char swizBuf[5] = {};
-          uint8_t swizLen = 0;
+                : static_cast<uint32_t>(r_idx.imm);
+        uint32_t elem_idx = 0;
+        uint8_t local_lane = 0;
+        const auto* nv = cb->FindNamedVarAt(base_row * 16u, elem_idx, local_lane);
+        if (nv && nv->arrayLen > 0 && nv->startOffset == base_row * 16u) {
+          bool lanes_ok = true;
+          char swiz_buf[5] = {};
+          uint8_t swiz_len = 0;
           for (uint8_t c = 0; c < 4; ++c) {
-            if ((dstMask & (1u << c)) == 0) continue;
+            if ((dst_mask & (1u << c)) == 0) continue;
             const uint8_t sl = op.SourceLane(c);
             if (sl >= nv->cols) {
-              lanesOk = false;
+              lanes_ok = false;
               break;
             }
-            swizBuf[swizLen++] = LaneChar(sl);
+            swiz_buf[swiz_len++] = LaneChar(sl);
           }
-          if (lanesOk) {
-            const std::string_view swiz(swizBuf, swizLen);
-            const std::string relCode =
-                ReadCBufferRelOnlyIndex(op, idxDim, instIdx, opIdx, ctx);
+          if (lanes_ok) {
+            const std::string_view swiz(swiz_buf, swiz_len);
+            const std::string rel_code =
+                ReadCBufferRelOnlyIndex(op, idx_dim, inst_idx, op_idx, ctx);
             TypedExpr res;
             res.type = nv->type;
             res.lanes = count;
             res.isAtomic = true;
-            res.code = nv->name + "[" + relCode + "]";
+            res.code = nv->name + "[" + rel_code + "]";
             if (!(nv->cols == 1 || swiz == IdentitySwizzle(nv->cols))) {
               res.code.push_back('.');
               res.code.append(swiz);
@@ -789,60 +790,55 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   }
 
   // Fast path for ConstantBuffer / ICB / IndexableTemp multi-lane swizzle.
-  if ((!skipRawCbFastPath && op.type == dxbc::OperandType::ConstantBuffer) ||
-      op.type == dxbc::OperandType::ImmediateConstantBuffer ||
-      op.type == dxbc::OperandType::IndexableTemp) {
+  if ((!skip_raw_cb_fast_path && op.type == dxbc::OperandType::ConstantBuffer) || op.type == dxbc::OperandType::ImmediateConstantBuffer || op.type == dxbc::OperandType::IndexableTemp) {
     std::string base;
-    ValueType baseType = ValueType::Float32;
+    ValueType base_type = ValueType::Float32;
     if (op.type == dxbc::OperandType::ConstantBuffer) {
-      const uint32_t rangeId = op.Reg();
-      const auto* cb = ctx.layout.FindCBuffer(rangeId);
-      const std::string cbName = cb ? cb->name : ("cb" + std::to_string(rangeId));
-      const uint32_t idxDim = ctx.shader.IsSm51() ? 2u : 1u;
-      const std::string rowIdx = ReadCBufferIndex(op, idxDim, instIdx, opIdx, ctx);
-      if (ctx.inInterfaceBody && op.indexDims >= 2 &&
-          op.indices[0].rep != dxbc::IndexRep::Imm32) {
-        base = "_this_cb[" + rowIdx + "]";
+      const uint32_t range_id = op.Reg();
+      const auto* cb = ctx.layout.FindCBuffer(range_id);
+      const std::string cb_name = cb ? cb->name : ("cb" + std::to_string(range_id));
+      const uint32_t idx_dim = ctx.shader.IsSm51() ? 2u : 1u;
+      const std::string row_idx = ReadCBufferIndex(op, idx_dim, inst_idx, op_idx, ctx);
+      if (ctx.inInterfaceBody && op.indexDims >= 2 && op.indices[0].rep != dxbc::IndexRep::Imm32) {
+        base = "_this_cb[" + row_idx + "]";
       } else if (ctx.shader.IsSm51() && cb && cb->upperBound != cb->lowerBound) {
-        base = FormatResourceAccess(cbName, op, cb->lowerBound, cb->upperBound,
-                                    instIdx, opIdx, ctx) +
-               ".d[" + rowIdx + "]";
+        base = FormatResourceAccess(cb_name, op, cb->lowerBound, cb->upperBound,
+                                    inst_idx, op_idx, ctx)
+               + ".d[" + row_idx + "]";
       } else {
-        base = cbName + "[" + rowIdx + "]";
+        base = cb_name + "[" + row_idx + "]";
       }
     } else if (op.type == dxbc::OperandType::ImmediateConstantBuffer) {
-      base = "icb[" + ReadCBufferIndex(op, 0u, instIdx, opIdx, ctx) + "]";
-      baseType = ctx.layout.icbStorageType;
+      base = "icb[" + ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx) + "]";
+      base_type = ctx.layout.icbStorageType;
     } else {
       const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
-      base = "x" + std::to_string(op.Reg()) + "[" +
-             ReadCBufferIndex(op, 1u, instIdx, opIdx, ctx) + "]";
-      baseType = xt ? xt->storageType : ValueType::Float32;
+      base = "x" + std::to_string(op.Reg()) + "[" + ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx) + "]";
+      base_type = xt ? xt->storageType : ValueType::Float32;
     }
     std::string swiz;
-    bool isScalarXt = false;
+    bool is_scalar_xt = false;
     if (op.type == dxbc::OperandType::IndexableTemp) {
       const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
-      isScalarXt = xt && xt->components == 1;
+      is_scalar_xt = xt && xt->components == 1;
     }
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) != 0) swiz.push_back(LaneChar(op.SourceLane(c)));
+      if ((dst_mask & (1u << c)) != 0) swiz.push_back(LaneChar(op.SourceLane(c)));
     }
-    bool omitSwiz = isScalarXt;
+    bool omit_swiz = is_scalar_xt;
     if (ctx.mode == Mode::Readable && swiz == "xyzw") {
-      if (op.type == dxbc::OperandType::ConstantBuffer ||
-          op.type == dxbc::OperandType::ImmediateConstantBuffer) {
-        omitSwiz = true;
+      if (op.type == dxbc::OperandType::ConstantBuffer || op.type == dxbc::OperandType::ImmediateConstantBuffer) {
+        omit_swiz = true;
       } else if (op.type == dxbc::OperandType::IndexableTemp) {
         const auto* xt = ctx.layout.FindIndexableTemp(op.Reg(), ctx.phaseIdx);
-        if (!xt || xt->components == 4) omitSwiz = true;
+        if (!xt || xt->components == 4) omit_swiz = true;
       }
     }
     TypedExpr res;
-    res.type = baseType;
+    res.type = base_type;
     res.lanes = count;
     res.isAtomic = true;
-    res.code = omitSwiz ? base : (base + "." + swiz);
+    res.code = omit_swiz ? base : (base + "." + swiz);
     res = Coerce(res, expected, ctx);
     if (op.modifier != dxbc::OperandModifier::None) {
       res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -852,20 +848,20 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   }
 
   // General path: assemble vector constructor from individual lanes.
-  const ValueType outType =
+  const ValueType out_type =
       expected == ValueType::Unknown ? ValueType::Float32 : expected;
-  std::string s = VectorTypeName(outType, count) + "(";
+  std::string s = VectorTypeName(out_type, count) + "(";
   bool first = true;
   for (uint8_t c = 0; c < 4; ++c) {
-    if ((dstMask & (1u << c)) == 0) continue;
+    if ((dst_mask & (1u << c)) == 0) continue;
     if (!first) s += ", ";
     first = false;
     s += StripTopLevelNegParens(
-        ReadOperandLane(op, c, outType, instIdx, opIdx, ctx).code, ctx.mode);
+        ReadOperandLane(op, c, out_type, inst_idx, op_idx, ctx).code, ctx.mode);
   }
   s.push_back(')');
   TypedExpr res;
-  res.type = outType;
+  res.type = out_type;
   res.lanes = count;
   res.isAtomic = true;
   res.code = std::move(s);

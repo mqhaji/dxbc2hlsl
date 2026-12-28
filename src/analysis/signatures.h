@@ -17,8 +17,8 @@
 namespace dxbc2hlsl::analysis {
 
 struct SigField {
-  std::string fieldName;     // e.g. "v0", "o1", "oDepth"
-  std::string semantic;      // e.g. "TEXCOORD0", "SV_Position", "SV_Target1"
+  std::string fieldName;  // e.g. "v0", "o1", "oDepth"
+  std::string semantic;   // e.g. "TEXCOORD0", "SV_Position", "SV_Target1"
   uint32_t reg = 0;
   uint32_t stream = 0;
   uint8_t mask = 0;
@@ -27,7 +27,7 @@ struct SigField {
   ValueType type = ValueType::Float32;
   dxbc::SystemValue sysVal = dxbc::SystemValue::Undefined;
   dxbc::InterpolationMode interp = dxbc::InterpolationMode::Undefined;
-  bool isArray1 = false;     // T name[1] : SEMANTIC to block FXC packing
+  bool isArray1 = false;  // T name[1] : SEMANTIC to block FXC packing
   bool isScalarSysVal = false;
   bool isPostInterpSysVal = false;  // SV_IsFrontFace, SV_SampleIndex, SV_PrimitiveID, SV_Coverage
 };

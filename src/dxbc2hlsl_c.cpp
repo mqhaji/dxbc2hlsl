@@ -24,7 +24,7 @@ char* DupString(const std::string& s) {
 
 extern "C" {
 
-dxbc2hlsl_options_t dxbc2hlsl_default_options(void) {
+dxbc2hlsl_options_t dxbc2hlsl_default_options(void) {  // NOLINT(readability-identifier-naming)
   dxbc2hlsl_options_t opts;
   opts.mode = DXBC2HLSL_MODE_READABLE;
   opts.emit_debug_names = 1;
@@ -32,7 +32,7 @@ dxbc2hlsl_options_t dxbc2hlsl_default_options(void) {
   return opts;
 }
 
-int dxbc2hlsl_decompile(const uint8_t* data, size_t size,
+int dxbc2hlsl_decompile(const uint8_t* data, size_t size,  // NOLINT(readability-identifier-naming)
                         const dxbc2hlsl_options_t* options,
                         dxbc2hlsl_result_t* out_result) {
   if (!out_result) return 0;
@@ -43,17 +43,17 @@ int dxbc2hlsl_decompile(const uint8_t* data, size_t size,
   }
 
   try {
-    dxbc2hlsl::Options cppOpts;
+    dxbc2hlsl::Options cpp_opts;
     if (options) {
-      cppOpts.mode = (options->mode == DXBC2HLSL_MODE_EXACT)
-                         ? dxbc2hlsl::Mode::Exact
-                         : dxbc2hlsl::Mode::Readable;
-      cppOpts.emitDebugNames = (options->emit_debug_names != 0);
-      cppOpts.emitComments = (options->emit_comments != 0);
+      cpp_opts.mode = (options->mode == DXBC2HLSL_MODE_EXACT)
+                          ? dxbc2hlsl::Mode::Exact
+                          : dxbc2hlsl::Mode::Readable;
+      cpp_opts.emitDebugNames = (options->emit_debug_names != 0);
+      cpp_opts.emitComments = (options->emit_comments != 0);
     }
 
     const dxbc2hlsl::Result res =
-        dxbc2hlsl::Decompile(std::span<const uint8_t>(data, size), cppOpts);
+        dxbc2hlsl::Decompile(std::span<const uint8_t>(data, size), cpp_opts);
     out_result->ok = res.ok ? 1 : 0;
     out_result->hlsl = DupString(res.hlsl);
     out_result->hlsl_len = res.hlsl.size();
@@ -72,7 +72,7 @@ int dxbc2hlsl_decompile(const uint8_t* data, size_t size,
   }
 }
 
-void dxbc2hlsl_free_result(dxbc2hlsl_result_t* result) {
+void dxbc2hlsl_free_result(dxbc2hlsl_result_t* result) {  // NOLINT(readability-identifier-naming)
   if (!result) return;
   std::free(result->hlsl);
   std::free(result->entry_point);
@@ -81,7 +81,7 @@ void dxbc2hlsl_free_result(dxbc2hlsl_result_t* result) {
   std::memset(result, 0, sizeof(*result));
 }
 
-char* dxbc2hlsl_extract_source(const uint8_t* data, size_t size,
+char* dxbc2hlsl_extract_source(const uint8_t* data, size_t size,  // NOLINT(readability-identifier-naming)
                                size_t* out_len, char** out_filename) {
   if (out_len) *out_len = 0;
   if (out_filename) *out_filename = nullptr;
@@ -100,7 +100,7 @@ char* dxbc2hlsl_extract_source(const uint8_t* data, size_t size,
   }
 }
 
-void dxbc2hlsl_free_string(char* str) {
+void dxbc2hlsl_free_string(char* str) {  // NOLINT(readability-identifier-naming)
   std::free(str);
 }
 

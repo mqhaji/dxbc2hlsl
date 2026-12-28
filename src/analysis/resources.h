@@ -67,9 +67,9 @@ struct CBufferDeclItem {
 };
 
 struct CBufferLayout {
-  uint32_t rangeId = 0;     // register slot in SM4/5, rangeId in SM5.1
-  uint32_t bindSlot = 0;    // register(bN)
-  uint32_t space = 0;       // spaceN
+  uint32_t rangeId = 0;   // register slot in SM4/5, rangeId in SM5.1
+  uint32_t bindSlot = 0;  // register(bN)
+  uint32_t space = 0;     // spaceN
   uint32_t lowerBound = 0;
   uint32_t upperBound = 0;
   uint32_t vec4Size = 0;
@@ -121,8 +121,8 @@ struct UavLayout {
   bool isConsume = false;
   bool globallyCoherent = false;
   bool isRov = false;
-  bool isScalar = false;          // true if targeted by Atomic*/ImmAtomic* on typed UAV
-  bool hasSignedAtomic = false;   // true if targeted by imin/imax atomic
+  bool isScalar = false;               // true if targeted by Atomic*/ImmAtomic* on typed UAV
+  bool hasSignedAtomic = false;        // true if targeted by imin/imax atomic
   std::vector<bool> signedDwordSlots;  // per-dword slot for structured UAVs
   std::string elemTypeName;
   const dxbc::ReflectionCBuffer* rdefStruct = nullptr;

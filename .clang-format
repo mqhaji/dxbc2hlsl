@@ -1,2 +1,30 @@
+# Google C/C++ Code Style settings
+# https://clang.llvm.org/docs/ClangFormatStyleOptions.html
+
 BasedOnStyle: Google
+
+AlignConsecutiveMacros: Consecutive
+AlignConsecutiveShortCaseStatements:
+  Enabled: true
+AllowShortCaseLabelsOnASingleLine: true
+
+BreakBeforeBinaryOperators: NonAssignment
+
+ColumnLimit: 0
+
+DerivePointerAlignment: false
+
+IncludeBlocks: Preserve
+
+MaxEmptyLinesToKeep: 1
+
+QualifierAlignment: Custom
+QualifierOrder: [inline, static, volatile, const, type]
+
+SortIncludes: CaseInsensitive
+
 Standard: c++20
+
+# HLSL compatibility
+NamespaceIndentation: None
+AllowShortIfStatementsOnASingleLine: WithoutElse

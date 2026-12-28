@@ -60,20 +60,20 @@ bool IsDeclarationOpcode(Opcode op) {
   }
 }
 
-bool DecodeOperandToken(const uint32_t* tokens, size_t maxTokens, size_t& pos,
-                        Operand& op, std::vector<Operand>& relOps,
+bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
+                        Operand& op, std::vector<Operand>& rel_ops,
                         std::string& error) {
-  if (pos >= maxTokens) {
+  if (pos >= max_tokens) {
     error = "Unexpected end of stream reading operand token";
     return false;
   }
   const uint32_t tok = tokens[pos++];
   op = {};
   op.type = DecodeOperandType(tok);
-  const auto numComp = DecodeOperandNumComponents(tok);
-  if (numComp == OperandNumComponents::Comp1) {
+  const auto num_comp = DecodeOperandNumComponents(tok);
+  if (num_comp == OperandNumComponents::Comp1) {
     op.numComponents = 1;
-  } else if (numComp == OperandNumComponents::Comp4) {
+  } else if (num_comp == OperandNumComponents::Comp4) {
     op.numComponents = 4;
   } else {
     op.numComponents = 0;
@@ -95,22 +95,22 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t maxTokens, size_t& pos,
 
   bool ext = DecodeIsExtended(tok);
   while (ext) {
-    if (pos >= maxTokens) {
+    if (pos >= max_tokens) {
       error = "Unexpected end of stream reading extended operand token";
       return false;
     }
-    const uint32_t extTok = tokens[pos++];
-    if (DecodeExtendedOperandType(extTok) == ExtendedOperandType::Modifier) {
-      op.modifier = DecodeOperandModifier(extTok);
-      op.minPrecision = DecodeOperandMinPrecision(extTok);
-      op.nonUniform = DecodeOperandNonUniform(extTok);
+    const uint32_t ext_tok = tokens[pos++];
+    if (DecodeExtendedOperandType(ext_tok) == ExtendedOperandType::Modifier) {
+      op.modifier = DecodeOperandModifier(ext_tok);
+      op.minPrecision = DecodeOperandMinPrecision(ext_tok);
+      op.nonUniform = DecodeOperandNonUniform(ext_tok);
     }
-    ext = DecodeIsExtended(extTok);
+    ext = DecodeIsExtended(ext_tok);
   }
 
   if (op.type == OperandType::Immediate32) {
     const uint32_t count = op.numComponents == 0 ? 1u : op.numComponents;
-    if (pos + count > maxTokens) {
+    if (pos + count > max_tokens) {
       error = "Immediate32 operand out of bounds";
       return false;
     }
@@ -123,7 +123,7 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t maxTokens, size_t& pos,
   } else if (op.type == OperandType::Immediate64) {
     const uint32_t count = op.numComponents == 0 ? 1u : (op.numComponents / 2u);
     const uint32_t pairs = count == 0 ? 1u : count;
-    if (pos + pairs * 2u > maxTokens) {
+    if (pos + pairs * 2u > max_tokens) {
       error = "Immediate64 operand out of bounds";
       return false;
     }
@@ -139,60 +139,58 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t maxTokens, size_t& pos,
     op.indices[d].rep = rep;
     switch (rep) {
       case IndexRep::Imm32:
-        if (pos >= maxTokens) {
+        if (pos >= max_tokens) {
           error = "Operand imm32 index out of bounds";
           return false;
         }
         op.indices[d].imm = tokens[pos++];
         break;
       case IndexRep::Imm64:
-        if (pos + 2 > maxTokens) {
+        if (pos + 2 > max_tokens) {
           error = "Operand imm64 index out of bounds";
           return false;
         }
-        op.indices[d].imm = static_cast<uint64_t>(tokens[pos]) |
-                            (static_cast<uint64_t>(tokens[pos + 1]) << 32);
+        op.indices[d].imm = static_cast<uint64_t>(tokens[pos]) | (static_cast<uint64_t>(tokens[pos + 1]) << 32);
         pos += 2;
         break;
       case IndexRep::Relative: {
         Operand rel;
-        if (!DecodeOperandToken(tokens, maxTokens, pos, rel, relOps, error)) {
+        if (!DecodeOperandToken(tokens, max_tokens, pos, rel, rel_ops, error)) {
           return false;
         }
-        const int32_t idx = static_cast<int32_t>(relOps.size());
-        relOps.push_back(rel);
+        const int32_t idx = static_cast<int32_t>(rel_ops.size());
+        rel_ops.push_back(rel);
         op.indices[d].relOperandIdx = idx;
         break;
       }
       case IndexRep::Imm32PlusRelative: {
-        if (pos >= maxTokens) {
+        if (pos >= max_tokens) {
           error = "Operand imm32+rel index out of bounds";
           return false;
         }
         op.indices[d].imm = tokens[pos++];
         Operand rel;
-        if (!DecodeOperandToken(tokens, maxTokens, pos, rel, relOps, error)) {
+        if (!DecodeOperandToken(tokens, max_tokens, pos, rel, rel_ops, error)) {
           return false;
         }
-        const int32_t idx = static_cast<int32_t>(relOps.size());
-        relOps.push_back(rel);
+        const int32_t idx = static_cast<int32_t>(rel_ops.size());
+        rel_ops.push_back(rel);
         op.indices[d].relOperandIdx = idx;
         break;
       }
       case IndexRep::Imm64PlusRelative: {
-        if (pos + 2 > maxTokens) {
+        if (pos + 2 > max_tokens) {
           error = "Operand imm64+rel index out of bounds";
           return false;
         }
-        op.indices[d].imm = static_cast<uint64_t>(tokens[pos]) |
-                            (static_cast<uint64_t>(tokens[pos + 1]) << 32);
+        op.indices[d].imm = static_cast<uint64_t>(tokens[pos]) | (static_cast<uint64_t>(tokens[pos + 1]) << 32);
         pos += 2;
         Operand rel;
-        if (!DecodeOperandToken(tokens, maxTokens, pos, rel, relOps, error)) {
+        if (!DecodeOperandToken(tokens, max_tokens, pos, rel, rel_ops, error)) {
           return false;
         }
-        const int32_t idx = static_cast<int32_t>(relOps.size());
-        relOps.push_back(rel);
+        const int32_t idx = static_cast<int32_t>(rel_ops.size());
+        rel_ops.push_back(rel);
         op.indices[d].relOperandIdx = idx;
         break;
       }
@@ -201,7 +199,7 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t maxTokens, size_t& pos,
   return true;
 }
 
-bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
+bool DecodeDecl(const uint32_t* tokens, size_t inst_len, bool is_sm51,
                 DecodedShader& shader, Phase& phase, Declaration& decl,
                 std::string& error) {
   const uint32_t tok0 = tokens[0];
@@ -211,13 +209,13 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
 
   size_t pos = 1;
   if (decl.opcode == Opcode::CustomData) {
-    if (instLen < 2) return true;
+    if (inst_len < 2) return true;
     const auto cls = DecodeCustomDataClass(tok0);
     if (cls == CustomDataClass::DclImmediateConstantBuffer) {
-      const size_t dataWords = instLen - 2;
-      const size_t vec4Count = dataWords / 4;
-      shader.icb.reserve(shader.icb.size() + vec4Count);
-      for (size_t i = 0; i < vec4Count; ++i) {
+      const size_t data_words = inst_len - 2;
+      const size_t vec4_count = data_words / 4;
+      shader.icb.reserve(shader.icb.size() + vec4_count);
+      for (size_t i = 0; i < vec4_count; ++i) {
         const size_t base = 2 + i * 4;
         shader.icb.push_back(
             {tokens[base], tokens[base + 1], tokens[base + 2], tokens[base + 3]});
@@ -227,14 +225,14 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
   }
 
   bool ext = DecodeIsExtended(tok0);
-  while (ext && pos < instLen) {
+  while (ext && pos < inst_len) {
     ext = DecodeIsExtended(tokens[pos++]);
   }
 
-  auto readOp = [&](uint32_t slot) -> bool {
-    if (pos >= instLen) return false;
+  auto read_op = [&](uint32_t slot) -> bool {
+    if (pos >= inst_len) return false;
     decl.numOperands = slot + 1;
-    return DecodeOperandToken(tokens, instLen, pos, decl.operands[slot],
+    return DecodeOperandToken(tokens, inst_len, pos, decl.operands[slot],
                               shader.relativeOperands, error);
   };
 
@@ -244,7 +242,7 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       shader.globalFlags |= decl.globalFlags;
       break;
     case Opcode::DclTemps:
-      if (pos < instLen) {
+      if (pos < inst_len) {
         decl.tempCount = tokens[pos++];
         if (decl.tempCount > 4096u) {
           error = "dcl_temps exceeds SM 4.0-5.1 limit (4096)";
@@ -255,14 +253,14 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       }
       break;
     case Opcode::DclIndexableTemp:
-      if (pos + 2 < instLen) {
+      if (pos + 2 < inst_len) {
         decl.indexableTempReg = tokens[pos++];
         decl.indexableTempCount = tokens[pos++];
         decl.indexableTempComponents = tokens[pos++];
       }
       break;
     case Opcode::DclThreadGroup:
-      if (pos + 2 < instLen) {
+      if (pos + 2 < inst_len) {
         decl.threadGroupSize[0] = tokens[pos++];
         decl.threadGroupSize[1] = tokens[pos++];
         decl.threadGroupSize[2] = tokens[pos++];
@@ -273,8 +271,8 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       break;
     case Opcode::DclConstantBuffer:
       decl.cbAccessPattern = DecodeCbAccessPattern(tok0);
-      if (!readOp(0)) return false;
-      if (isSm51 && pos + 1 < instLen) {
+      if (!read_op(0)) return false;
+      if (is_sm51 && pos + 1 < inst_len) {
         decl.cbVec4Size = tokens[pos++];
         decl.space = tokens[pos++];
         decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
@@ -285,22 +283,22 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
     case Opcode::DclResource:
       decl.resourceDim = DecodeResourceDim(tok0);
       decl.sampleCount = DecodeRawSampleCount(tok0);
-      if (!readOp(0)) return false;
-      if (pos < instLen) {
+      if (!read_op(0)) return false;
+      if (pos < inst_len) {
         const uint32_t rt = tokens[pos++];
         for (uint32_t c = 0; c < 4; ++c) {
           decl.returnType[c] = DecodeResourceReturnType(c, rt);
         }
       }
-      if (isSm51 && pos < instLen) {
+      if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
         decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
     case Opcode::DclSampler:
       decl.samplerMode = DecodeSamplerMode(tok0);
-      if (!readOp(0)) return false;
-      if (isSm51 && pos < instLen) {
+      if (!read_op(0)) return false;
+      if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
         decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
@@ -309,14 +307,14 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       decl.resourceDim = DecodeResourceDim(tok0);
       decl.uavGloballyCoherent = DecodeUavGloballyCoherent(tok0);
       decl.uavRov = DecodeUavRov(tok0);
-      if (!readOp(0)) return false;
-      if (pos < instLen) {
+      if (!read_op(0)) return false;
+      if (pos < inst_len) {
         const uint32_t rt = tokens[pos++];
         for (uint32_t c = 0; c < 4; ++c) {
           decl.returnType[c] = DecodeResourceReturnType(c, rt);
         }
       }
-      if (isSm51 && pos < instLen) {
+      if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
         decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
@@ -325,8 +323,8 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
     case Opcode::DclResourceRaw:
       decl.uavGloballyCoherent = DecodeUavGloballyCoherent(tok0);
       decl.uavRov = DecodeUavRov(tok0);
-      if (!readOp(0)) return false;
-      if (isSm51 && pos < instLen) {
+      if (!read_op(0)) return false;
+      if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
         decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
@@ -336,21 +334,21 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       decl.uavGloballyCoherent = DecodeUavGloballyCoherent(tok0);
       decl.uavRov = DecodeUavRov(tok0);
       decl.uavHasCounter = DecodeSbHasCounter(tok0);
-      if (!readOp(0)) return false;
-      if (pos < instLen) decl.stride = tokens[pos++];
-      if (isSm51 && pos < instLen) {
+      if (!read_op(0)) return false;
+      if (pos < inst_len) decl.stride = tokens[pos++];
+      if (is_sm51 && pos < inst_len) {
         decl.space = tokens[pos++];
         decl.upperBound = static_cast<uint32_t>(decl.operands[0].indices[2].imm);
       }
       break;
     case Opcode::DclTgsmRaw:
-      if (!readOp(0)) return false;
+      if (!read_op(0)) return false;
       decl.stride = 4;
-      if (pos < instLen) decl.elemCount = tokens[pos++];
+      if (pos < inst_len) decl.elemCount = tokens[pos++];
       break;
     case Opcode::DclTgsmStructured:
-      if (!readOp(0)) return false;
-      if (pos + 1 < instLen) {
+      if (!read_op(0)) return false;
+      if (pos + 1 < inst_len) {
         decl.stride = tokens[pos++];
         decl.elemCount = tokens[pos++];
       }
@@ -358,18 +356,18 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
     case Opcode::DclInput:
     case Opcode::DclOutput:
     case Opcode::DclStream:
-      if (!readOp(0)) return false;
+      if (!read_op(0)) return false;
       break;
     case Opcode::DclInputPs:
       decl.interpolation = DecodeInterpolationMode(tok0);
-      if (!readOp(0)) return false;
+      if (!read_op(0)) return false;
       break;
     case Opcode::DclInputSgv:
     case Opcode::DclInputSiv:
     case Opcode::DclOutputSgv:
     case Opcode::DclOutputSiv:
-      if (!readOp(0)) return false;
-      if (pos < instLen) {
+      if (!read_op(0)) return false;
+      if (pos < inst_len) {
         decl.specialName = static_cast<SystemValue>(tokens[pos++] & 0xFFFFu);
         decl.operands[0].specialName = decl.specialName;
       }
@@ -377,15 +375,15 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
     case Opcode::DclInputPsSgv:
     case Opcode::DclInputPsSiv:
       decl.interpolation = DecodeInterpolationMode(tok0);
-      if (!readOp(0)) return false;
-      if (pos < instLen) {
+      if (!read_op(0)) return false;
+      if (pos < inst_len) {
         decl.specialName = static_cast<SystemValue>(tokens[pos++] & 0xFFFFu);
         decl.operands[0].specialName = decl.specialName;
       }
       break;
     case Opcode::DclIndexRange:
-      if (!readOp(0)) return false;
-      if (pos < instLen) decl.indexRange = tokens[pos++];
+      if (!read_op(0)) return false;
+      if (pos < inst_len) decl.indexRange = tokens[pos++];
       break;
     case Opcode::DclGsInputPrimitive:
       decl.gsInputPrim = DecodeGsInputPrimitive(tok0);
@@ -394,10 +392,10 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       decl.gsOutputTopo = DecodeGsOutputTopology(tok0);
       break;
     case Opcode::DclMaxOutputVertexCount:
-      if (pos < instLen) decl.gsMaxVertexCount = tokens[pos++];
+      if (pos < inst_len) decl.gsMaxVertexCount = tokens[pos++];
       break;
     case Opcode::DclGsInstanceCount:
-      if (pos < instLen) decl.gsInstanceCount = tokens[pos++];
+      if (pos < inst_len) decl.gsInstanceCount = tokens[pos++];
       break;
     case Opcode::DclTessDomain:
       decl.tessDomain = DecodeTessDomain(tok0);
@@ -413,40 +411,40 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
       decl.controlPointCount = DecodeControlPointCount(tok0);
       break;
     case Opcode::DclHsMaxTessFactor:
-      if (pos < instLen) {
+      if (pos < inst_len) {
         std::memcpy(&decl.maxTessFactor, &tokens[pos++], sizeof(float));
       }
       break;
     case Opcode::DclHsForkPhaseInstanceCount:
     case Opcode::DclHsJoinPhaseInstanceCount:
-      if (pos < instLen) {
+      if (pos < inst_len) {
         decl.hsInstanceCount = tokens[pos++];
         phase.instanceCount = decl.hsInstanceCount;
       }
       break;
     case Opcode::DclFunctionBody:
-      if (pos < instLen) decl.funcBodyId = tokens[pos++];
+      if (pos < inst_len) decl.funcBodyId = tokens[pos++];
       break;
     case Opcode::DclFunctionTable:
-      if (pos + 1 < instLen) {
+      if (pos + 1 < inst_len) {
         decl.funcTableId = tokens[pos++];
         const uint32_t len = tokens[pos++];
         decl.tableEntries.reserve(len);
-        for (uint32_t i = 0; i < len && pos < instLen; ++i) {
+        for (uint32_t i = 0; i < len && pos < inst_len; ++i) {
           decl.tableEntries.push_back(tokens[pos++]);
         }
       }
       break;
     case Opcode::DclInterface:
-      if (pos + 2 < instLen) {
+      if (pos + 2 < inst_len) {
         decl.interfaceId = tokens[pos++];
         decl.interfaceTableLength = tokens[pos++];
         const uint32_t packed = tokens[pos++];
-        const uint32_t numTables = DecodeInterfaceTableLength(packed);
+        const uint32_t num_tables = DecodeInterfaceTableLength(packed);
         decl.interfaceArrayLength = DecodeInterfaceArrayLength(packed);
         if (decl.interfaceArrayLength == 0) decl.interfaceArrayLength = 1;
-        decl.tableEntries.reserve(numTables);
-        for (uint32_t i = 0; i < numTables && pos < instLen; ++i) {
+        decl.tableEntries.reserve(num_tables);
+        for (uint32_t i = 0; i < num_tables && pos < inst_len; ++i) {
           decl.tableEntries.push_back(tokens[pos++]);
         }
       }
@@ -457,7 +455,7 @@ bool DecodeDecl(const uint32_t* tokens, size_t instLen, bool isSm51,
   return true;
 }
 
-bool DecodeInst(const uint32_t* tokens, size_t instLen, DecodedShader& shader,
+bool DecodeInst(const uint32_t* tokens, size_t inst_len, DecodedShader& shader,
                 Instruction& inst, std::string& error) {
   const uint32_t tok0 = tokens[0];
   inst = {};
@@ -476,7 +474,7 @@ bool DecodeInst(const uint32_t* tokens, size_t instLen, DecodedShader& shader,
 
   size_t pos = 1;
   bool ext = DecodeIsExtended(tok0);
-  while (ext && pos < instLen) {
+  while (ext && pos < inst_len) {
     const uint32_t et = tokens[pos++];
     const auto etype = DecodeExtendedOpcodeType(et);
     if (etype == ExtendedOpcodeType::SampleControls) {
@@ -494,12 +492,12 @@ bool DecodeInst(const uint32_t* tokens, size_t instLen, DecodedShader& shader,
     ext = DecodeIsExtended(et);
   }
 
-  if (inst.opcode == Opcode::InterfaceCall && pos < instLen) {
+  if (inst.opcode == Opcode::InterfaceCall && pos < inst_len) {
     inst.funcIndex = tokens[pos++];
   }
 
-  while (pos < instLen && inst.numOperands < inst.operands.size()) {
-    if (!DecodeOperandToken(tokens, instLen, pos, inst.operands[inst.numOperands],
+  while (pos < inst_len && inst.numOperands < inst.operands.size()) {
+    if (!DecodeOperandToken(tokens, inst_len, pos, inst.operands[inst.numOperands],
                             shader.relativeOperands, error)) {
       return false;
     }
@@ -534,106 +532,103 @@ std::string DecodedShader::ProfileString() const {
     default:
       break;
   }
-  return std::string(prefix) + "_" + std::to_string(major) + "_" +
-         std::to_string(minor);
+  return std::string(prefix) + "_" + std::to_string(major) + "_" + std::to_string(minor);
 }
 
-bool DecodeShader(std::span<const uint8_t> shdrChunk, DecodedShader& out,
+bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
                   std::string& error) {
   out = {};
-  if (shdrChunk.size() < 8 || (shdrChunk.size() & 3u) != 0) {
+  if (shdr_chunk.size() < 8 || (shdr_chunk.size() & 3u) != 0) {
     error = "SHDR/SHEX chunk invalid size";
     return false;
   }
-  const uint32_t totalDwords = static_cast<uint32_t>(shdrChunk.size() / 4);
-  const auto* tokens = reinterpret_cast<const uint32_t*>(shdrChunk.data());
+  const uint32_t total_dwords = static_cast<uint32_t>(shdr_chunk.size() / 4);
+  const auto* tokens = reinterpret_cast<const uint32_t*>(shdr_chunk.data());
 
-  const uint32_t versionTok = tokens[0];
-  out.stage = DecodeShaderStage(versionTok);
-  out.major = DecodeMajorVersion(versionTok);
-  out.minor = DecodeMinorVersion(versionTok);
-  const uint32_t declaredLen = tokens[1];
-  if (declaredLen < 2 || declaredLen > totalDwords) {
+  const uint32_t version_tok = tokens[0];
+  out.stage = DecodeShaderStage(version_tok);
+  out.major = DecodeMajorVersion(version_tok);
+  out.minor = DecodeMinorVersion(version_tok);
+  const uint32_t declared_len = tokens[1];
+  if (declared_len < 2 || declared_len > total_dwords) {
     error = "SHDR/SHEX declared DWORD length out of bounds";
     return false;
   }
 
-  const bool isSm51 = out.IsSm51();
-  Phase currentPhase;
-  currentPhase.kind = (out.stage == ShaderStage::Hull) ? PhaseKind::HsDecls
-                                                       : PhaseKind::Main;
+  const bool is_sm51 = out.IsSm51();
+  Phase current_phase;
+  current_phase.kind = (out.stage == ShaderStage::Hull) ? PhaseKind::HsDecls
+                                                        : PhaseKind::Main;
 
-  auto flushPhase = [&]() {
-    if (!currentPhase.decls.empty() || !currentPhase.insts.empty() ||
-        currentPhase.kind == PhaseKind::Main) {
-      out.phases.push_back(std::move(currentPhase));
+  auto flush_phase = [&]() {
+    if (!current_phase.decls.empty() || !current_phase.insts.empty() || current_phase.kind == PhaseKind::Main) {
+      out.phases.push_back(std::move(current_phase));
     }
-    currentPhase = {};
+    current_phase = {};
   };
 
   size_t pos = 2;
-  while (pos < declaredLen) {
+  while (pos < declared_len) {
     const uint32_t tok0 = tokens[pos];
     const Opcode op = DecodeOpcode(tok0);
-    size_t instLen = 0;
+    size_t inst_len = 0;
     if (op == Opcode::CustomData) {
-      if (pos + 1 >= declaredLen) {
+      if (pos + 1 >= declared_len) {
         error = "Truncated CUSTOMDATA token";
         return false;
       }
-      instLen = tokens[pos + 1];
-      if (instLen < 2 || pos + instLen > declaredLen) {
+      inst_len = tokens[pos + 1];
+      if (inst_len < 2 || pos + inst_len > declared_len) {
         error = "CUSTOMDATA length out of bounds";
         return false;
       }
     } else {
-      instLen = DecodeInstLength(tok0);
-      if (instLen == 0) {
+      inst_len = DecodeInstLength(tok0);
+      if (inst_len == 0) {
         error = "Zero-length instruction token";
         return false;
       }
-      if (pos + instLen > declaredLen) {
+      if (pos + inst_len > declared_len) {
         error = "Instruction length exceeds shader stream";
         return false;
       }
     }
 
-    if (op == Opcode::HsDecls || op == Opcode::HsControlPointPhase ||
-        op == Opcode::HsForkPhase || op == Opcode::HsJoinPhase) {
-      flushPhase();
+    if (op == Opcode::HsDecls || op == Opcode::HsControlPointPhase || op == Opcode::HsForkPhase || op == Opcode::HsJoinPhase) {
+      flush_phase();
       if (op == Opcode::HsDecls) {
-        currentPhase.kind = PhaseKind::HsDecls;
+        current_phase.kind = PhaseKind::HsDecls;
       } else if (op == Opcode::HsControlPointPhase) {
-        currentPhase.kind = PhaseKind::HsControlPoint;
+        current_phase.kind = PhaseKind::HsControlPoint;
       } else if (op == Opcode::HsForkPhase) {
-        currentPhase.kind = PhaseKind::HsFork;
+        current_phase.kind = PhaseKind::HsFork;
       } else {
-        currentPhase.kind = PhaseKind::HsJoin;
+        current_phase.kind = PhaseKind::HsJoin;
       }
-      pos += instLen;
+      pos += inst_len;
       continue;
     }
 
     if (IsDeclarationOpcode(op)) {
       Declaration decl;
-      if (!DecodeDecl(tokens + pos, instLen, isSm51, out, currentPhase, decl,
+      if (!DecodeDecl(tokens + pos, inst_len, is_sm51, out, current_phase, decl,
                       error)) {
         return false;
       }
       if (op != Opcode::CustomData) {
-        currentPhase.decls.push_back(std::move(decl));
+        current_phase.decls.push_back(std::move(decl));
       }
     } else {
       Instruction inst;
-      if (!DecodeInst(tokens + pos, instLen, out, inst, error)) {
+      if (!DecodeInst(tokens + pos, inst_len, out, inst, error)) {
         return false;
       }
-      currentPhase.insts.push_back(std::move(inst));
+      current_phase.insts.push_back(std::move(inst));
     }
-    pos += instLen;
+    pos += inst_len;
   }
 
-  flushPhase();
+  flush_phase();
   return true;
 }
 

@@ -11,15 +11,15 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
-  #if defined(DXBC2HLSL_BUILD_DLL)
-    #define DXBC2HLSL_API __declspec(dllexport)
-  #elif defined(DXBC2HLSL_USE_DLL)
-    #define DXBC2HLSL_API __declspec(dllimport)
-  #else
-    #define DXBC2HLSL_API
-  #endif
+#if defined(DXBC2HLSL_BUILD_DLL)
+#define DXBC2HLSL_API __declspec(dllexport)
+#elif defined(DXBC2HLSL_USE_DLL)
+#define DXBC2HLSL_API __declspec(dllimport)
 #else
-  #define DXBC2HLSL_API
+#define DXBC2HLSL_API
+#endif
+#else
+#define DXBC2HLSL_API
 #endif
 
 #ifdef __cplusplus
