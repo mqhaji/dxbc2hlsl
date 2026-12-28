@@ -1,16 +1,37 @@
 #include "emit/writer.h"
 
+#include <charconv>
 #include <cstring>
+#include <string_view>
 
 namespace dxbc2hlsl::emit {
 
 namespace {
 
 std::string TempLaneExpr(uint32_t reg, StorageBank bank, uint8_t lane) {
-  std::string s = TempName(reg, bank);
-  s.push_back('.');
-  s.push_back(LaneChar(lane));
-  return s;
+  char buf[32];
+  buf[0] = 'r';
+  auto [ptr, ec] = std::to_chars(buf + 1, buf + sizeof(buf) - 8, reg);
+  if (ec != std::errc{}) return "r0.x";
+  const char* suffix = "";
+  size_t slen = 0;
+  switch (bank) {
+    case StorageBank::Uint32: suffix = "_u"; slen = 2; break;
+    case StorageBank::Sint32: suffix = "_i"; slen = 2; break;
+    case StorageBank::Bool: suffix = "_b"; slen = 2; break;
+    case StorageBank::Min16Float: suffix = "_f16"; slen = 4; break;
+    case StorageBank::Min16Int: suffix = "_i16"; slen = 4; break;
+    case StorageBank::Min16Uint: suffix = "_u16"; slen = 4; break;
+    case StorageBank::Float32:
+    default: break;
+  }
+  if (slen > 0) {
+    std::memcpy(ptr, suffix, slen);
+    ptr += slen;
+  }
+  *ptr++ = '.';
+  *ptr++ = LaneChar(lane);
+  return std::string(buf, static_cast<size_t>(ptr - buf));
 }
 
 std::string ReadSysValExpr(dxbc::OperandType type) {
@@ -502,7 +523,8 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
     bool anyFused = false;
     StorageBank firstBank = StorageBank::Float32;
     bool first = true;
-    std::string swiz;
+    char swizBuf[5] = {};
+    uint8_t swizLen = 0;
     for (uint8_t c = 0; c < 4; ++c) {
       if ((dstMask & (1u << c)) == 0) continue;
       const uint8_t sl = op.SourceLane(c);
@@ -514,16 +536,19 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       } else if (b != firstBank) {
         sameBank = false;
       }
-      swiz.push_back(LaneChar(sl));
+      swizBuf[swizLen++] = LaneChar(sl);
     }
     if (sameBank && !anyFused) {
+      const std::string_view swiz(swizBuf, swizLen);
       TypedExpr res;
       res.type = BankToValueType(firstBank);
       res.lanes = count;
       res.isAtomic = true;
-      res.code = (ctx.mode == Mode::Readable && swiz == "xyzw")
-                     ? TempName(op.Reg(), firstBank)
-                     : (TempName(op.Reg(), firstBank) + "." + swiz);
+      res.code = TempName(op.Reg(), firstBank);
+      if (!(ctx.mode == Mode::Readable && swiz == "xyzw")) {
+        res.code.push_back('.');
+        res.code.append(swiz);
+      }
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -537,7 +562,8 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   if (op.type == dxbc::OperandType::Input && !ctx.useRawRegArrays) {
     const analysis::SigField* singleField = nullptr;
     bool sameField = true;
-    std::string swiz;
+    char swizBuf[5] = {};
+    uint8_t swizLen = 0;
     for (uint8_t c = 0; c < 4; ++c) {
       if ((dstMask & (1u << c)) == 0) continue;
       const uint8_t sl = op.SourceLane(c);
@@ -553,18 +579,23 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
         sameField = false;
         break;
       }
-      swiz.push_back(LaneChar(static_cast<uint8_t>((sl - f->firstLane) & 3u)));
+      swizBuf[swizLen++] = LaneChar(static_cast<uint8_t>((sl - f->firstLane) & 3u));
     }
     if (sameField && singleField) {
+      const std::string_view swiz(swizBuf, swizLen);
       std::string base = singleField->fieldName;
       if (singleField->isArray1) base += "[0]";
       TypedExpr res;
       res.type = singleField->type;
       res.lanes = count;
       res.isAtomic = true;
-      res.code = (swiz == IdentitySwizzle(singleField->laneCount))
-                     ? base
-                     : (base + "." + swiz);
+      if (swiz == IdentitySwizzle(singleField->laneCount)) {
+        res.code = std::move(base);
+      } else {
+        base.push_back('.');
+        base.append(swiz);
+        res.code = std::move(base);
+      }
       res = Coerce(res, expected, ctx);
       if (op.modifier != dxbc::OperandModifier::None) {
         res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -578,16 +609,21 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
   if (op.type == dxbc::OperandType::InputThreadId ||
       op.type == dxbc::OperandType::InputThreadGroupId ||
       op.type == dxbc::OperandType::InputThreadIdInGroup) {
-    std::string swiz;
+    char swizBuf[5] = {};
+    uint8_t swizLen = 0;
     for (uint8_t c = 0; c < 4; ++c) {
-      if ((dstMask & (1u << c)) != 0) swiz.push_back(LaneChar(op.SourceLane(c)));
+      if ((dstMask & (1u << c)) != 0) swizBuf[swizLen++] = LaneChar(op.SourceLane(c));
     }
+    const std::string_view swiz(swizBuf, swizLen);
     TypedExpr res;
     res.type = ValueType::Uint32;
     res.lanes = count;
     res.isAtomic = true;
-    const std::string base = ReadSysValExpr(op.type);
-    res.code = (swiz == "xyz") ? base : (base + "." + swiz);
+    res.code = ReadSysValExpr(op.type);
+    if (swiz != "xyz") {
+      res.code.push_back('.');
+      res.code.append(swiz);
+    }
     res = Coerce(res, expected, ctx);
     if (op.modifier != dxbc::OperandModifier::None) {
       res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);
@@ -612,7 +648,8 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
       const analysis::NamedCBufferVar* singleVar = nullptr;
       uint32_t firstElemIdx = 0;
       bool sameVar = true;
-      std::string swiz;
+      char swizBuf[5] = {};
+      uint8_t swizLen = 0;
       for (uint8_t c = 0; c < 4; ++c) {
         if ((dstMask & (1u << c)) == 0) continue;
         const uint8_t sl = op.SourceLane(c);
@@ -631,21 +668,23 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dstMask,
           sameVar = false;
           break;
         }
-        swiz.push_back(LaneChar(localLane));
+        swizBuf[swizLen++] = LaneChar(localLane);
       }
       if (sameVar && singleVar) {
+        const std::string_view swiz(swizBuf, swizLen);
         TypedExpr res;
         res.type = singleVar->type;
         res.lanes = count;
         res.isAtomic = true;
-        const std::string base =
+        res.code =
             singleVar->arrayLen > 0
                 ? (singleVar->name + "[" + std::to_string(firstElemIdx) + "]")
                 : singleVar->name;
-        res.code = (singleVar->cols == 1 ||
-                    swiz == IdentitySwizzle(singleVar->cols))
-                       ? base
-                       : (base + "." + swiz);
+        if (!(singleVar->cols == 1 ||
+              swiz == IdentitySwizzle(singleVar->cols))) {
+          res.code.push_back('.');
+          res.code.append(swiz);
+        }
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::None) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.isAtomic);

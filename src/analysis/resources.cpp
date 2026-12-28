@@ -476,47 +476,69 @@ bool ResolveCBufferMemberAtByteOffset(const dxbc::ReflectionCBuffer& cb,
 
 const NamedCBufferVar* CBufferLayout::FindNamedVarAt(
     uint32_t byteOffset, uint32_t& outElemIdx, uint8_t& outLocalLane) const {
-  for (const auto& nv : namedVars) {
-    if (nv.arrayLen == 0) {
-      if (byteOffset >= nv.startOffset &&
-          byteOffset < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
-        outElemIdx = 0;
-        outLocalLane = static_cast<uint8_t>((byteOffset - nv.startOffset) / 4u);
-        return &nv;
-      }
-    } else if (byteOffset >= nv.startOffset) {
-      const uint32_t rel = byteOffset - nv.startOffset;
-      const uint32_t elem = rel / 16u;
-      const uint32_t inRow = rel % 16u;
-      if (elem < nv.arrayLen && inRow < static_cast<uint32_t>(nv.cols) * 4u) {
-        outElemIdx = elem;
-        outLocalLane = static_cast<uint8_t>(inRow / 4u);
-        return &nv;
-      }
+  if (namedVars.empty()) return nullptr;
+  auto it = std::upper_bound(
+      namedVars.begin(), namedVars.end(), byteOffset,
+      [](uint32_t off, const NamedCBufferVar& nv) {
+        return off < nv.startOffset;
+      });
+  if (it == namedVars.begin()) return nullptr;
+  const auto& nv = *(it - 1);
+  if (nv.arrayLen == 0) {
+    if (byteOffset >= nv.startOffset &&
+        byteOffset < nv.startOffset + static_cast<uint32_t>(nv.cols) * 4u) {
+      outElemIdx = 0;
+      outLocalLane = static_cast<uint8_t>((byteOffset - nv.startOffset) / 4u);
+      return &nv;
+    }
+  } else if (byteOffset >= nv.startOffset) {
+    const uint32_t rel = byteOffset - nv.startOffset;
+    const uint32_t elem = rel / 16u;
+    const uint32_t inRow = rel % 16u;
+    if (elem < nv.arrayLen && inRow < static_cast<uint32_t>(nv.cols) * 4u) {
+      outElemIdx = elem;
+      outLocalLane = static_cast<uint8_t>(inRow / 4u);
+      return &nv;
     }
   }
   return nullptr;
 }
 
 const CBufferLayout* ShaderLayout::FindCBuffer(uint32_t rangeId) const {
+  if (rangeId < cbufferIdx.size()) {
+    const int32_t idx = cbufferIdx[rangeId];
+    return idx >= 0 ? &cbuffers[static_cast<size_t>(idx)] : nullptr;
+  }
   for (const auto& c : cbuffers) {
     if (c.rangeId == rangeId) return &c;
   }
   return nullptr;
 }
 const SrvLayout* ShaderLayout::FindSrv(uint32_t rangeId) const {
+  if (rangeId < srvIdx.size()) {
+    const int32_t idx = srvIdx[rangeId];
+    return idx >= 0 ? &srvs[static_cast<size_t>(idx)] : nullptr;
+  }
   for (const auto& s : srvs) {
     if (s.rangeId == rangeId) return &s;
   }
   return nullptr;
 }
 const UavLayout* ShaderLayout::FindUav(uint32_t rangeId) const {
+  if (rangeId < uavIdx.size()) {
+    const int32_t idx = uavIdx[rangeId];
+    return idx >= 0 ? &uavs[static_cast<size_t>(idx)] : nullptr;
+  }
   for (const auto& u : uavs) {
     if (u.rangeId == rangeId) return &u;
   }
   return nullptr;
 }
 const SamplerLayout* ShaderLayout::FindSampler(uint32_t rangeId) const {
+  if (rangeId < samplerIdx.size()) {
+    const int32_t idx = samplerIdx[rangeId];
+    return idx >= 0 ? &samplers[static_cast<size_t>(idx)] : nullptr;
+  }
   for (const auto& s : samplers) {
     if (s.rangeId == rangeId) return &s;
   }
@@ -733,6 +755,19 @@ ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
   dedupByRange(layout.srvs);
   dedupByRange(layout.uavs);
   dedupByRange(layout.samplers);
+
+  auto fillLookup = [](const auto& vec, std::array<int32_t, 64>& lut) {
+    lut.fill(-1);
+    for (size_t i = 0; i < vec.size(); ++i) {
+      if (vec[i].rangeId < lut.size()) {
+        lut[vec[i].rangeId] = static_cast<int32_t>(i);
+      }
+    }
+  };
+  fillLookup(layout.cbuffers, layout.cbufferIdx);
+  fillLookup(layout.srvs, layout.srvIdx);
+  fillLookup(layout.uavs, layout.uavIdx);
+  fillLookup(layout.samplers, layout.samplerIdx);
 
   auto uniquifyNames = [](auto& vec, const char* prefix) {
     for (size_t i = 0; i < vec.size(); ++i) {

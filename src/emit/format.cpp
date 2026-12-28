@@ -1,7 +1,7 @@
 #include "emit/writer.h"
 
 #include <charconv>
-#include <cstdio>
+#include <climits>
 #include <cstring>
 
 namespace dxbc2hlsl::emit {
@@ -10,8 +10,12 @@ namespace {
 
 std::string HexU32(uint32_t v) {
   char buf[16];
-  std::snprintf(buf, sizeof(buf), "0x%xu", v);
-  return buf;
+  buf[0] = '0';
+  buf[1] = 'x';
+  auto [ptr, ec] = std::to_chars(buf + 2, buf + sizeof(buf) - 1, v, 16);
+  if (ec != std::errc{}) return "0x0u";
+  *ptr++ = 'u';
+  return std::string(buf, static_cast<size_t>(ptr - buf));
 }
 
 std::string FormatImmediateLane(uint32_t bits, ValueType target,
@@ -103,7 +107,14 @@ std::string FormatFloat32(uint32_t bits, EmitContext& ctx) {
 }
 
 std::string FormatUint32(uint32_t bits) {
-  if (bits <= 999999u) return std::to_string(bits) + "u";
+  if (bits <= 999999u) {
+    char buf[16];
+    auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf) - 1, bits);
+    if (ec == std::errc{}) {
+      *ptr++ = 'u';
+      return std::string(buf, static_cast<size_t>(ptr - buf));
+    }
+  }
   return HexU32(bits);
 }
 
@@ -111,7 +122,12 @@ std::string FormatSint32(uint32_t bits) {
   int32_t v = 0;
   std::memcpy(&v, &bits, sizeof(int32_t));
   if (v == INT32_MIN) return "(-2147483647 - 1)";
-  return std::to_string(v);
+  char buf[16];
+  auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v);
+  if (ec == std::errc{}) {
+    return std::string(buf, static_cast<size_t>(ptr - buf));
+  }
+  return "0";
 }
 
 char LaneChar(uint8_t lane) {
@@ -120,11 +136,12 @@ char LaneChar(uint8_t lane) {
 }
 
 std::string MaskSuffix(uint8_t mask) {
-  std::string s;
+  char buf[4];
+  size_t len = 0;
   for (uint8_t c = 0; c < 4; ++c) {
-    if ((mask & (1u << c)) != 0) s.push_back(LaneChar(c));
+    if ((mask & (1u << c)) != 0) buf[len++] = LaneChar(c);
   }
-  return s;
+  return std::string(buf, len);
 }
 
 uint8_t MaskLaneCount(uint8_t mask) {
@@ -184,31 +201,27 @@ ValueType BankToValueType(StorageBank b) {
 }
 
 std::string TempName(uint32_t reg, StorageBank bank) {
-  std::string s = "r" + std::to_string(reg);
+  char buf[24];
+  buf[0] = 'r';
+  auto [ptr, ec] = std::to_chars(buf + 1, buf + sizeof(buf) - 5, reg);
+  if (ec != std::errc{}) return "r0";
+  const char* suffix = "";
+  size_t slen = 0;
   switch (bank) {
-    case StorageBank::Uint32:
-      s += "_u";
-      break;
-    case StorageBank::Sint32:
-      s += "_i";
-      break;
-    case StorageBank::Bool:
-      s += "_b";
-      break;
-    case StorageBank::Min16Float:
-      s += "_f16";
-      break;
-    case StorageBank::Min16Int:
-      s += "_i16";
-      break;
-    case StorageBank::Min16Uint:
-      s += "_u16";
-      break;
+    case StorageBank::Uint32: suffix = "_u"; slen = 2; break;
+    case StorageBank::Sint32: suffix = "_i"; slen = 2; break;
+    case StorageBank::Bool: suffix = "_b"; slen = 2; break;
+    case StorageBank::Min16Float: suffix = "_f16"; slen = 4; break;
+    case StorageBank::Min16Int: suffix = "_i16"; slen = 4; break;
+    case StorageBank::Min16Uint: suffix = "_u16"; slen = 4; break;
     case StorageBank::Float32:
-    default:
-      break;
+    default: break;
   }
-  return s;
+  if (slen > 0) {
+    std::memcpy(ptr, suffix, slen);
+    ptr += slen;
+  }
+  return std::string(buf, static_cast<size_t>(ptr - buf));
 }
 
 std::string WrapParens(const TypedExpr& e) {

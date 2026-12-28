@@ -1216,7 +1216,7 @@ void TestWave2MadPreciseAndWhileLoop() {
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
   CHECK(hlsl.find("v_pos.xy - 0.5") != std::string::npos);
   CHECK(hlsl.find("precise float _m = mad(") != std::string::npos);
-  CHECK(hlsl.find("[loop] while (asint(r3_u.x) < 10)") != std::string::npos);
+  CHECK(hlsl.find("[loop] while (r3_i.x < 10)") != std::string::npos);
   CHECK(hlsl.find("[loop] while (!(r1.x < 1.0))") != std::string::npos);
   CHECK(hlsl.find("while (true)") == std::string::npos);
 }
@@ -1291,6 +1291,78 @@ void TestWave3SdbgExtractInspectAndCAbi() {
   dxbc2hlsl_free_string(sfn);
 }
 
+void TestWave4PerfLookupsAndPolish() {
+  using namespace dxbc2hlsl;
+  // 1. O(1) resource lookup (both < 64 and >= 64 fallback).
+  analysis::ShaderLayout layout;
+  analysis::CBufferLayout c0, c70;
+  c0.rangeId = 3; c0.name = "cbA";
+  c70.rangeId = 70; c70.name = "cbB";
+  c0.namedVars = {
+      {"first", 0, analysis::ValueType::Float32, 4, 0},
+      {"arr", 16, analysis::ValueType::Float32, 4, 3},  // 16..63
+      {"last", 80, analysis::ValueType::Uint32, 1, 0},   // 80..83 (gap at 64..79)
+  };
+  layout.cbuffers = {c0, c70};
+  layout.cbufferIdx[3] = 0;
+
+  CHECK(layout.FindCBuffer(3) != nullptr && layout.FindCBuffer(3)->name == "cbA");
+  CHECK(layout.FindCBuffer(4) == nullptr);
+  CHECK(layout.FindCBuffer(70) != nullptr && layout.FindCBuffer(70)->name == "cbB");
+  CHECK(layout.FindCBuffer(71) == nullptr);
+
+  // 2. FindNamedVarAt binary search edge cases.
+  const auto* cbA = layout.FindCBuffer(3);
+  uint32_t elem = 99;
+  uint8_t lane = 99;
+  const auto* nv = cbA->FindNamedVarAt(0, elem, lane);
+  CHECK(nv && nv->name == "first" && elem == 0 && lane == 0);
+  nv = cbA->FindNamedVarAt(12, elem, lane);
+  CHECK(nv && nv->name == "first" && elem == 0 && lane == 3);
+  nv = cbA->FindNamedVarAt(36, elem, lane);  // arr[1].y
+  CHECK(nv && nv->name == "arr" && elem == 1 && lane == 1);
+  nv = cbA->FindNamedVarAt(64, elem, lane);  // gap
+  CHECK(nv == nullptr);
+  nv = cbA->FindNamedVarAt(80, elem, lane);
+  CHECK(nv && nv->name == "last" && elem == 0 && lane == 0);
+  nv = cbA->FindNamedVarAt(84, elem, lane);  // past end
+  CHECK(nv == nullptr);
+
+  // 3. Top-level unary negation paren cleanup: r0.w = -v_pos.y;
+  dxbc::DecodedShader shader;
+  shader.stage = dxbc::ShaderStage::Pixel;
+  shader.major = 5; shader.minor = 0; shader.tempCount = 1;
+  dxbc::Phase phase;
+  phase.tempCount = 1;
+  dxbc::Instruction movNeg;
+  movNeg.opcode = dxbc::Opcode::Mov; movNeg.numOperands = 2;
+  movNeg.operands[0].type = dxbc::OperandType::Temp;
+  movNeg.operands[0].numComponents = 4;
+  movNeg.operands[0].selMode = dxbc::OperandSelectionMode::Mask;
+  movNeg.operands[0].writeMask = 8;
+  movNeg.operands[0].indexDims = 1; movNeg.operands[0].indices[0].imm = 0;
+  movNeg.operands[1].type = dxbc::OperandType::Input;
+  movNeg.operands[1].numComponents = 4;
+  movNeg.operands[1].selMode = dxbc::OperandSelectionMode::Select1;
+  movNeg.operands[1].swizzle[0] = 1;
+  movNeg.operands[1].modifier = dxbc::OperandModifier::Neg;
+  movNeg.operands[1].indexDims = 1; movNeg.operands[1].indices[0].imm = 0;
+  phase.insts.push_back(movNeg);
+  shader.phases.push_back(phase);
+  std::vector<dxbc::SignatureElement> isgn;
+  dxbc::SignatureElement sp;
+  sp.semanticName = "SV_Position"; sp.systemValue = dxbc::SystemValue::Position;
+  sp.componentType = dxbc::RegisterComponentType::Float32; sp.reg = 0; sp.mask = 0xF;
+  isgn.push_back(sp);
+  analysis::ShaderLayout emptyLayout;
+  const auto sigs = analysis::BuildSignatureLayout(shader, isgn, {}, {}, Mode::Readable, &emptyLayout);
+  const auto types = analysis::AnalyzeTypes(shader, emptyLayout, sigs, Mode::Readable);
+  dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
+  std::string hlsl, err;
+  CHECK(emit::EmitHlsl(shader, emptyLayout, sigs, types, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("r0.w = -v_pos.y;") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -1311,6 +1383,7 @@ int main() {
   TestWave1StructMatrixCBufferAndPolish();
   TestWave2MadPreciseAndWhileLoop();
   TestWave3SdbgExtractInspectAndCAbi();
+  TestWave4PerfLookupsAndPolish();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

@@ -3,6 +3,7 @@
 #include "dxbc/decoder.h"
 #include "dxbc/rdef.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -149,7 +150,17 @@ struct ShaderLayout {
   std::vector<SamplerLayout> samplers;
   std::vector<TgsmLayout> tgsm;
   std::vector<IndexableTempLayout> indexableTemps;
+  std::array<int32_t, 64> cbufferIdx;
+  std::array<int32_t, 64> srvIdx;
+  std::array<int32_t, 64> uavIdx;
+  std::array<int32_t, 64> samplerIdx;
   ValueType icbStorageType = ValueType::Float32;
+  ShaderLayout() {
+    cbufferIdx.fill(-1);
+    srvIdx.fill(-1);
+    uavIdx.fill(-1);
+    samplerIdx.fill(-1);
+  }
   // Known constant byte offsets for atomic/structured instruction operands.
   // Key = (phaseIdx << 32) | (instIdx << 4) | (opIdx << 2) | (lane & 3)
   std::unordered_map<uint64_t, uint32_t> constAddrOffsets;

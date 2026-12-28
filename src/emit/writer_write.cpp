@@ -27,6 +27,28 @@ std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
   return base;
 }
 
+std::string StripTopLevelNegParens(const std::string& s, Mode mode) {
+  if (mode != Mode::Readable || s.size() <= 3 || s[0] != '(' || s[1] != '-' ||
+      s.back() != ')') {
+    return s;
+  }
+  int depth = 0;
+  for (size_t i = 0; i + 1 < s.size(); ++i) {
+    if (s[i] == '(') ++depth;
+    else if (s[i] == ')') --depth;
+    if (depth == 0) return s;
+    if (depth == 1 && i >= 2) {
+      const char ch = s[i];
+      if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' ||
+          ch == '&' || ch == '|' || ch == '^' || ch == '?' || ch == '<' ||
+          ch == '>' || ch == '=' || ch == '!') {
+        return s;
+      }
+    }
+  }
+  return s.substr(1, s.size() - 2);
+}
+
 }  // namespace
 
 TypedExpr FormatFusedExpr(uint32_t defInstIdx, EmitContext& ctx) {
@@ -290,7 +312,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
         const std::string lhs = (ctx.mode == Mode::Readable && mask == 0xFu)
                                     ? TempName(dst.Reg(), firstBank)
                                     : (TempName(dst.Reg(), firstBank) + "." + MaskSuffix(mask));
-        ctx.Line(lhs + " = " + val.code + ";");
+        ctx.Line(lhs + " = " + StripTopLevelNegParens(val.code, ctx.mode) + ";");
         return;
       }
       const std::string tmpName = "_w";
@@ -374,7 +396,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
             lhs += swiz;
           }
         }
-        ctx.Line(lhs + " = " + val.code + ";");
+        ctx.Line(lhs + " = " + StripTopLevelNegParens(val.code, ctx.mode) + ";");
         return;
       }
       const std::string tmpName = "_ow";

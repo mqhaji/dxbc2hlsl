@@ -215,7 +215,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
             if (IsSubnormalOrRawIntBits(bits)) {
               dr.flags |= kU;
               dr.hasRawBits = true;
-            } else {
+            } else if (bits != 0u) {
               dr.flags |= kF;
             }
           } else {
@@ -238,7 +238,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
               if (IsSubnormalOrRawIntBits(bits)) {
                 dr.flags |= kU;
                 dr.hasRawBits = true;
-              } else {
+              } else if (bits != 0u) {
                 dr.flags |= kF;
               }
             }
