@@ -9,6 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_library(dxbc2hlsl_lib STATIC
     src/dxbc2hlsl.cpp
+    src/dxbc2hlsl_c.cpp
     src/dxbc/container.cpp
     src/dxbc/rdef.cpp
     src/dxbc/ifce.cpp
@@ -40,7 +41,7 @@ target_include_directories(dxbc2hlsl_lib
 target_compile_features(dxbc2hlsl_lib PUBLIC cxx_std_20)
 target_compile_definitions(dxbc2hlsl_lib PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
-    target_compile_options(dxbc2hlsl_lib PRIVATE /W4 /permissive- /Zc:__cplusplus)
+    target_compile_options(dxbc2hlsl_lib PRIVATE /W4 /permissive- /Zc:__cplusplus /Zi)
 else()
     target_compile_options(dxbc2hlsl_lib PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -52,7 +53,8 @@ target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib d3dcompiler.lib)
 target_compile_features(dxbc2hlsl PRIVATE cxx_std_20)
 target_compile_definitions(dxbc2hlsl PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 if(MSVC)
-    target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus)
+    target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus /Zi)
+    target_link_options(dxbc2hlsl PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
 endif()
 
 enable_testing()

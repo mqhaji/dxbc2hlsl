@@ -1,4 +1,5 @@
 #include "dxbc2hlsl/dxbc2hlsl.h"
+#include "dxbc2hlsl/dxbc2hlsl_c.h"
 
 #include "analysis/resources.h"
 #include "analysis/signatures.h"
@@ -1220,6 +1221,76 @@ void TestWave2MadPreciseAndWhileLoop() {
   CHECK(hlsl.find("while (true)") == std::string::npos);
 }
 
+void TestWave3SdbgExtractInspectAndCAbi() {
+  using namespace dxbc2hlsl;
+  // 1. Build a minimal synthetic SDBG chunk with 1 file entry.
+  const std::string fname = "test_shader.hlsl";
+  const std::string fsrc = "float4 main() : SV_Target { return 1.0; }\n";
+  std::vector<uint8_t> chunk(84u + 16u + fname.size() + fsrc.size(), 0);
+  auto putU32 = [&](size_t off, uint32_t v) {
+    chunk[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+    chunk[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    chunk[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    chunk[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+  };
+  putU32(0, 84u);                  // headerSize
+  putU32(5u * 4u, 1u);             // numFiles
+  putU32(6u * 4u, 0u);             // filesRel (at headerSize + 0)
+  putU32(20u * 4u, 16u);           // asciiRel (at headerSize + 16)
+  // file[0]: {nameOff, nameLen, srcOff, srcLen}
+  putU32(84u + 0u, 0u);
+  putU32(84u + 4u, static_cast<uint32_t>(fname.size()));
+  putU32(84u + 8u, static_cast<uint32_t>(fname.size()));
+  putU32(84u + 12u, static_cast<uint32_t>(fsrc.size()));
+  std::copy(fname.begin(), fname.end(), chunk.begin() + 100);
+  std::copy(fsrc.begin(), fsrc.end(), chunk.begin() + 100 + fname.size());
+
+  std::vector<dxbc::DebugSourceChunkFile> extracted;
+  CHECK(dxbc::ExtractSdbgSources(chunk, dxbc::kFourCC_SDBG, extracted));
+  CHECK(extracted.size() == 1);
+  CHECK(extracted[0].filename == fname);
+  CHECK(extracted[0].content == fsrc);
+
+  // Out-of-bounds srcLen must be rejected cleanly.
+  putU32(84u + 12u, 999999u);
+  CHECK(!dxbc::ExtractSdbgSources(chunk, dxbc::kFourCC_SDBG, extracted));
+  CHECK(extracted.empty());
+
+  // 2. Inspect() and C ABI on asm_edge_ops fixture.
+  std::ifstream in("tests/fixtures/asm_edge_ops-cs_5_0-full.cso",
+                   std::ios::binary | std::ios::ate);
+  CHECK(static_cast<bool>(in));
+  const auto sz = in.tellg();
+  std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+  in.seekg(0, std::ios::beg);
+  in.read(reinterpret_cast<char*>(bytes.data()), sz);
+
+  const auto info = Inspect(bytes);
+  CHECK(info.ok);
+  CHECK(info.stage == "cs");
+  CHECK(info.targetProfile == "cs_5_0");
+  CHECK(info.instructionCount > 0);
+  CHECK(info.hasRdef);
+
+  dxbc2hlsl_options_t copts = dxbc2hlsl_default_options();
+  CHECK(copts.mode == DXBC2HLSL_MODE_READABLE);
+  dxbc2hlsl_result_t cres{};
+  CHECK(dxbc2hlsl_decompile(bytes.data(), bytes.size(), &copts, &cres) == 1);
+  CHECK(cres.ok == 1);
+  CHECK(cres.hlsl != nullptr && cres.hlsl_len > 0);
+  CHECK(cres.target_profile != nullptr &&
+        std::string(cres.target_profile) == "cs_5_0");
+  dxbc2hlsl_free_result(&cres);
+  CHECK(cres.hlsl == nullptr);
+
+  size_t slen = 99;
+  char* sfn = nullptr;
+  char* ssrc = dxbc2hlsl_extract_source(bytes.data(), bytes.size(), &slen, &sfn);
+  CHECK(ssrc == nullptr && slen == 0 && sfn == nullptr);
+  dxbc2hlsl_free_string(ssrc);
+  dxbc2hlsl_free_string(sfn);
+}
+
 }  // namespace
 
 int main() {
@@ -1239,6 +1310,7 @@ int main() {
   TestLdStructuredSwizzle();
   TestWave1StructMatrixCBufferAndPolish();
   TestWave2MadPreciseAndWhileLoop();
+  TestWave3SdbgExtractInspectAndCAbi();
   if (gFailures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", gFailures);
     return 1;

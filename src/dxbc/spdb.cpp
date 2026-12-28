@@ -196,4 +196,65 @@ bool ParseDebugInfo(std::span<const uint8_t> chunk, uint32_t fourcc,
   return false;
 }
 
+bool ExtractSdbgSources(std::span<const uint8_t> chunk, uint32_t fourcc,
+                        std::vector<DebugSourceChunkFile>& out) {
+  out.clear();
+  if (fourcc != kFourCC_SDBG || chunk.size() < 84) return false;
+
+  const uint32_t headerSize = ReadU32(chunk, 0);
+  if (headerSize < 84 || headerSize >= chunk.size()) return false;
+
+  const uint32_t numFiles = ReadU32(chunk, 5u * 4u);
+  const uint32_t filesRel = ReadU32(chunk, 6u * 4u);
+  const uint32_t asciiRel = ReadU32(chunk, 20u * 4u);
+  if (numFiles == 0 || numFiles > 1024u) return false;
+  if (filesRel >= chunk.size() - headerSize) return false;
+  if (asciiRel >= chunk.size() - headerSize) return false;
+
+  const size_t filesOff = static_cast<size_t>(headerSize) + filesRel;
+  const size_t asciiBase = static_cast<size_t>(headerSize) + asciiRel;
+  const size_t asciiLen = chunk.size() - asciiBase;
+  const size_t tableBytes = static_cast<size_t>(numFiles) * 16u;
+  if (tableBytes > chunk.size() - filesOff) return false;
+
+  for (uint32_t i = 0; i < numFiles; ++i) {
+    const size_t entryOff = filesOff + static_cast<size_t>(i) * 16u;
+    const uint32_t nameOff = ReadU32(chunk, entryOff + 0u);
+    const uint32_t nameLen = ReadU32(chunk, entryOff + 4u);
+    const uint32_t srcOff = ReadU32(chunk, entryOff + 8u);
+    const uint32_t srcLen = ReadU32(chunk, entryOff + 12u);
+
+    if (nameLen == 0 || nameLen > 4096u || srcLen == 0 ||
+        srcLen > 16u * 1024u * 1024u) {
+      continue;
+    }
+    if (nameOff > asciiLen || nameLen > asciiLen - nameOff) continue;
+    if (srcOff > asciiLen || srcLen > asciiLen - srcOff) continue;
+
+    bool nameOk = true;
+    for (uint32_t k = 0; k < nameLen; ++k) {
+      if (!IsPrintablePathChar(chunk[asciiBase + nameOff + k])) {
+        nameOk = false;
+        break;
+      }
+    }
+    if (!nameOk) continue;
+
+    DebugSourceChunkFile file;
+    file.filename.assign(
+        reinterpret_cast<const char*>(chunk.data() + asciiBase + nameOff),
+        nameLen);
+    file.content.assign(
+        reinterpret_cast<const char*>(chunk.data() + asciiBase + srcOff),
+        srcLen);
+    while (!file.content.empty() && file.content.back() == '\0') {
+      file.content.pop_back();
+    }
+    if (!file.content.empty()) {
+      out.push_back(std::move(file));
+    }
+  }
+  return !out.empty();
+}
+
 }  // namespace dxbc2hlsl::dxbc
