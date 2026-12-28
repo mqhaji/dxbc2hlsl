@@ -164,6 +164,16 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   const auto& phase = shader.phases[0];
   const auto& pt = ctx.PhaseTypes();
   ctx.hasSubroutines = pt.hasSubroutines;
+  ctx.singleReturnOutput =
+      (ctx.mode == Mode::Readable &&
+       (shader.stage == dxbc::ShaderStage::Vertex ||
+        shader.stage == dxbc::ShaderStage::Pixel) &&
+       !ctx.hasSubroutines && !HasInterfaces(shader) &&
+       sigs.outputs.size() == 1 && !sigs.outputs[0].isArray1 &&
+       sigs.outputs[0].interp != dxbc::InterpolationMode::Constant);
+  ctx.returnsStruct = (!ctx.singleReturnOutput &&
+                       shader.stage != dxbc::ShaderStage::Compute &&
+                       !sigs.outputs.empty());
 
   if (ctx.mode == Mode::Readable) {
     const size_t n = phase.insts.size();

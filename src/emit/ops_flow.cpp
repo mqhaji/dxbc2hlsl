@@ -74,7 +74,15 @@ void EmitReturnStmt(EmitContext& ctx) {
     ctx.Line(ctx.hullPhaseIsLoop ? "continue;" : "break;");
     return;
   }
-  ctx.Line((ctx.returnsStruct && !ctx.inSubroutine) ? "return o;" : "return;");
+  if (ctx.inSubroutine) {
+    ctx.Line("return;");
+  } else if (ctx.singleReturnOutput) {
+    ctx.Line("return " + ctx.sigs.outputs[0].fieldName + ";");
+  } else if (ctx.returnsStruct) {
+    ctx.Line("return o;");
+  } else {
+    ctx.Line("return;");
+  }
 }
 
 }  // namespace

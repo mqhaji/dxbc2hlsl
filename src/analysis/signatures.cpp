@@ -224,8 +224,36 @@ const SigField* SignatureLayout::FindOutputBySysVal(
   return nullptr;
 }
 
+std::string UpperCopy(std::string_view s) {
+  std::string out(s);
+  for (char& ch : out) {
+    ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+  }
+  return out;
+}
+
+bool IsHlslKeywordOrReserved(std::string_view name) {
+  static constexpr std::string_view kReserved[] = {
+      "o",        "v",        "in",        "out",      "inout",    "uniform",
+      "static",   "const",    "extern",    "shared",   "volatile", "inline",
+      "if",       "else",     "for",       "while",    "do",       "switch",
+      "case",     "default",  "break",     "continue", "return",   "discard",
+      "struct",   "cbuffer",  "tbuffer",   "void",     "bool",     "int",
+      "uint",     "dword",    "half",      "float",    "double",   "min16float",
+      "min16int", "min16uint","true",      "false",    "matrix",   "vector",
+      "texture",  "sampler",  "register",  "packoffset","point",   "line",
+      "triangle", "linear",   "centroid",  "sample",   "noperspective",
+      "nointerpolation",
+  };
+  for (std::string_view kw : kReserved) {
+    if (IEquals(name, kw)) return true;
+  }
+  return false;
+}
+
 std::string MakeSemanticFieldName(const dxbc::SignatureElement& el,
                                   const char* prefix, size_t fallbackIdx,
+                                  bool includeZeroIndex,
                                   std::unordered_set<std::string>& usedNames) {
   std::string base;
   if (IEquals(el.semanticName, "SV_Position")) {
@@ -263,9 +291,12 @@ std::string MakeSemanticFieldName(const dxbc::SignatureElement& el,
     }
     if (base.size() == std::string_view(prefix).size()) {
       base += std::to_string(fallbackIdx);
-    } else if (el.semanticIndex > 0) {
+    } else if (el.semanticIndex > 0 || includeZeroIndex) {
       base += std::to_string(el.semanticIndex);
     }
+  }
+  if (prefix[0] == '\0' && IsHlslKeywordOrReserved(base)) {
+    base = "o_" + base;
   }
   std::string cand = base;
   int suffix = 1;
@@ -309,6 +340,8 @@ SignatureLayout BuildSignatureLayout(
                        if (a.reg != b.reg) return a.reg < b.reg;
                        return LowestBit(a.mask) < LowestBit(b.mask);
                      });
+    std::map<std::string, uint32_t> inSemCounts;
+    for (const auto& el : sorted) inSemCounts[UpperCopy(el.semanticName)]++;
     const auto sepPair =
         isPs ? ComputeSeparateFields(sorted)
              : std::pair<std::set<size_t>, std::set<size_t>>{};
@@ -363,7 +396,10 @@ SignatureLayout BuildSignatureLayout(
         f.isArray1 = sep.count(i) > 0 && !f.isPostInterpSysVal;
       }
       f.fieldName = (mode == Mode::Readable)
-                        ? MakeSemanticFieldName(el, "v_", i, usedFieldNames)
+                        ? MakeSemanticFieldName(
+                              el, "v_", i,
+                              inSemCounts[UpperCopy(el.semanticName)] > 1,
+                              usedFieldNames)
                         : ("v" + std::to_string(i));
       layout.inputs.push_back(std::move(f));
     }
@@ -398,6 +434,14 @@ SignatureLayout BuildSignatureLayout(
                     : std::pair<std::set<size_t>, std::set<size_t>>{};
     const auto& sep = sepPair.first;
     const auto& sepNoInterp = sepPair.second;
+
+    std::map<std::string, uint32_t> outSemCounts;
+    for (const auto& el : sorted) outSemCounts[UpperCopy(el.semanticName)]++;
+    std::unordered_set<std::string> usedOutStructNames;
+    const bool singleLocalOut =
+        (mode == Mode::Readable && sorted.size() == 1 &&
+         (shader.stage == dxbc::ShaderStage::Vertex ||
+          shader.stage == dxbc::ShaderStage::Pixel));
 
     for (size_t i = 0; i < sorted.size(); ++i) {
       const auto& el = sorted[i];
@@ -448,9 +492,20 @@ SignatureLayout BuildSignatureLayout(
         f.fieldName = "oStencilRef";
         f.type = ValueType::Uint32;
         layout.hasOutputStencilRef = true;
+      } else if (singleLocalOut) {
+        std::string cand = "o0";
+        int suffix = 1;
+        while (usedFieldNames.count(cand) > 0) {
+          cand = "o0_" + std::to_string(suffix++);
+        }
+        usedFieldNames.insert(cand);
+        f.fieldName = std::move(cand);
       } else {
         f.fieldName = (mode == Mode::Readable)
-                          ? MakeSemanticFieldName(el, "o_", i, usedFieldNames)
+                          ? MakeSemanticFieldName(
+                                el, "", i,
+                                outSemCounts[UpperCopy(el.semanticName)] > 1,
+                                usedOutStructNames)
                           : ("o" + std::to_string(i));
       }
       layout.outputs.push_back(std::move(f));

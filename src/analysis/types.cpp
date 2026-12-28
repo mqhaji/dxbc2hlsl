@@ -582,9 +582,8 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     }
   }
 
-  // Step 5: Bit-exact multi-op collapses + single-use fusion.
+  std::vector<uint8_t> collapseClaimed;
   if (!info.hasSubroutines) {
-    std::vector<uint8_t> collapseClaimed;
     RunCollapsePass(phase, cfg, defIdTable, defs, uses, mode, info,
                     collapseClaimed);
 
@@ -610,6 +609,19 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     RunFusionPass(shader, phase, fDefs, fUses, mode, info);
   }
 
+  std::vector<uint64_t> collapseArgKeys;
+  if (!info.collapsedOps.empty()) {
+    collapseArgKeys.reserve(info.collapsedOps.size() * 3);
+    for (const auto& kv : info.collapsedOps) {
+      for (uint8_t a = 0; a < kv.second.argCount; ++a) {
+        const auto& ref = kv.second.args[a];
+        collapseArgKeys.push_back(
+            (static_cast<uint64_t>(ref.instIdx) << 8) | ref.opIdx);
+      }
+    }
+    std::sort(collapseArgKeys.begin(), collapseArgKeys.end());
+  }
+
   for (uint32_t d = 0; d < defs.size(); ++d) {
     if (info.fusedDefSkip[defs[d].instIdx]) continue;
     const StorageBank bank = webBank[uf.Find(d)];
@@ -619,6 +631,15 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   }
   for (const auto& u : uses) {
     if (!u.isRelIndex && info.GetFusedDefInst(u.instIdx, u.opIdx, u.lane) >= 0) continue;
+    if (info.fusedDefSkip[u.instIdx] && u.instIdx < collapseClaimed.size() &&
+        collapseClaimed[u.instIdx]) {
+      const uint64_t argKey =
+          (static_cast<uint64_t>(u.instIdx) << 8) | u.opIdx;
+      if (!std::binary_search(collapseArgKeys.begin(), collapseArgKeys.end(),
+                              argKey)) {
+        continue;
+      }
+    }
     StorageBank bank = StorageBank::Float32;
     if (!u.reachingDefs.empty()) bank = webBank[uf.Find(u.reachingDefs[0])];
     if (u.reg < tempCount) {

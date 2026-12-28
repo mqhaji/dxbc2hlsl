@@ -53,6 +53,7 @@ struct EmitContext {
   bool needFirstBitSHi = false;
   bool needFirstBitLo = false;
   bool returnsStruct = false;
+  bool singleReturnOutput = false;
   bool isMainEntry = true;
   bool inSubroutine = false;
   bool hasSubroutines = false;

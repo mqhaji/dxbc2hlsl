@@ -134,6 +134,7 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
       StorageBank::Bool,       StorageBank::Min16Float, StorageBank::Min16Int,
       StorageBank::Min16Uint};
   for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
+    if (ctx.mode == Mode::Readable) continue;
     for (StorageBank b : kBanks) {
       if (!pt.IsTempBankUsed(r, b)) continue;
       std::string decl = indentStr;
@@ -142,6 +143,35 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
       const std::string vt = VectorTypeName(BankToValueType(b), 4);
       decl += vt + " " + TempName(r, b) + " = (" + vt + ")0;\n";
       out += decl;
+    }
+  }
+  if (ctx.mode == Mode::Readable) {
+    constexpr size_t kPerLine = 8;
+    for (StorageBank b : kBanks) {
+      const std::string vt = VectorTypeName(BankToValueType(b), 4);
+      const char* zero = (b == StorageBank::Bool) ? "false" : "0";
+      auto emitGroup = [&](bool wantPrecise) {
+        std::vector<std::string> names;
+        for (uint32_t r = 0; r < pt.tempBankUsed.size(); ++r) {
+          if (!pt.IsTempBankUsed(r, b)) continue;
+          if (pt.IsTempBankPrecise(r, b) != wantPrecise) continue;
+          names.push_back(TempName(r, b));
+        }
+        for (size_t i = 0; i < names.size(); i += kPerLine) {
+          out += indentStr;
+          out += prefix;
+          if (wantPrecise) out += "precise ";
+          out += vt + " ";
+          const size_t end = std::min(names.size(), i + kPerLine);
+          for (size_t j = i; j < end; ++j) {
+            if (j > i) out += ", ";
+            out += names[j] + " = " + zero;
+          }
+          out += ";\n";
+        }
+      };
+      emitGroup(false);
+      emitGroup(true);
     }
   }
   for (const auto& xt : ctx.layout.indexableTemps) {
@@ -452,7 +482,7 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
   // 7. Entry point output struct (for VS/PS/DS/etc.)
   const bool isCs = (ctx.shader.stage == dxbc::ShaderStage::Compute);
   const std::string outStruct = OutStructName(ctx.shader.stage);
-  if (!isCs && !ctx.sigs.outputs.empty()) {
+  if (ctx.returnsStruct && !isCs && !ctx.sigs.outputs.empty()) {
     out += "struct " + outStruct + " {\n";
     for (const auto& f : ctx.sigs.outputs) {
       out += std::string("  ") +
@@ -517,6 +547,8 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
 
   if (ctx.returnsStruct) {
     out += outStruct + " main(";
+  } else if (ctx.singleReturnOutput) {
+    out += FormatSigType(ctx.sigs.outputs[0]) + " main(";
   } else {
     out += "void main(";
   }
@@ -576,10 +608,18 @@ void EmitDecls(EmitContext& ctx, std::string& out) {
       addParam("uint vThreadIDInGroupFlattened : SV_GroupIndex");
     }
   }
-  out += ") {\n";
+  out += ")";
+  if (ctx.singleReturnOutput) {
+    out += " : " + ctx.sigs.outputs[0].semantic;
+  }
+  out += " {\n";
 
   if (ctx.returnsStruct) {
     out += "  " + outStruct + " o = (" + outStruct + ")0;\n";
+  } else if (ctx.singleReturnOutput) {
+    const auto& f = ctx.sigs.outputs[0];
+    const char* zero = (f.type == ValueType::Bool) ? "false" : "0";
+    out += "  " + FormatSigType(f) + " " + f.fieldName + " = " + zero + ";\n";
   }
 
   // 9. Local typed temp declarations + 10. Indexable temps (xN)

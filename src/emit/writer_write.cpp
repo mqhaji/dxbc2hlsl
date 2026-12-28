@@ -252,19 +252,24 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhsIn,
 
   switch (dst.type) {
     case dxbc::OperandType::OutputDepth:
-      ctx.Line("o.oDepth = " + Coerce(rhs, ValueType::Float32, ctx).code + ";");
+      ctx.Line(std::string(ctx.returnsStruct ? "o.oDepth = " : "oDepth = ") +
+               Coerce(rhs, ValueType::Float32, ctx).code + ";");
       return;
     case dxbc::OperandType::OutputDepthGreaterEqual:
-      ctx.Line("o.oDepthGE = " + Coerce(rhs, ValueType::Float32, ctx).code + ";");
+      ctx.Line(std::string(ctx.returnsStruct ? "o.oDepthGE = " : "oDepthGE = ") +
+               Coerce(rhs, ValueType::Float32, ctx).code + ";");
       return;
     case dxbc::OperandType::OutputDepthLessEqual:
-      ctx.Line("o.oDepthLE = " + Coerce(rhs, ValueType::Float32, ctx).code + ";");
+      ctx.Line(std::string(ctx.returnsStruct ? "o.oDepthLE = " : "oDepthLE = ") +
+               Coerce(rhs, ValueType::Float32, ctx).code + ";");
       return;
     case dxbc::OperandType::OutputCoverageMask:
-      ctx.Line("o.oMask = " + Coerce(rhs, ValueType::Uint32, ctx).code + ";");
+      ctx.Line(std::string(ctx.returnsStruct ? "o.oMask = " : "oMask = ") +
+               Coerce(rhs, ValueType::Uint32, ctx).code + ";");
       return;
     case dxbc::OperandType::OutputStencilRef:
-      ctx.Line("o.oStencilRef = " + Coerce(rhs, ValueType::Uint32, ctx).code + ";");
+      ctx.Line(std::string(ctx.returnsStruct ? "o.oStencilRef = " : "oStencilRef = ") +
+               Coerce(rhs, ValueType::Uint32, ctx).code + ";");
       return;
     case dxbc::OperandType::Temp: {
       const auto& pt = ctx.PhaseTypes();

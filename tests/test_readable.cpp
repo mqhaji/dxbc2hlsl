@@ -333,7 +333,7 @@ void TestWave1StructMatrixCBufferAndPolish() {
   CHECK(cb0 != nullptr && cb0->canUseNamedMembers && cb0->namedVars.size() == 2);
   const auto sigs = analysis::BuildSignatureLayout(shader, isgn, osgn, {}, Mode::Readable, &layout);
   CHECK(sigs.inputs[0].fieldName == "v_pos");
-  CHECK(sigs.outputs[0].fieldName == "o_target0");
+  CHECK(sigs.outputs[0].fieldName == "o0");
 
   const auto types = analysis::AnalyzeTypes(shader, layout, sigs, Mode::Readable);
   dxbc::IfceInfo ifce;
@@ -342,6 +342,10 @@ void TestWave1StructMatrixCBufferAndPolish() {
   opts.mode = Mode::Readable;
   std::string hlsl, err;
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+  CHECK(hlsl.find("struct PSOut {") == std::string::npos);
+  CHECK(hlsl.find("float4 main(") != std::string::npos);
+  CHECK(hlsl.find(") : SV_Target0 {") != std::string::npos);
+  CHECK(hlsl.find("float4 r0 = 0") != std::string::npos);
   CHECK(hlsl.find("float4 mView[4] : packoffset(c0);") != std::string::npos);
   CHECK(hlsl.find("mView[1].x + mGain") != std::string::npos);
   CHECK(hlsl.find("r0.x = r0.x;") == std::string::npos);
@@ -839,16 +843,31 @@ void TestPhase2ReadabilityPolish() {
     dxbc::SignatureElement oe;
     oe.semanticName = "SV_Position"; oe.systemValue = dxbc::SystemValue::Position;
     oe.componentType = dxbc::RegisterComponentType::Float32; oe.reg = 0; oe.mask = 0xF;
+    dxbc::SignatureElement oe2;
+    oe2.semanticName = "TEXCOORD"; oe2.semanticIndex = 0;
+    oe2.componentType = dxbc::RegisterComponentType::Float32; oe2.reg = 1; oe2.mask = 0x3;
     dxbc::ReflectionInfo rdef;
     const auto layout = analysis::BuildShaderLayout(vs, rdef);
-    const auto sigs = analysis::BuildSignatureLayout(vs, {}, {oe}, {}, Mode::Readable, nullptr);
+    const auto sigs = analysis::BuildSignatureLayout(vs, {}, {oe, oe2}, {}, Mode::Readable, nullptr);
     const auto types = analysis::AnalyzeTypes(vs, layout, sigs, Mode::Readable);
     dxbc::IfceInfo ifce; dxbc::DebugInfo dbg; Options opts; opts.mode = Mode::Readable;
     std::string hlsl, err;
     CHECK(emit::EmitHlsl(vs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
     CHECK(hlsl.find("struct VSOut {") != std::string::npos);
+    CHECK(hlsl.find("float4 pos : SV_Position;") != std::string::npos);
+    CHECK(hlsl.find("float2 texcoord : TEXCOORD0;") != std::string::npos);
+    CHECK(hlsl.find("o_pos") == std::string::npos);
     CHECK(hlsl.find("1.0 - abs(r1.x)") != std::string::npos);
     CHECK(hlsl.find("abs(r1.x) + abs(r1.y)") != std::string::npos);
+    // Single-output VS uses direct return with no wrapper struct + grouped temp decls
+    const auto sigsSingle = analysis::BuildSignatureLayout(vs, {}, {oe}, {}, Mode::Readable, nullptr);
+    const auto typesSingle = analysis::AnalyzeTypes(vs, layout, sigsSingle, Mode::Readable);
+    std::string hlslSingle;
+    CHECK(emit::EmitHlsl(vs, layout, sigsSingle, typesSingle, ifce, dbg, opts, hlslSingle, err));
+    CHECK(hlslSingle.find("struct VSOut {") == std::string::npos);
+    CHECK(hlslSingle.find("float4 main(") != std::string::npos);
+    CHECK(hlslSingle.find(") : SV_Position {") != std::string::npos);
+    CHECK(hlslSingle.find("float4 r0 = 0, r1 = 0;") != std::string::npos);
   }
 
   // 2. Folded StructuredBuffer dword index + negative loop-with-continue test
