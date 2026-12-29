@@ -114,6 +114,22 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           ShouldUseUnsignedIntArith(inst, inst_idx, 0, 1, 2, mask, ctx)
               ? ValueType::UINT32
               : s_type;
+      if (ctx.mode == Mode::READABLE && (add_t == ValueType::UINT32 || add_t == ValueType::SINT32)) {
+        if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
+          if (!IsNoOpSelfCopy(inst, inst_idx, 1, ctx.PhaseTypes())) {
+            WriteOperand(dst, ReadOperand(inst.operands[1], mask, add_t, inst_idx, 1, ctx),
+                         inst_idx, 0, false, inst.precise_mask, ctx);
+          }
+          return true;
+        }
+        if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
+          if (!IsNoOpSelfCopy(inst, inst_idx, 2, ctx.PhaseTypes())) {
+            WriteOperand(dst, ReadOperand(inst.operands[2], mask, add_t, inst_idx, 2, ctx),
+                         inst_idx, 0, false, inst.precise_mask, ctx);
+          }
+          return true;
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", add_t, ctx, false, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "+", add_t, ctx), add_t, count, false, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
       }

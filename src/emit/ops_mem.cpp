@@ -567,7 +567,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                 simple_val ? lane_vals[i] : (std::string("_rv.") + LaneChar(i));
             const std::string dst_idx =
                 simple_addr ? FormatDwordIndex(addr, i, ctx.mode)
-                            : ("_ra + " + std::to_string(i) + "u");
+                            : (i == 0 ? std::string("_ra") : ("_ra + " + std::to_string(i) + "u"));
             ctx.Line(name + "[" + dst_idx + "] = " + (is_signed_arr ? ("asint(" + rhs + ")") : rhs) + ";");
           }
           if (need_block) {
@@ -759,7 +759,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
               simple_val ? lane_vals[i] : (std::string("_sv.") + LaneChar(i));
           const std::string off_expr =
               simple_off ? FormatDwordIndex(off, i, ctx.mode)
-                         : ("_so + " + std::to_string(i) + "u");
+                         : (i == 0 ? std::string("_so") : ("_so + " + std::to_string(i) + "u"));
           ctx.Line(name + "[" + idx_expr + "].d[" + off_expr + "] = " + rhs + ";");
         }
         if (need_block) {

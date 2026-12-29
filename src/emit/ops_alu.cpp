@@ -5,6 +5,38 @@
 
 namespace dxbc2hlsl::emit {
 
+namespace {
+
+std::string FormatShiftAmount(const TypedExpr& b, ValueType type,
+                              bool wrap_outer) {
+  if (b.is_immediate) {
+    bool all_same = true;
+    for (uint8_t k = 1; k < b.lanes; ++k) {
+      if (b.imm_bits[k] != b.imm_bits[0]) {
+        all_same = false;
+        break;
+      }
+    }
+    if (all_same) {
+      return std::to_string(b.imm_bits[0] & 31u) + "u";
+    }
+    std::string v = VectorTypeName(ValueType::UINT32, b.lanes) + "(";
+    for (uint8_t k = 0; k < b.lanes; ++k) {
+      if (k > 0) v += ", ";
+      v += std::to_string(b.imm_bits[k] & 31u) + "u";
+    }
+    v.push_back(')');
+    return v;
+  }
+  const std::string inner =
+      (type == ValueType::SINT32)
+          ? ("(" + VectorTypeName(ValueType::UINT32, b.lanes) + ")" + WrapParens(b) + " & 31u")
+          : (WrapParens(b) + " & 31u");
+  return wrap_outer ? ("(" + inner + ")") : inner;
+}
+
+}  // namespace
+
 std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
                             const char* op_str, ValueType type, EmitContext& ctx,
                             bool mask_shift) {
@@ -41,17 +73,7 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
                                      : ExprPrec::ATOMIC;
   std::string b_code;
   if (mask_shift) {
-    bool all_same_imm = b.is_immediate;
-    for (uint8_t k = 1; k < b.lanes && all_same_imm; ++k) {
-      if (b.imm_bits[k] != b.imm_bits[0]) all_same_imm = false;
-    }
-    if (all_same_imm) {
-      b_code = std::to_string(b.imm_bits[0] & 31u) + "u";
-    } else if (type == ValueType::SINT32) {
-      b_code = "((uint)" + WrapParens(b) + " & 31u)";
-    } else {
-      b_code = "(" + WrapParens(b) + " & 31u)";
-    }
+    b_code = FormatShiftAmount(b, type, true);
   } else if (is_mul_div || is_add) {
     const bool b_is_neg = (b.code.size() > 1 && b.code[0] == '-') || (b.code.size() > 2 && b.code[0] == '(' && b.code[1] == '-');
     b_code = (is_add && b_is_neg) ? WrapParens(b)
@@ -192,17 +214,7 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
                      : ReadOperand(inst.operands[other_slot], mask, type, inst_idx, other_slot, ctx);
   std::string b_code;
   if (mask_shift) {
-    bool all_same_imm = b.is_immediate;
-    for (uint8_t k = 1; k < b.lanes && all_same_imm; ++k) {
-      if (b.imm_bits[k] != b.imm_bits[0]) all_same_imm = false;
-    }
-    if (all_same_imm) {
-      b_code = std::to_string(b.imm_bits[0] & 31u) + "u";
-    } else if (type == ValueType::SINT32) {
-      b_code = "(uint)" + WrapParens(b) + " & 31u";
-    } else {
-      b_code = WrapParens(b) + " & 31u";
-    }
+    b_code = FormatShiftAmount(b, type, false);
   } else {
     b_code = b.code;
   }

@@ -3199,6 +3199,115 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
         CHECK(emit::EmitHlsl(ifs, i_layout, i_sigs, i_types, i_ifce, i_dbg, i_opts, i_hlsl, i_err));
         CHECK(i_hlsl.find("uint _in_vCoverage: SV_Coverage") != std::string::npos);
         CHECK(i_hlsl.find("vCoverage = _in_vCoverage;") != std::string::npos);
+
+        // 10f. Multi-lane immediate shift drops redundant & 31u; multi-lane I_SHR casts to uintN.
+        {
+          dxbc::Instruction ushr;
+          ushr.opcode = dxbc::Opcode::U_SHR;
+          ushr.num_operands = 3;
+          ushr.operands[0] = make_temp(0, 3);
+          ushr.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          ushr.operands[2].type = dxbc::OperandType::IMMEDIATE32;
+          ushr.operands[2].num_components = 2;
+          ushr.operands[2].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+          ushr.operands[2].swizzle[0] = 0;
+          ushr.operands[2].swizzle[1] = 1;
+          ushr.operands[2].imm32[0] = 4u;
+          ushr.operands[2].imm32[1] = 33u;
+          const auto h_ushr = run_ps({ushr, uout});
+          CHECK(h_ushr.find(">> uint2(4u, 1u)") != std::string::npos);
+          CHECK(h_ushr.find("& 31u") == std::string::npos);
+
+          dxbc::Instruction ishr;
+          ishr.opcode = dxbc::Opcode::I_SHR;
+          ishr.num_operands = 3;
+          ishr.operands[0] = make_temp(0, 3);
+          ishr.operands[1] = make_cb(0, 0, 0, 1, 0, 1);
+          ishr.operands[2] = make_cb(0, 0, 2, 3, 2, 3);
+          const auto h_ishr = run_ps({ishr, uout});
+          CHECK(h_ishr.find("((uint2)asint(cb0[0].zw) & 31u)") != std::string::npos);
+        }
+
+        // 10g. Integer I_ADD with 0u simplifies away `+ 0u`.
+        {
+          dxbc::Instruction a_op;
+          a_op.opcode = dxbc::Opcode::AND;
+          a_op.num_operands = 3;
+          a_op.operands[0] = make_temp(0, 1);
+          a_op.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          a_op.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+          dxbc::Instruction iadd0;
+          iadd0.opcode = dxbc::Opcode::I_ADD;
+          iadd0.num_operands = 3;
+          iadd0.operands[0] = make_temp(0, 1);
+          iadd0.operands[1] = make_temp_swiz(0, 0, 0, 0, 0);
+          iadd0.operands[2] = make_imm(0u);
+          dxbc::Instruction mout;
+          mout.opcode = dxbc::Opcode::MOV;
+          mout.num_operands = 2;
+          mout.operands[0] = make_out_m(0, 1);
+          mout.operands[1] = make_temp_swiz(0, 0, 0, 0, 0);
+          const auto h_add0 = run_ps({a_op, iadd0, mout});
+          CHECK(h_add0.find("+ 0u") == std::string::npos);
+        }
+
+        // 10h. Structured UAV store with dynamic offset uses d[_so] on lane 0 (no _so + 0u).
+        {
+          dxbc::DecodedShader cs;
+          cs.stage = dxbc::ShaderStage::COMPUTE;
+          cs.major = 5;
+          cs.minor = 0;
+          cs.temp_count = 1;
+          cs.thread_group_size[0] = 1;
+          cs.thread_group_size[1] = 1;
+          cs.thread_group_size[2] = 1;
+          dxbc::Phase cph;
+          cph.temp_count = 1;
+          dxbc::Declaration du;
+          du.opcode = dxbc::Opcode::DCL_UAV_STRUCTURED;
+          du.num_operands = 1;
+          du.operands[0].type = dxbc::OperandType::UNORDERED_ACCESS_VIEW;
+          du.operands[0].index_dims = 1;
+          du.operands[0].indices[0].imm = 0;
+          du.stride = 16;
+          cph.decls.push_back(du);
+          dxbc::Declaration dtid;
+          dtid.opcode = dxbc::Opcode::DCL_INPUT_SGV;
+          dtid.num_operands = 1;
+          dtid.operands[0].type = dxbc::OperandType::INPUT_THREAD_ID;
+          cph.decls.push_back(dtid);
+          dxbc::Instruction st;
+          st.opcode = dxbc::Opcode::STORE_STRUCTURED;
+          st.num_operands = 4;
+          st.operands[0].type = dxbc::OperandType::UNORDERED_ACCESS_VIEW;
+          st.operands[0].index_dims = 1;
+          st.operands[0].indices[0].imm = 0;
+          st.operands[0].write_mask = 3;
+          st.operands[1].type = dxbc::OperandType::INPUT_THREAD_ID;
+          st.operands[1].num_components = 1;
+          st.operands[1].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+          st.operands[1].swizzle[0] = 0;
+          st.operands[2] = make_cb(0, 0, 0, 0, 0, 0);
+          st.operands[3] = make_cb(0, 0, 1, 2, 1, 2);
+          cph.insts.push_back(st);
+          dxbc::Instruction ret;
+          ret.opcode = dxbc::Opcode::RET;
+          cph.insts.push_back(ret);
+          cs.phases.push_back(cph);
+          dxbc::ReflectionInfo crdef;
+          const auto clayout = analysis::BuildShaderLayout(cs, crdef);
+          const auto csigs = analysis::BuildSignatureLayout(cs, {}, {}, {}, Mode::READABLE, &clayout);
+          const auto ctypes = analysis::AnalyzeTypes(cs, clayout, csigs, Mode::READABLE);
+          dxbc::IfceInfo cifce;
+          dxbc::DebugInfo cdbg;
+          Options copts;
+          copts.mode = Mode::READABLE;
+          std::string chlsl, cerr;
+          CHECK(emit::EmitHlsl(cs, clayout, csigs, ctypes, cifce, cdbg, copts, chlsl, cerr));
+          CHECK(chlsl.find(".d[_so] =") != std::string::npos);
+          CHECK(chlsl.find("_so + 0u") == std::string::npos);
+          CHECK(chlsl.find(".d[_so + 1u] =") != std::string::npos);
+        }
       }
     }
   }

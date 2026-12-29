@@ -144,6 +144,26 @@ bool IsNoOpSelfInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     }
     return false;
   }
+  if (inst.opcode == Op::I_ADD && mask != 0) {
+    bool all_int = true;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      const auto db = pt.GetDefBank(inst_idx, 0, c);
+      if (db != StorageBank::UINT32 && db != StorageBank::SINT32) {
+        all_int = false;
+        break;
+      }
+    }
+    if (all_int) {
+      if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
+        return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
+      }
+      if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
+        return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
+      }
+    }
+    return false;
+  }
   if (inst.opcode == Op::MOV_C && inst.num_operands >= 4 && inst.operands[1].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[1].modifier == dxbc::OperandModifier::NONE && mask != 0) {
     bool all_true = true;
     bool all_false = true;
