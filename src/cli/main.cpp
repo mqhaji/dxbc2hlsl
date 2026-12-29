@@ -153,9 +153,8 @@ bool WriteFileBytes(const fs::path& path, std::string_view text,
   std::FILE* fp = OpenFile(path, true);
   if (!fp) return false;
   const size_t wrote = text.empty() ? 0u : std::fwrite(text.data(), 1, text.size(), fp);
-  const bool ok = (wrote == text.size()) && (std::fclose(fp) == 0);
-  if (wrote != text.size()) std::fclose(fp);
-  return ok;
+  const bool closed = (std::fclose(fp) == 0);
+  return (wrote == text.size()) && closed;
 }
 
 std::string FormatInspectInfo(const dxbc2hlsl::InspectInfo& info,

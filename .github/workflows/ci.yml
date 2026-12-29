@@ -272,7 +272,7 @@ jobs:
       - name: Check src/ with clang-tidy (bugprone, performance, clang-analyzer)
         run: |
           clang-tidy --version
-          git ls-files 'src/*.cpp' 'src/**/*.cpp' | xargs -r clang-tidy -p build --quiet \
+          git ls-files 'src/*.cpp' 'src/**/*.cpp' | xargs -r -P "$(nproc)" -n 1 clang-tidy -p build --quiet \
             --config="Checks: '-*,bugprone-*,performance-*,clang-analyzer-*,-bugprone-branch-clone,-bugprone-easily-swappable-parameters,-bugprone-narrowing-conversions,-bugprone-implicit-widening-of-multiplication-result'" \
             --header-filter='^(src|include)/' \
             --warnings-as-errors='*'
