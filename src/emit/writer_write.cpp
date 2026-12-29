@@ -35,7 +35,7 @@ std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
 }  // namespace
 
 TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
-                          uint8_t lane_override) {
+                          uint8_t lane_override, ValueType expected_hint) {
   const auto& pt = ctx.PhaseTypes();
   if (def_inst_idx < pt.has_collapse.size() && pt.has_collapse[def_inst_idx]) {
     const auto cit = pt.collapsed_ops.find(def_inst_idx);
@@ -78,7 +78,7 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
     ExprPrec res_prec = ExprPrec::LOWEST;
     if (is_add)
       res_prec = ExprPrec::ADD_SUB;
-    else if (op_str[0] == '/' && op_str[1] == '\0')
+    else if (is_mul_div)
       res_prec = ExprPrec::MUL_DIV;
     std::string r_code;
     if (mask_shift) {
@@ -269,7 +269,9 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
     case Op::I_ADD:    {
       const ValueType add_t =
           ShouldUseUnsignedIntArith(inst, def_inst_idx, 0, 1, 2,
-                                    static_cast<uint8_t>(1u << dst_lane), ctx)
+                                    static_cast<uint8_t>(1u << dst_lane), ctx,
+                                    0xFFFFFFFFu,
+                                    expected_hint == ValueType::UINT32)
               ? ValueType::UINT32
               : ValueType::SINT32;
       return emit_bin("+", add_t);
@@ -409,7 +411,7 @@ TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
       ReadOperand(inst.operands[1], mask, cmp_type, def_inst_idx, 1, ctx);
   const auto rhs =
       ReadOperand(inst.operands[2], mask, cmp_type, def_inst_idx, 2, ctx);
-  return {StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode),
+  return {FormatComparisonPair(inst.operands[1], inst.operands[2], lhs, rhs, op_str, cmp_type, mask, ctx),
           ValueType::BOOL,
           count,
           false,
@@ -529,7 +531,7 @@ TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx) {
       ReadOperandLane(inst.operands[1], dst_lane, cmp_type, def_inst_idx, 1, ctx);
   const auto rhs =
       ReadOperandLane(inst.operands[2], dst_lane, cmp_type, def_inst_idx, 2, ctx);
-  return {StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode),
+  return {FormatComparisonPair(inst.operands[1], inst.operands[2], lhs, rhs, op_str, cmp_type, static_cast<uint8_t>(1u << dst_lane), ctx),
           ValueType::BOOL,
           1,
           false,

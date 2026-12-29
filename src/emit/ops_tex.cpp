@@ -486,14 +486,15 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
 
       ctx.Line("{");
       ctx.indent++;
-      ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
       switch (dim) {
         case dxbc::ResourceDim::TEXTURE1_D:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[3] = "_ri3";
           break;
         case dxbc::ResourceDim::TEXTURE1_D_ARRAY:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[1] = "_ri1";
@@ -501,6 +502,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           break;
         case dxbc::ResourceDim::TEXTURE2_D:
         case dxbc::ResourceDim::TEXTURE_CUBE:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
@@ -508,6 +510,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           break;
         case dxbc::ResourceDim::TEXTURE2_D_ARRAY:
         case dxbc::ResourceDim::TEXTURE_CUBE_ARRAY:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri2, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
@@ -515,6 +518,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           v[3] = "_ri3";
           break;
         case dxbc::ResourceDim::TEXTURE3_D:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri2, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
@@ -522,12 +526,14 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           v[3] = "_ri3";
           break;
         case dxbc::ResourceDim::TEXTURE2_DMS:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
           v[3] = zero;
           break;
         case dxbc::ResourceDim::TEXTURE2_DMS_ARRAY:
+          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri2, _ri3);");
           v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
           v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
@@ -535,6 +541,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           v[3] = zero;
           break;
         default:
+          ctx.Line(st + " _ri0 = " + zero + ";");
           ctx.Line(name + ".GetDimensions(_ri0);");
           v[0] = "_ri0";
           break;
@@ -573,10 +580,11 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       }
       ctx.Line("{");
       ctx.indent++;
-      ctx.Line("uint _bi0 = 0u, _bi1 = 0u;");
       if (is_struct) {
+        ctx.Line("uint _bi0 = 0u, _bi1 = 0u;");
         ctx.Line(name + ".GetDimensions(_bi0, _bi1);");
       } else {
+        ctx.Line("uint _bi0 = 0u;");
         ctx.Line(name + ".GetDimensions(_bi0);");
       }
       const uint8_t dst_mask = dst.write_mask & 0xFu;
@@ -653,10 +661,11 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         const bool is_arr = srv && srv->dim == dxbc::ResourceDim::TEXTURE2_DMS_ARRAY;
         ctx.Line("{");
         ctx.indent++;
-        ctx.Line("uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
         if (is_arr) {
+          ctx.Line("uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
           ctx.Line(name + ".GetDimensions(_sw, _sh, _sa, _sc);");
         } else {
+          ctx.Line("uint _sw = 0u, _sh = 0u, _sc = 0u;");
           ctx.Line(name + ".GetDimensions(_sw, _sh, _sc);");
         }
         WriteOperand(dst, {is_uint ? "_sc" : "(float)_sc", rt, 1, true, false, {}, false},

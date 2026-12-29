@@ -37,6 +37,7 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
     return false;
   }
 
+  bool has_dxil = false;
   for (uint32_t i = 0; i < chunk_count; ++i) {
     const uint32_t chunk_offset = ReadU32(bytes, 32 + static_cast<size_t>(i) * 4);
     if (chunk_offset > total_size || total_size - chunk_offset < 8) {
@@ -105,13 +106,20 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
         out.spdb = payload;
         out.spdb_four_cc = fourcc;
         break;
+      case FOURCC_DXIL:
+        has_dxil = true;
+        break;
       default:
         break;
     }
   }
 
   if (out.shdr.empty()) {
-    error = "DXBC container missing SHDR/SHEX chunk";
+    if (has_dxil) {
+      error = "Unsupported DXIL (Shader Model 6.0+) shader; only DXBC (SM 4.0-5.1) is supported";
+    } else {
+      error = "DXBC container missing SHDR/SHEX chunk";
+    }
     return false;
   }
   return true;

@@ -551,10 +551,13 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     RunCollapsePass(shader, phase, cfg, sigs, def_id_table, defs, uses, def_banks, mode,
                     info, collapse_claimed);
 
-    // Promote Uint32 webs whose every non-skipped def is a Float32 collapse
-    // sink (e.g. SelectZero / Step) and whose every live use is pure float.
+    // Promote Uint32 webs whose every non-skipped def is either a Float32
+    // collapse sink (e.g. SelectZero / Step / BoolAnd(select_one_float)), a
+    // pure float def, or a non-raw immediate MOV, with at least one Float32
+    // collapse sink, and whose every live use is pure float.
     if (!info.collapsed_ops.empty()) {
       std::vector<uint8_t> web_has_def(defs.size(), 0);
+      std::vector<uint8_t> web_has_float_collapse(defs.size(), 0);
       std::vector<uint8_t> web_all_float_collapse(defs.size(), 1);
       std::vector<uint8_t> web_all_float_use(defs.size(), 1);
       for (uint32_t d = 0; d < defs.size(); ++d) {
@@ -563,7 +566,16 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         if (web_bank[root] != StorageBank::UINT32) continue;
         web_has_def[root] = 1;
         const auto cit = info.collapsed_ops.find(defs[d].inst_idx);
-        if (cit == info.collapsed_ops.end() || cit->second.value_type != static_cast<uint8_t>(ValueType::FLOAT32)) {
+        if (cit != info.collapsed_ops.end() && cit->second.value_type == static_cast<uint8_t>(ValueType::FLOAT32)) {
+          web_has_float_collapse[root] = 1;
+          continue;
+        }
+        const bool is_pure_float_def =
+            (defs[d].flags == FLAG_F && !defs[d].has_raw_bits && !defs[d].is_cmp);
+        const auto& dinst = phase.insts[defs[d].inst_idx];
+        const bool is_non_raw_imm_mov =
+            (dinst.opcode == dxbc::Opcode::MOV && dinst.num_operands >= 2 && dinst.operands[1].type == dxbc::OperandType::IMMEDIATE32 && !defs[d].has_raw_bits);
+        if (!is_pure_float_def && !is_non_raw_imm_mov) {
           web_all_float_collapse[root] = 0;
         }
       }
@@ -580,7 +592,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
       }
       bool promoted_any = false;
       for (uint32_t r = 0; r < defs.size(); ++r) {
-        if (web_has_def[r] && web_all_float_collapse[r] && web_all_float_use[r]) {
+        if (web_has_def[r] && web_has_float_collapse[r] && web_all_float_collapse[r] && web_all_float_use[r]) {
           web_bank[r] = StorageBank::FLOAT32;
           promoted_any = true;
         }
@@ -713,6 +725,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         bool clobbered = false;
         if (is_bool_pair) {
           for (uint8_t a = 0; a < 4; ++a) {
+            if ((a == 1 && cop.cmp_opcode == 0) || (a == 3 && cop.cmp_opcode2 == 0)) {
+              continue;
+            }
             const auto& ref = cop.args[a];
             if (HasClobberBetween(phase, ref.inst_idx, u.inst_idx,
                                   phase.insts[ref.inst_idx], ref.op_idx, skip,

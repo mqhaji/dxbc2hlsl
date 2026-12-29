@@ -27,6 +27,7 @@ inline constexpr uint32_t FOURCC_STAT = MakeFourCC('S', 'T', 'A', 'T');
 inline constexpr uint32_t FOURCC_IFCE = MakeFourCC('I', 'F', 'C', 'E');
 inline constexpr uint32_t FOURCC_SPDB = MakeFourCC('S', 'P', 'D', 'B');
 inline constexpr uint32_t FOURCC_SDBG = MakeFourCC('S', 'D', 'B', 'G');
+inline constexpr uint32_t FOURCC_DXIL = MakeFourCC('D', 'X', 'I', 'L');
 
 enum class ShaderStage : uint16_t {
   PIXEL = 0,

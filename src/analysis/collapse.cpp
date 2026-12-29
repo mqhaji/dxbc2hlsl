@@ -336,6 +336,45 @@ bool CheckAddSubOperands(const dxbc::Instruction& add_inst,
   return false;
 }
 
+bool IsDefBoolOnly(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t lane) {
+  const size_t slot = DefSlotIdx(inst_idx, 0, lane);
+  if (slot >= ctx.def_id_table.size()) return false;
+  const uint32_t did = ctx.def_id_table[slot];
+  return did != INVALID_ID && did < ctx.def_bool_only_uses.size() && ctx.def_bool_only_uses[did] != 0;
+}
+
+bool IsDefFloatOnly(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t lane) {
+  const size_t slot = DefSlotIdx(inst_idx, 0, lane);
+  if (slot >= ctx.def_id_table.size()) return false;
+  const uint32_t did = ctx.def_id_table[slot];
+  return did != INVALID_ID && did < ctx.def_float_only_uses.size() && ctx.def_float_only_uses[did] != 0;
+}
+
+bool IsMaskAllCmpDefs(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
+                      uint8_t mask) {
+  const auto& op = ctx.phase.insts[inst_idx].operands[op_idx];
+  if (op.type != dxbc::OperandType::TEMP || op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint8_t sl = op.SourceLane(c);
+    bool found = false;
+    for (uint32_t ui : ctx.ul.Uses(inst_idx)) {
+      const auto& u = ctx.uses[ui];
+      if (u.op_idx != op_idx || u.lane != sl) continue;
+      if (u.reaching_defs.empty()) return false;
+      for (uint32_t rd : u.reaching_defs) {
+        if (!ctx.defs[rd].is_cmp) return false;
+      }
+      found = true;
+      break;
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
 void RunCollapsePass(const dxbc::DecodedShader& shader,
                      const dxbc::Phase& phase, const Cfg& cfg,
                      const SignatureLayout& sigs,
@@ -373,8 +412,28 @@ void RunCollapsePass(const dxbc::DecodedShader& shader,
     }
   }
 
+  std::vector<uint8_t> def_bool_only_uses(defs.size(), 0);
+  std::vector<uint8_t> def_float_only_uses(defs.size(), 0);
+  for (uint32_t d = 0; d < defs.size(); ++d) {
+    if (defs[d].use_count > 0) {
+      def_bool_only_uses[d] = 1;
+      def_float_only_uses[d] = 1;
+    }
+  }
+  for (const auto& u : uses) {
+    for (uint32_t rd : u.reaching_defs) {
+      if (u.is_rel_index || !u.bool_only_use) {
+        def_bool_only_uses[rd] = 0;
+      }
+      if (u.is_rel_index || u.wants_raw_bits || u.flags != FLAG_F) {
+        def_float_only_uses[rd] = 0;
+      }
+    }
+  }
+
   CollapseCtx ctx{shader, phase, cfg, sigs, def_id_table, defs, uses, def_banks, ul,
-                  feeds_precise, info, out_claimed};
+                  feeds_precise, def_bool_only_uses, def_float_only_uses, info,
+                  out_claimed};
 
   for (uint32_t idx = n; idx-- > 0;) {
     if (out_claimed[idx]) continue;

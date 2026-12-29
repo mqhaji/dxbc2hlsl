@@ -218,7 +218,8 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
                             : ValueType::FLOAT32)
                      : expected;
       res.code = FormatImmediateVec(res.imm_bits, 1, res.type, ctx);
-      res.is_atomic = (res.code.empty() || res.code[0] != '-');
+      const bool is_min16_cast = res.code.starts_with("(min16");
+      res.is_atomic = (!is_min16_cast && (res.code.empty() || res.code[0] != '-'));
       if (!res.is_atomic) res.prec = ExprPrec::UNARY;
       return res;
     }
@@ -226,7 +227,7 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
       const auto& pt = ctx.PhaseTypes();
       const int32_t fused_def = pt.GetFusedDefInst(inst_idx, op_idx, src_lane);
       if (fused_def >= 0) {
-        res = FormatFusedExpr(static_cast<uint32_t>(fused_def), ctx, src_lane);
+        res = FormatFusedExpr(static_cast<uint32_t>(fused_def), ctx, src_lane, expected);
         res = Coerce(res, expected, ctx);
         if (op.modifier != dxbc::OperandModifier::NONE) {
           res.code = ApplyModifier(res.code, op.modifier, res.type, res.is_atomic);
@@ -540,7 +541,8 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
     }
     res.type = (expected == ValueType::UNKNOWN) ? ValueType::FLOAT32 : expected;
     res.code = FormatImmediateVec(res.imm_bits, count, res.type, ctx);
-    res.is_atomic = (res.code.empty() || res.code[0] != '-');
+    const bool is_min16_cast = res.code.starts_with("(min16");
+    res.is_atomic = (!is_min16_cast && (res.code.empty() || res.code[0] != '-'));
     if (!res.is_atomic) res.prec = ExprPrec::UNARY;
     return res;
   }

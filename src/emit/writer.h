@@ -128,7 +128,17 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
                                uint32_t dst_slot, uint32_t src_a_idx,
                                uint32_t src_b_idx, uint8_t mask,
                                EmitContext& ctx,
-                               uint32_t src_c_idx = 0xFFFFFFFFu);
+                               uint32_t src_c_idx = 0xFFFFFFFFu,
+                               bool allow_uint_dst_override = false);
+
+std::string FormatComparisonPair(const dxbc::Operand& op_a,
+                                 const dxbc::Operand& op_b,
+                                 const TypedExpr& lhs, const TypedExpr& rhs,
+                                 const char* op_str, ValueType cmp_type,
+                                 uint8_t mask, const EmitContext& ctx);
+
+bool IsNoOpSelfCopy(const dxbc::Instruction& inst, uint32_t inst_idx,
+                    uint32_t src_op_idx, const analysis::PhaseTypeInfo& pt);
 
 // Central typed coercion — STRICT NO-OP when expr.type == target!
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
@@ -159,7 +169,8 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
                           EmitContext& ctx);
 
 TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
-                          uint8_t lane_override = 0xFF);
+                          uint8_t lane_override = 0xFF,
+                          ValueType expected_hint = ValueType::UNKNOWN);
 TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
                                 ValueType expected, EmitContext& ctx);
 TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx);
@@ -191,7 +202,11 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
 bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
                               const char* compound_op, const char* plain_op,
                               ValueType type, EmitContext& ctx,
-                              bool mask_shift = false);
+                              bool mask_shift = false,
+                              bool commutative = false,
+                              uint32_t dst_slot = 0,
+                              uint32_t src_a_slot = 1,
+                              uint32_t src_b_slot = 2);
 bool EmitAluCall1(const dxbc::Instruction& inst, uint32_t inst_idx,
                   const char* fn, ValueType src_type, ValueType dst_type,
                   EmitContext& ctx);

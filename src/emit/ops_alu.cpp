@@ -138,49 +138,67 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
 bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
                               const char* compound_op, const char* plain_op,
                               ValueType type, EmitContext& ctx,
-                              bool mask_shift) {
+                              bool mask_shift, bool commutative,
+                              uint32_t dst_slot, uint32_t src_a_slot,
+                              uint32_t src_b_slot) {
   if (ctx.mode != Mode::READABLE || inst.saturate) return false;
-  const auto& dst = inst.operands[0];
-  const auto& src_a = inst.operands[1];
-  if (dst.type != dxbc::OperandType::TEMP || src_a.type != dxbc::OperandType::TEMP || dst.Reg() != src_a.Reg() || src_a.modifier != dxbc::OperandModifier::NONE) {
-    return false;
-  }
+  const auto& dst = inst.operands[dst_slot];
+  if (dst.type != dxbc::OperandType::TEMP) return false;
   const uint8_t mask = dst.write_mask & 0xFu;
   const uint8_t count = MaskLaneCount(mask);
   if (count == 0) return false;
   const auto& pt = ctx.PhaseTypes();
-  StorageBank first_bank = StorageBank::FLOAT32;
-  bool first = true;
-  for (uint8_t c = 0; c < 4; ++c) {
-    if ((mask & (1u << c)) == 0) continue;
-    if (src_a.SourceLane(c) != c) return false;
-    const int32_t fd = pt.GetFusedDefInst(inst_idx, 1, c);
-    if (fd >= 0) {
-      const auto& fi = ctx.shader.phases[ctx.phase_idx].insts[fd];
-      if (fi.opcode != dxbc::Opcode::MOV || fi.num_operands < 2 || fi.saturate || fi.operands[1].type != dxbc::OperandType::TEMP || fi.operands[1].Reg() != dst.Reg() || fi.operands[1].modifier != dxbc::OperandModifier::NONE || fi.operands[1].SourceLane(c) != c || pt.GetUseBank(static_cast<uint32_t>(fd), 1, c) != pt.GetDefBank(inst_idx, 0, c)) {
+
+  auto matches_self = [&](uint32_t src_slot, StorageBank& out_bank) -> bool {
+    const auto& src = inst.operands[src_slot];
+    if (src.type != dxbc::OperandType::TEMP || dst.Reg() != src.Reg() || src.modifier != dxbc::OperandModifier::NONE) {
+      return false;
+    }
+    StorageBank first_bank = StorageBank::FLOAT32;
+    bool first = true;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      if (src.SourceLane(c) != c) return false;
+      const int32_t fd = pt.GetFusedDefInst(inst_idx, src_slot, c);
+      if (fd >= 0) {
+        const auto& fi = ctx.shader.phases[ctx.phase_idx].insts[fd];
+        if (fi.opcode != dxbc::Opcode::MOV || fi.num_operands < 2 || fi.saturate || fi.operands[1].type != dxbc::OperandType::TEMP || fi.operands[1].Reg() != dst.Reg() || fi.operands[1].modifier != dxbc::OperandModifier::NONE || fi.operands[1].SourceLane(c) != c || pt.GetUseBank(static_cast<uint32_t>(fd), 1, c) != pt.GetDefBank(inst_idx, dst_slot, c)) {
+          return false;
+        }
+      }
+      const StorageBank db = pt.GetDefBank(inst_idx, dst_slot, c);
+      const StorageBank ub = pt.GetUseBank(inst_idx, src_slot, c);
+      if (db != ub) return false;
+      if (first) {
+        first_bank = db;
+        first = false;
+      } else if (db != first_bank) {
         return false;
       }
     }
-    const StorageBank db = pt.GetDefBank(inst_idx, 0, c);
-    const StorageBank ub = pt.GetUseBank(inst_idx, 1, c);
-    if (db != ub) return false;
-    if (first) {
-      first_bank = db;
-      first = false;
-    } else if (db != first_bank) {
-      return false;
-    }
+    if (BankToValueType(first_bank) != type) return false;
+    out_bank = first_bank;
+    return true;
+  };
+
+  StorageBank first_bank = StorageBank::FLOAT32;
+  uint32_t other_slot = src_b_slot;
+  if (matches_self(src_a_slot, first_bank)) {
+    other_slot = src_b_slot;
+  } else if (commutative && matches_self(src_b_slot, first_bank)) {
+    other_slot = src_a_slot;
+  } else {
+    return false;
   }
-  if (BankToValueType(first_bank) != type) return false;
 
   const std::string lhs = (mask == 0xFu)
                               ? TempName(dst.Reg(), first_bank)
                               : (TempName(dst.Reg(), first_bank) + "." + MaskSuffix(mask));
   uint8_t dummy_lane = 0;
-  const bool b_splat = (ctx.mode == Mode::READABLE && !mask_shift && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 2, mask, ctx, dummy_lane));
+  const bool b_splat = (ctx.mode == Mode::READABLE && !mask_shift && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, other_slot, mask, ctx, dummy_lane));
   const auto b = b_splat
-                     ? ReadOperandLane(inst.operands[2], FirstMaskLane(mask), type, inst_idx, 2, ctx)
-                     : ReadOperand(inst.operands[2], mask, type, inst_idx, 2, ctx);
+                     ? ReadOperandLane(inst.operands[other_slot], FirstMaskLane(mask), type, inst_idx, other_slot, ctx)
+                     : ReadOperand(inst.operands[other_slot], mask, type, inst_idx, other_slot, ctx);
   std::string b_code;
   if (mask_shift) {
     bool all_same_imm = b.is_immediate;
@@ -198,12 +216,12 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
     b_code = b.code;
   }
   if (plain_op[0] == '+' && plain_op[1] == '\0') {
-    if (ctx.mode == Mode::READABLE && type == ValueType::UINT32 && inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE) {
+    if (ctx.mode == Mode::READABLE && type == ValueType::UINT32 && inst.operands[other_slot].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[other_slot].modifier == dxbc::OperandModifier::NONE) {
       bool ok_neg = true;
-      uint32_t ref_bits = inst.operands[2].imm32[inst.operands[2].SourceLane(FirstMaskLane(mask))];
+      uint32_t ref_bits = inst.operands[other_slot].imm32[inst.operands[other_slot].SourceLane(FirstMaskLane(mask))];
       if (ref_bits >= 0xFFFF0001u) {
         for (uint8_t c = 0; c < 4; ++c) {
-          if ((mask & (1u << c)) != 0 && inst.operands[2].imm32[inst.operands[2].SourceLane(c)] != ref_bits) {
+          if ((mask & (1u << c)) != 0 && inst.operands[other_slot].imm32[inst.operands[other_slot].SourceLane(c)] != ref_bits) {
             ok_neg = false;
             break;
           }
@@ -214,8 +232,8 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
         }
       }
     }
-    const auto b_mod = EffectiveOperandModifier(inst, inst_idx, 2, mask, ctx);
-    if (b_mod == dxbc::OperandModifier::NEG && b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' && b.code.back() == ')') {
+    const auto b_mod = EffectiveOperandModifier(inst, inst_idx, other_slot, mask, ctx);
+    if ((b_mod == dxbc::OperandModifier::NEG || b_mod == dxbc::OperandModifier::ABS_NEG) && b.code.size() > 3 && b.code[0] == '(' && b.code[1] == '-' && b.code.back() == ')') {
       int depth = 0;
       bool wraps = true;
       for (size_t i = 0; i + 1 < b.code.size(); ++i) {
@@ -229,7 +247,11 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
         }
       }
       if (wraps) {
-        ctx.Line(lhs + " -= " + b.code.substr(2, b.code.size() - 3) + ";");
+        std::string inner = b.code.substr(2, b.code.size() - 3);
+        if (b_mod == dxbc::OperandModifier::NEG && b.prec >= ExprPrec::MUL_DIV) {
+          inner = StripOuterBalancedParens(inner, ctx.mode);
+        }
+        ctx.Line(lhs + " -= " + inner + ";");
         return true;
       }
     }
@@ -238,7 +260,7 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
   }
-  ctx.Line(lhs + " " + compound_op + " " + StripTopLevelNegParens(b_code, ctx.mode) + ";");
+  ctx.Line(lhs + " " + compound_op + " " + StripOuterBalancedParens(StripTopLevelNegParens(b_code, ctx.mode), ctx.mode) + ";");
   return true;
 }
 
@@ -528,13 +550,35 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           data_type = ValueType::UINT32;
         }
       }
-      const auto cond = ReadOperand(inst.operands[1], mask, ValueType::BOOL,
-                                    inst_idx, 1, ctx,
-                                    inst.operands[1].sel_mode == dxbc::OperandSelectionMode::SELECT1);
       const ValueType a_read_t = a_is_float_mod ? ValueType::FLOAT32 : data_type;
       const ValueType b_read_t = b_is_float_mod ? ValueType::FLOAT32 : data_type;
       const bool coerce_to_f = (a_is_float_mod || b_is_float_mod);
       const ValueType arm_type = coerce_to_f ? ValueType::FLOAT32 : data_type;
+      if (ctx.mode == Mode::READABLE && inst.operands[1].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[1].modifier == dxbc::OperandModifier::NONE && count > 0) {
+        bool all_true = true;
+        bool all_false = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          const uint32_t bits = inst.operands[1].imm32[inst.operands[1].SourceLane(c)];
+          if (bits == 0u)
+            all_true = false;
+          else
+            all_false = false;
+        }
+        if (all_true || all_false) {
+          const uint32_t chosen_slot = all_true ? 2u : 3u;
+          const ValueType chosen_read_t = all_true ? a_read_t : b_read_t;
+          if (!IsNoOpSelfCopy(inst, inst_idx, chosen_slot, pt)) {
+            const auto chosen = Coerce(ReadOperand(inst.operands[chosen_slot], mask, chosen_read_t, inst_idx, chosen_slot, ctx),
+                                       arm_type, ctx);
+            WriteOperand(dst, chosen, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+          }
+          return true;
+        }
+      }
+      const auto cond = ReadOperand(inst.operands[1], mask, ValueType::BOOL,
+                                    inst_idx, 1, ctx,
+                                    inst.operands[1].sel_mode == dxbc::OperandSelectionMode::SELECT1);
       const auto a = Coerce(ReadOperand(inst.operands[2], mask, a_read_t, inst_idx, 2, ctx),
                             arm_type, ctx);
       const auto b = Coerce(ReadOperand(inst.operands[3], mask, b_read_t, inst_idx, 3, ctx),
@@ -572,7 +616,7 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       ctx.indent++;
       ctx.Line(vt + " _sa = " + StripTopLevelNegParens(a.code, ctx.mode) + ";");
       ctx.Line(vt + " _sb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
-      ctx.Line(VectorTypeName(ValueType::BOOL, count) + " _sc = " + cond.code + ";");
+      ctx.Line(VectorTypeName(ValueType::BOOL, count) + " _sc = " + StripOuterBalancedParens(cond.code, ctx.mode) + ";");
       if (d0.type != dxbc::OperandType::Null) {
         WriteOperand(d0, {"_sc ? _sb : _sa", ValueType::UINT32, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
@@ -585,12 +629,12 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     }
 
     case Op::ADD:
-      if (!TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", f_type, ctx)) {
+      if (!TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", f_type, ctx, false, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "+", f_type, ctx), f_type, count, false, false, {}, false}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
     case Op::MUL:
-      if (!TryEmitAluCompoundBinary(inst, inst_idx, "*=", "*", f_type, ctx)) {
+      if (!TryEmitAluCompoundBinary(inst, inst_idx, "*=", "*", f_type, ctx, false, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "*", f_type, ctx), f_type, count, false, false, {}, false}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
@@ -701,22 +745,22 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       return EmitAluCall1(inst, inst_idx, "f32tof16", ValueType::FLOAT32, ValueType::UINT32, ctx);
     case Op::ITO_F: {
       const auto a = ReadOperand(inst.operands[1], mask, ValueType::SINT32, inst_idx, 1, ctx);
-      WriteOperand(dst, {"(float" + (count > 1 ? std::to_string(count) : "") + ")" + WrapParens(a), ValueType::FLOAT32, count, false, false, {}, false}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+      WriteOperand(dst, {"(float" + (count > 1 ? std::to_string(count) : "") + ")" + WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ValueType::FLOAT32, count, false, false, {}, false, ExprPrec::UNARY}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       return true;
     }
     case Op::UTO_F: {
       const auto a = ReadOperand(inst.operands[1], mask, ValueType::UINT32, inst_idx, 1, ctx);
-      WriteOperand(dst, {"(float" + (count > 1 ? std::to_string(count) : "") + ")" + WrapParens(a), ValueType::FLOAT32, count, false, false, {}, false}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+      WriteOperand(dst, {"(float" + (count > 1 ? std::to_string(count) : "") + ")" + WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ValueType::FLOAT32, count, false, false, {}, false, ExprPrec::UNARY}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       return true;
     }
     case Op::FTO_I: {
       const auto a = ReadOperand(inst.operands[1], mask, ValueType::FLOAT32, inst_idx, 1, ctx);
-      WriteOperand(dst, {"(int" + (count > 1 ? std::to_string(count) : "") + ")" + WrapParens(a), ValueType::SINT32, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
+      WriteOperand(dst, {"(int" + (count > 1 ? std::to_string(count) : "") + ")" + WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ValueType::SINT32, count, false, false, {}, false, ExprPrec::UNARY}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
     case Op::FTO_U: {
       const auto a = ReadOperand(inst.operands[1], mask, ValueType::FLOAT32, inst_idx, 1, ctx);
-      WriteOperand(dst, {"(uint" + (count > 1 ? std::to_string(count) : "") + ")" + WrapParens(a), ValueType::UINT32, count, false, false, {}, false}, inst_idx, 0, false, inst.precise_mask, ctx);
+      WriteOperand(dst, {"(uint" + (count > 1 ? std::to_string(count) : "") + ")" + WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ValueType::UINT32, count, false, false, {}, false, ExprPrec::UNARY}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
 
@@ -781,13 +825,14 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       cmp_type = MinPrecToValueType(cmp_mp, cmp_type);
       const auto a = ReadOperand(inst.operands[1], mask, cmp_type, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, cmp_type, inst_idx, 2, ctx);
-      TypedExpr res{StripTopLevelNegParens(WrapForPrec(a, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(b, ExprPrec::ADD_SUB, ctx.mode), ctx.mode),
+      TypedExpr res{FormatComparisonPair(inst.operands[1], inst.operands[2], a, b, op_str, cmp_type, mask, ctx),
                     ValueType::BOOL,
                     count,
                     false,
                     false,
                     {},
-                    false};
+                    false,
+                    ExprPrec::COMPARE};
       WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }

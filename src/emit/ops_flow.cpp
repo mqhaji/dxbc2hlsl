@@ -15,10 +15,18 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
     const int32_t fused = ctx.PhaseTypes().GetFusedDefInst(inst_idx, 0, sl);
     if (fused >= 0) {
       const auto& def_inst = ctx.shader.phases[ctx.phase_idx].insts[fused];
-      // ONLY invert integer comparisons (never float comparisons, due to NaN!).
+      // Invert integer comparisons and float equality (never float </<=/>/>= due to NaN!).
       const char* inv_op = nullptr;
       ValueType cmp_type = ValueType::SINT32;
       switch (def_inst.opcode) {
+        case dxbc::Opcode::EQ:
+          inv_op = "!=";
+          cmp_type = ValueType::FLOAT32;
+          break;
+        case dxbc::Opcode::NE:
+          inv_op = "==";
+          cmp_type = ValueType::FLOAT32;
+          break;
         case dxbc::Opcode::I_EQ:
           inv_op = "!=";
           cmp_type = ValueType::SINT32;
@@ -46,6 +54,10 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
         default: break;
       }
       if (inv_op) {
+        const auto cmp_mp = def_inst.operands[1].min_precision != dxbc::MinPrecision::DEFAULT
+                                ? def_inst.operands[1].min_precision
+                                : def_inst.operands[2].min_precision;
+        cmp_type = MinPrecToValueType(cmp_mp, cmp_type);
         const uint8_t dst_lane = static_cast<uint8_t>(
             (def_inst.operands[0].write_mask & 1)   ? 0
             : (def_inst.operands[0].write_mask & 2) ? 1
@@ -57,7 +69,9 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
         const auto rhs =
             ReadOperandLane(def_inst.operands[2], dst_lane, cmp_type,
                             static_cast<uint32_t>(fused), 2, ctx);
-        return WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode) + " " + inv_op + " " + WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode);
+        return FormatComparisonPair(def_inst.operands[1], def_inst.operands[2],
+                                    lhs, rhs, inv_op, cmp_type,
+                                    static_cast<uint8_t>(1u << dst_lane), ctx);
       }
     }
   }

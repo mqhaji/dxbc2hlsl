@@ -30,6 +30,24 @@ void TestInvalidInputs() {
   std::string err;
   dxbc2hlsl::dxbc::Container c;
   CHECK(!dxbc2hlsl::dxbc::ParseContainer(trunc, c, err));
+
+  // Minimal valid DXBC container containing only a DXIL chunk (SM 6.0+)
+  std::array<uint8_t, 44> dxil = {};
+  dxil[0] = 'D';
+  dxil[1] = 'X';
+  dxil[2] = 'B';
+  dxil[3] = 'C';
+  dxil[24] = 44;  // total_size
+  dxil[28] = 1;   // chunk_count
+  dxil[32] = 36;  // chunk_offset
+  dxil[36] = 'D';
+  dxil[37] = 'X';
+  dxil[38] = 'I';
+  dxil[39] = 'L';
+  dxil[40] = 0;  // payload size
+  const auto dxil_res = dxbc2hlsl::Decompile(dxil);
+  CHECK(!dxil_res.ok);
+  CHECK(dxil_res.error.find("Unsupported DXIL (Shader Model 6.0+)") != std::string::npos);
 }
 
 void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef) {

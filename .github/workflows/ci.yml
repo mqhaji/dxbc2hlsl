@@ -172,15 +172,38 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $sha = "${{ github.sha }}".Substring(0, 7)
-          $notes = "Rolling build from ``main`` ($sha). Verified 172/172 EXACT (0 ULP) on WARP in both readable and exact modes."
+          $notes = @'
+          Rolling build from `main` (`__SHA__`). Verified **172/172 EXACT (0 ULP)** on WARP in both `readable` and `exact` modes.
+
+          ### Package Contents (`dxbc2hlsl-win64.zip`)
+          - `dxbc2hlsl.exe` / `dxbc2hlsl.pdb` — standalone CLI (drag-and-drop or command line)
+          - `dxbc2hlsl.dll` / `dxbc2hlsl_dll.pdb` — shared library (C ABI)
+          - `lib/dxbc2hlsl_lib.lib` & `lib/dxbc2hlsl.lib` — static and DLL import libraries
+          - `include/dxbc2hlsl/` — C++ and C headers (`dxbc2hlsl.h`, `dxbc2hlsl_c.h`)
+          - `scripts/install_sendto.ps1` — adds **Send to -> dxbc2hlsl** in Windows Explorer
+
+          ### Quick Start
+          - **Drag & Drop:** Drag one or more `.cso` files or folders onto `dxbc2hlsl.exe` to write `.hlsl` files next to each input (or run `scripts\install_sendto.ps1` for right-click -> *Send to*).
+          - **Single file:** `dxbc2hlsl shader.cso -o shader.hlsl` (omit `-o` to write to stdout)
+          - **Directory batch:** `dxbc2hlsl dump_dir -o out_dir -j 4` (add `-r` for recursive)
+          - **Validate with FXC:** `dxbc2hlsl shader.cso --validate`
+          - **Exact mode:** `dxbc2hlsl shader.cso --mode exact -o shader.hlsl`
+          - **Shader metadata:** `dxbc2hlsl shader.cso --info` (add `--json` for machine-readable output)
+          - **Extract embedded source:** `dxbc2hlsl shader.cso --extract-source`
+
+          ### Supported Shaders
+          - **DXBC Shader Model 4.0–5.1** (D3D10/D3D11/D3D12 legacy bytecode).
+          - **SM 6.0+ DXIL** shaders are out of scope and are skipped automatically when processing mixed dump folders.
+          '@
+          $notes.Replace('__SHA__', $sha) | Set-Content -Path build\release_notes.md -Encoding UTF8
           git tag -f latest ${{ github.sha }}
           git push origin refs/tags/latest --force
           gh release view latest 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release edit latest --title "Latest" --notes $notes --prerelease=false --latest
+            gh release edit latest --title "Latest" --notes-file build\release_notes.md --prerelease=false --latest
             gh release upload latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --clobber
           } else {
-            gh release create latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --title "Latest" --notes $notes --latest
+            gh release create latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --title "Latest" --notes-file build\release_notes.md --latest
           }
 
   linux-build:

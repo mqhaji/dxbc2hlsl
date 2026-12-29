@@ -869,7 +869,7 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       o.operands[1] = make_temp_s1(0, 0);
       o.operands[2] = make_cb(1, 0, 0, 0, 0);
       const auto h = emit_ps({lt, sq, an, o});
-      CHECK(h.find("r0.x = (0.0 < cb0[0].x) ? sqrt(cb0[0].x) : 0.0;") != std::string::npos);
+      CHECK(h.find("r0.x = (cb0[0].x > 0.0) ? sqrt(cb0[0].x) : 0.0;") != std::string::npos);
       CHECK(h.find("asuint") == std::string::npos);
       CHECK(h.find("asfloat") == std::string::npos);
     }
@@ -904,7 +904,12 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       an.operands[1] = make_temp_s1(2, 0);
       an.operands[2] = make_temp_s1(1, 0);
       const auto h = emit_ps({mv0, lt, clob, sq, an});
-      CHECK(h.find("? sqrt(") == std::string::npos);
+      // Must NOT inline the clobbered comparison operand past `r3.x = cb0[2].x;`.
+      CHECK(h.find("cb0[2].x > 0.0") == std::string::npos);
+      CHECK(h.find("0.0 < cb0[2].x") == std::string::npos);
+      CHECK(h.find("r1_u.x = (cb0[0].x > 0.0)") != std::string::npos);
+      CHECK(h.find("r3.x = cb0[2].x;") != std::string::npos);
+      CHECK(h.find("o0.x = (r1_u.x != 0u) ? sqrt(r3.x) : 0.0;") != std::string::npos);
     }
 
     // #4: lerp on dynamically-indexed cbuffer
@@ -1333,7 +1338,7 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       sel.operands[1] = make_temp_s1(0, 1);
       sel.operands[2] = make_temp_s1(0, 0);
       const auto h_d = emit_ps({cmp, dv, sel});
-      CHECK(h_d.find("0.0 < cb0[0].y") != std::string::npos);
+      CHECK(h_d.find("cb0[0].y > 0.0") != std::string::npos);
       CHECK(h_d.find("cb0[0].x / cb0[0].y : 0.0;") != std::string::npos);
 
       // Unconditional discard_nz l(-1) -> discard;
@@ -1644,6 +1649,139 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       const auto hw = emit_ps({cmp, use_b, ei, use_u});
       CHECK(hw.find("= (_w.y ?") == std::string::npos);
       CHECK(hw.find("= _w.y ?") != std::string::npos);
+    }
+
+    // #20: Tier B — float-collapse web promotion (mixed BOOL_AND + ADD),
+    // hybrid BOOL_AND, SELECT_ZERO with ADD & multi-use cmp, fused unsigned iadd.
+    {
+      // Float-collapse web promotion: BOOL_AND(select_one_float) + ADD on same lane
+      dxbc::Instruction c1;
+      c1.opcode = dxbc::Opcode::LT;
+      c1.num_operands = 3;
+      c1.operands[0] = make_temp(0, 1);
+      c1.operands[1] = make_cb(0, 0, 0, 0, 0);
+      c1.operands[2] = make_cb(0, 1, 0, 0, 0);
+      dxbc::Instruction c2 = c1;
+      c2.operands[0] = make_temp(0, 2);
+      c2.operands[1] = make_cb(0, 0, 1, 1, 1);
+      dxbc::Instruction band;
+      band.opcode = dxbc::Opcode::AND;
+      band.num_operands = 3;
+      band.operands[0] = make_temp(0, 4);
+      band.operands[1] = make_temp_s1(0, 0);
+      band.operands[2] = make_temp_s1(0, 1);
+      dxbc::Instruction to_one;
+      to_one.opcode = dxbc::Opcode::AND;
+      to_one.num_operands = 3;
+      to_one.operands[0] = make_temp(1, 1);
+      to_one.operands[1] = make_temp_s1(0, 2);
+      to_one.operands[2] = make_imm(0x3F800000u);
+      dxbc::Instruction acc;
+      acc.opcode = dxbc::Opcode::ADD;
+      acc.num_operands = 3;
+      acc.operands[0] = make_temp(1, 1);
+      acc.operands[1] = make_temp_s1(1, 0);
+      acc.operands[2] = make_cb(0, 2, 0, 0, 0);
+      dxbc::Instruction out_acc;
+      out_acc.opcode = dxbc::Opcode::MOV;
+      out_acc.num_operands = 2;
+      out_acc.operands[0] = make_out(0, 1);
+      out_acc.operands[1] = make_temp_s1(1, 0);
+      const auto h_web = emit_ps({c1, c2, band, to_one, acc, out_acc});
+      CHECK(h_web.find("r1.x = (") != std::string::npos);
+      CHECK(h_web.find("asuint(") == std::string::npos);
+      CHECK(h_web.find("asfloat(") == std::string::npos);
+
+      // Hybrid BOOL_AND: single-use cmp & existing uint mask feeding `if`
+      dxbc::Instruction ld_m;
+      ld_m.opcode = dxbc::Opcode::MOV;
+      ld_m.num_operands = 2;
+      ld_m.operands[0] = make_temp(2, 1);
+      ld_m.operands[1] = make_cb(0, 0, 3, 3, 3);
+      dxbc::Instruction cmp_h;
+      cmp_h.opcode = dxbc::Opcode::LT;
+      cmp_h.num_operands = 3;
+      cmp_h.operands[0] = make_temp(0, 1);
+      cmp_h.operands[1] = make_imm(0u);
+      cmp_h.operands[2] = make_cb(0, 0, 0, 0, 0);
+      dxbc::Instruction and_h;
+      and_h.opcode = dxbc::Opcode::AND;
+      and_h.num_operands = 3;
+      and_h.operands[0] = make_temp(0, 2);
+      and_h.operands[1] = make_temp_s1(0, 0);
+      and_h.operands[2] = make_temp_s1(2, 0);
+      dxbc::Instruction if_h;
+      if_h.opcode = dxbc::Opcode::IF;
+      if_h.test_non_zero = true;
+      if_h.num_operands = 1;
+      if_h.operands[0] = make_temp_s1(0, 1);
+      dxbc::Instruction bo_h;
+      bo_h.opcode = dxbc::Opcode::MOV;
+      bo_h.num_operands = 2;
+      bo_h.operands[0] = make_out(0, 1);
+      bo_h.operands[1] = make_imm(0x3F800000u);
+      dxbc::Instruction ei_h;
+      ei_h.opcode = dxbc::Opcode::END_IF;
+      const auto h_hyb = emit_ps({ld_m, cmp_h, and_h, if_h, bo_h, ei_h});
+      CHECK(h_hyb.find("&& r2_u.x != 0u") != std::string::npos);
+
+      // SELECT_ZERO with ADD
+      dxbc::Instruction cmp_s;
+      cmp_s.opcode = dxbc::Opcode::LT;
+      cmp_s.num_operands = 3;
+      cmp_s.operands[0] = make_temp(0, 1);
+      cmp_s.operands[1] = make_imm(0u);
+      cmp_s.operands[2] = make_cb(0, 0, 0, 0, 0);
+      dxbc::Instruction add_s;
+      add_s.opcode = dxbc::Opcode::ADD;
+      add_s.num_operands = 3;
+      add_s.operands[0] = make_temp(0, 2);
+      add_s.operands[1] = make_cb(0, 0, 1, 1, 1);
+      add_s.operands[2] = make_imm(0xBF800000u);  // -1.0
+      dxbc::Instruction sel_s;
+      sel_s.opcode = dxbc::Opcode::AND;
+      sel_s.num_operands = 3;
+      sel_s.operands[0] = make_out(0, 1);
+      sel_s.operands[1] = make_temp_s1(0, 1);
+      sel_s.operands[2] = make_temp_s1(0, 0);
+      const auto h_sel = emit_ps({cmp_s, add_s, sel_s});
+      CHECK(h_sel.find("cb0[0].x > 0.0") != std::string::npos);
+      CHECK(h_sel.find("? cb0[0].y - 1.0 : 0.0;") != std::string::npos);
+
+      // Fused unsigned iadd inside movc: `- 3u` without asuint(asint(...))
+      dxbc::Instruction u_src;
+      u_src.opcode = dxbc::Opcode::U_SHR;
+      u_src.num_operands = 3;
+      u_src.operands[0] = make_temp(0, 1);
+      u_src.operands[1] = make_cb(0, 0, 0, 0, 0);
+      u_src.operands[2] = make_imm(2u);
+      dxbc::Instruction use_u_src;
+      use_u_src.opcode = dxbc::Opcode::MOV;
+      use_u_src.num_operands = 2;
+      use_u_src.operands[0] = make_out(0, 2);
+      use_u_src.operands[1] = make_temp_s1(0, 0);
+      dxbc::Instruction i_sub;
+      i_sub.opcode = dxbc::Opcode::I_ADD;
+      i_sub.num_operands = 3;
+      i_sub.operands[0] = make_temp(1, 1);
+      i_sub.operands[1] = make_temp_s1(0, 0);
+      i_sub.operands[2] = make_imm(0xFFFFFFFDu);  // -3
+      dxbc::Instruction mc_u;
+      mc_u.opcode = dxbc::Opcode::MOV_C;
+      mc_u.num_operands = 4;
+      mc_u.operands[0] = make_temp(2, 1);
+      mc_u.operands[1] = make_cb(0, 0, 1, 1, 1);
+      mc_u.operands[2] = make_imm(0u);
+      mc_u.operands[3] = make_temp_s1(1, 0);
+      dxbc::Instruction use_mc_u;
+      use_mc_u.opcode = dxbc::Opcode::U_SHR;
+      use_mc_u.num_operands = 3;
+      use_mc_u.operands[0] = make_out(0, 1);
+      use_mc_u.operands[1] = make_temp_s1(2, 0);
+      use_mc_u.operands[2] = make_imm(1u);
+      const auto h_iu = emit_ps({u_src, use_u_src, i_sub, mc_u, use_mc_u});
+      CHECK(h_iu.find("asuint(asint(") == std::string::npos);
+      CHECK(h_iu.find("r0_u.x - 3u") != std::string::npos);
     }
   }
 }

@@ -266,7 +266,12 @@ void PrintUsage() {
 struct InputItem {
   fs::path src;
   fs::path rel_dir;  // preserved under -o when -r is used on a directory
+  bool from_dir = false;
 };
+
+bool IsUnsupportedDxilError(std::string_view err) {
+  return err.starts_with("Unsupported DXIL");
+}
 
 }  // namespace
 
@@ -500,13 +505,13 @@ int main(int argc, char** argv) {
             std::error_code rel_ec;
             fs::path rel = fs::relative(entry.path().parent_path(), inp, rel_ec);
             if (rel_ec || rel == ".") rel.clear();
-            dir_files.push_back({entry.path(), rel});
+            dir_files.push_back({entry.path(), rel, true});
           }
         }
       } else {
         for (const auto& entry : fs::directory_iterator(inp, ec)) {
           if (entry.is_regular_file() && ToLower(entry.path().extension().string()) == ".cso") {
-            dir_files.push_back({entry.path(), {}});
+            dir_files.push_back({entry.path(), {}, true});
           }
         }
       }
@@ -516,7 +521,7 @@ int main(int argc, char** argv) {
                 });
       files.insert(files.end(), dir_files.begin(), dir_files.end());
     } else {
-      files.push_back({inp, {}});
+      files.push_back({inp, {}, false});
     }
   }
   if (files.empty()) {
@@ -527,6 +532,7 @@ int main(int argc, char** argv) {
 
   if (info_mode) {
     size_t fail_count = 0;
+    size_t skipped_dxil = 0;
     size_t emitted = 0;
     std::string combined = json_mode ? "[\n" : "";
     for (const auto& item : files) {
@@ -539,6 +545,10 @@ int main(int argc, char** argv) {
       if (!MatchesStageFilter(bytes, stage_filter)) continue;
       const auto info = dxbc2hlsl::Inspect(bytes);
       if (!info.ok) {
+        if (item.from_dir && IsUnsupportedDxilError(info.error)) {
+          ++skipped_dxil;
+          continue;
+        }
         std::fprintf(stderr, "INSPECT_FAIL %s: %s\n", item.src.string().c_str(),
                      info.error.c_str());
         ++fail_count;
@@ -574,6 +584,11 @@ int main(int argc, char** argv) {
                    output.string().c_str());
       return 1;
     }
+    if (skipped_dxil > 0) {
+      std::fprintf(stderr,
+                   "Skipped %zu DXIL (SM 6.0+) shader(s) (only DXBC SM 4.0-5.1 is supported).\n",
+                   skipped_dxil);
+    }
     return fail_count == 0 ? 0 : 1;
   }
 
@@ -599,6 +614,7 @@ int main(int argc, char** argv) {
 
   std::atomic<size_t> next_idx{0};
   std::atomic<size_t> fail_count{0};
+  std::atomic<size_t> skipped_dxil{0};
   std::atomic<size_t> extracted_count{0};
   std::mutex err_mutex;
   const int thread_count = std::min(jobs, static_cast<int>(files.size()));
@@ -640,6 +656,10 @@ int main(int argc, char** argv) {
 
       const auto result = dxbc2hlsl::Decompile(bytes, options);
       if (!result.ok) {
+        if (item.from_dir && IsUnsupportedDxilError(result.error)) {
+          skipped_dxil.fetch_add(1);
+          continue;
+        }
         std::lock_guard<std::mutex> lock(err_mutex);
         std::fprintf(stderr, "DECOMP_FAIL %s: %s\n", src.string().c_str(),
                      result.error.c_str());
@@ -670,6 +690,12 @@ int main(int argc, char** argv) {
   for (auto& t : threads) t.join();
 
   const size_t fails = fail_count.load();
+  const size_t skipped = skipped_dxil.load();
+  if (skipped > 0) {
+    std::fprintf(stderr,
+                 "Skipped %zu DXIL (SM 6.0+) shader(s) (only DXBC SM 4.0-5.1 is supported).\n",
+                 skipped);
+  }
   if (extract_source) {
     std::fprintf(stderr, "Extracted %zu embedded source file(s).\n",
                  extracted_count.load());

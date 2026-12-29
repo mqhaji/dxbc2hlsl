@@ -103,24 +103,69 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
   out += copies;
 }
 
-bool IsNoOpSelfMov(const dxbc::Instruction& inst, uint32_t inst_idx,
-                   const analysis::PhaseTypeInfo& pt) {
-  if (inst.opcode != dxbc::Opcode::MOV || inst.saturate || inst.precise_mask != 0 || inst.num_operands < 2) {
-    return false;
-  }
-  const auto& dst = inst.operands[0];
-  const auto& src = inst.operands[1];
-  const uint8_t mask = dst.write_mask & 0xFu;
-  if (dst.type != dxbc::OperandType::TEMP || src.type != dxbc::OperandType::TEMP || dst.Reg() != src.Reg() || src.modifier != dxbc::OperandModifier::NONE || dst.min_precision != dxbc::MinPrecision::DEFAULT || src.min_precision != dxbc::MinPrecision::DEFAULT || mask == 0) {
+bool IsUniformImmBitsEmit(const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
+  if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
     return false;
   }
   for (uint8_t c = 0; c < 4; ++c) {
-    if ((mask & (1u << c)) == 0) continue;
-    if (src.SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, 1, c) >= 0 || pt.GetDefBank(inst_idx, 0, c) != pt.GetUseBank(inst_idx, 1, c)) {
+    if ((mask & (1u << c)) != 0 && op.imm32[op.SourceLane(c)] != bits) {
       return false;
     }
   }
   return true;
+}
+
+bool AllActiveUint32Def(const dxbc::Instruction& inst, uint32_t inst_idx,
+                        const analysis::PhaseTypeInfo& pt) {
+  const uint8_t mask = inst.operands[0].write_mask & 0xFu;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    if (pt.GetDefBank(inst_idx, 0, c) != StorageBank::UINT32) return false;
+  }
+  return mask != 0;
+}
+
+bool IsNoOpSelfInst(const dxbc::Instruction& inst, uint32_t inst_idx,
+                    const analysis::PhaseTypeInfo& pt) {
+  using Op = dxbc::Opcode;
+  if (inst.opcode == Op::MOV) {
+    return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
+  }
+  if (inst.num_operands < 3) return false;
+  const uint8_t mask = inst.operands[0].write_mask & 0xFu;
+  if (inst.opcode == Op::AND && AllActiveUint32Def(inst, inst_idx, pt)) {
+    if (IsUniformImmBitsEmit(inst.operands[2], mask, 0xFFFFFFFFu)) {
+      return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
+    }
+    if (IsUniformImmBitsEmit(inst.operands[1], mask, 0xFFFFFFFFu)) {
+      return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
+    }
+    return false;
+  }
+  if ((inst.opcode == Op::OR || inst.opcode == Op::XOR) && AllActiveUint32Def(inst, inst_idx, pt)) {
+    if (IsUniformImmBitsEmit(inst.operands[2], mask, 0u)) {
+      return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
+    }
+    if (IsUniformImmBitsEmit(inst.operands[1], mask, 0u)) {
+      return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
+    }
+    return false;
+  }
+  if (inst.opcode == Op::MOV_C && inst.num_operands >= 4 && inst.operands[1].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[1].modifier == dxbc::OperandModifier::NONE && mask != 0) {
+    bool all_true = true;
+    bool all_false = true;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      const uint32_t bits = inst.operands[1].imm32[inst.operands[1].SourceLane(c)];
+      if (bits == 0u)
+        all_true = false;
+      else
+        all_false = false;
+    }
+    if (all_true) return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
+    if (all_false) return IsNoOpSelfCopy(inst, inst_idx, 3, pt);
+  }
+  return false;
 }
 
 bool TryEmitDebugFunctionComment(const dxbc::Instruction& inst,
@@ -172,6 +217,26 @@ bool TryEmitDebugFunctionComment(const dxbc::Instruction& inst,
 }
 
 }  // namespace
+
+bool IsNoOpSelfCopy(const dxbc::Instruction& inst, uint32_t inst_idx,
+                    uint32_t src_op_idx, const analysis::PhaseTypeInfo& pt) {
+  if (inst.saturate || inst.precise_mask != 0 || inst.num_operands <= src_op_idx) {
+    return false;
+  }
+  const auto& dst = inst.operands[0];
+  const auto& src = inst.operands[src_op_idx];
+  const uint8_t mask = dst.write_mask & 0xFu;
+  if (dst.type != dxbc::OperandType::TEMP || src.type != dxbc::OperandType::TEMP || dst.Reg() != src.Reg() || src.modifier != dxbc::OperandModifier::NONE || dst.min_precision != dxbc::MinPrecision::DEFAULT || src.min_precision != dxbc::MinPrecision::DEFAULT || mask == 0) {
+    return false;
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    if (src.SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, src_op_idx, c) >= 0 || pt.GetDefBank(inst_idx, 0, c) != pt.GetUseBank(inst_idx, src_op_idx, c)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 bool EmitSingleInstAll(const dxbc::Instruction& inst, uint32_t inst_idx,
                        EmitContext& ctx, std::string& error) {
@@ -248,7 +313,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     ctx.skip_end_if.assign(n, 0);
     ctx.skip_inst.assign(n, 0);
     for (size_t k = 0; k < n; ++k) {
-      if (!pt.IsDefSkipped(static_cast<uint32_t>(k)) && IsNoOpSelfMov(phase.insts[k], static_cast<uint32_t>(k), pt)) {
+      if (!pt.IsDefSkipped(static_cast<uint32_t>(k)) && IsNoOpSelfInst(phase.insts[k], static_cast<uint32_t>(k), pt)) {
         ctx.skip_inst[k] = 1;
       }
     }
@@ -306,6 +371,20 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       if (e >= n || outer_end >= n) continue;
       if (ctx.is_else_if_head[e] == 0 && next_live(e + 1) == outer_end) {
         ctx.skip_inst[e] = 1;
+      }
+    }
+    // Omit empty `if (...) {}` blocks (bottom-up so nested empty ifs collapse too).
+    for (size_t outer_if = n; outer_if-- > 0;) {
+      if (phase.insts[outer_if].opcode != dxbc::Opcode::IF) continue;
+      if (ctx.skip_inst[outer_if] != 0 || ctx.is_else_if_head[outer_if] != 0) {
+        continue;
+      }
+      const size_t e = else_for_if[outer_if];
+      const size_t outer_end = match_end[outer_if];
+      if (outer_end >= n) continue;
+      if ((e >= n || ctx.skip_inst[e] != 0) && next_live(outer_if + 1) == outer_end) {
+        ctx.skip_inst[outer_if] = 1;
+        ctx.skip_end_if[outer_end] = 1;
       }
     }
     ctx.loop_header_break.assign(n, -1);

@@ -132,7 +132,7 @@ std::string FormatUint32(uint32_t bits) {
 std::string FormatSint32(uint32_t bits) {
   int32_t v = 0;
   std::memcpy(&v, &bits, sizeof(int32_t));
-  if (v == INT32_MIN) return "(-2147483647 - 1)";
+  if (v == INT32_MIN) return "asint(0x80000000u)";
   char buf[16];
   auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v);
   if (ec == std::errc{}) {
@@ -480,28 +480,32 @@ bool IsSmallNegIntImm(const dxbc::Operand& op, uint8_t mask,
 bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
                                uint32_t dst_slot, uint32_t src_a_idx,
                                uint32_t src_b_idx, uint8_t mask,
-                               EmitContext& ctx, uint32_t src_c_idx) {
+                               EmitContext& ctx, uint32_t src_c_idx,
+                               bool allow_uint_dst_override) {
   if (ctx.mode != Mode::READABLE) return false;
   if (dst_slot >= inst.num_operands) return false;
   const auto& dst = inst.operands[dst_slot];
   if (dst.min_precision != dxbc::MinPrecision::DEFAULT) return false;
 
-  // Destination natural type must be Uint32 on all active lanes.
-  if (dst.type == dxbc::OperandType::TEMP) {
-    for (uint8_t c = 0; c < 4; ++c) {
-      if ((mask & (1u << c)) == 0) continue;
-      if (ctx.PhaseTypes().GetDefBank(inst_idx, dst_slot, c) != StorageBank::UINT32) {
-        return false;
+  // Destination natural type must be Uint32 on all active lanes unless the
+  // caller is fusing directly into a Uint32 consumer.
+  if (!allow_uint_dst_override) {
+    if (dst.type == dxbc::OperandType::TEMP) {
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) == 0) continue;
+        if (ctx.PhaseTypes().GetDefBank(inst_idx, dst_slot, c) != StorageBank::UINT32) {
+          return false;
+        }
       }
+    } else if (dst.type == dxbc::OperandType::OUTPUT) {
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) == 0) continue;
+        const auto* f = ctx.sigs.FindOutput(dst.Reg(), c);
+        if (!f || f->type != ValueType::UINT32) return false;
+      }
+    } else {
+      return false;
     }
-  } else if (dst.type == dxbc::OperandType::OUTPUT) {
-    for (uint8_t c = 0; c < 4; ++c) {
-      if ((mask & (1u << c)) == 0) continue;
-      const auto* f = ctx.sigs.FindOutput(dst.Reg(), c);
-      if (!f || f->type != ValueType::UINT32) return false;
-    }
-  } else {
-    return false;
   }
 
   // Require >=1 Uint32 operand and NO Sint32 (or negative immediate) operand,
@@ -528,6 +532,79 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
   return saw_uint;
 }
 
+namespace {
+
+bool SameOperandBaseForCmp(const dxbc::Operand& a, const dxbc::Operand& b,
+                           uint8_t mask,
+                           const std::vector<dxbc::Operand>& rel_ops) {
+  if (a.type != b.type || a.index_dims != b.index_dims || a.non_uniform != b.non_uniform || a.min_precision != b.min_precision) {
+    return false;
+  }
+  if (a.type == dxbc::OperandType::IMMEDIATE32 || a.type == dxbc::OperandType::Null || a.type == dxbc::OperandType::IMMEDIATE_CONSTANT_BUFFER) {
+    return false;
+  }
+  for (uint8_t d = 0; d < a.index_dims && d < 3; ++d) {
+    const auto& ia = a.indices[d];
+    const auto& ib = b.indices[d];
+    if (ia.rep != ib.rep || ia.imm != ib.imm) return false;
+    if (ia.rep == dxbc::IndexRep::RELATIVE || ia.rep == dxbc::IndexRep::IMM32_PLUS_RELATIVE) {
+      if (ia.rel_operand_idx < 0 || ib.rel_operand_idx < 0 || static_cast<size_t>(ia.rel_operand_idx) >= rel_ops.size() || static_cast<size_t>(ib.rel_operand_idx) >= rel_ops.size()) {
+        return false;
+      }
+      const auto& ra = rel_ops[ia.rel_operand_idx];
+      const auto& rb = rel_ops[ib.rel_operand_idx];
+      if (ra.type != dxbc::OperandType::TEMP || rb.type != dxbc::OperandType::TEMP || ra.Reg() != rb.Reg() || ra.SourceLane(0) != rb.SourceLane(0)) {
+        return false;
+      }
+    }
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0 && a.SourceLane(c) != b.SourceLane(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const char* FlipCompareOp(const char* op_str) {
+  if (op_str[0] == '<' && op_str[1] == '\0') return ">";
+  if (op_str[0] == '>' && op_str[1] == '\0') return "<";
+  if (op_str[0] == '<' && op_str[1] == '=') return ">=";
+  if (op_str[0] == '>' && op_str[1] == '=') return "<=";
+  return op_str;
+}
+
+}  // namespace
+
+std::string FormatComparisonPair(const dxbc::Operand& op_a,
+                                 const dxbc::Operand& op_b,
+                                 const TypedExpr& lhs, const TypedExpr& rhs,
+                                 const char* op_str, ValueType cmp_type,
+                                 uint8_t mask, const EmitContext& ctx) {
+  const TypedExpr* a_ptr = &lhs;
+  const TypedExpr* b_ptr = &rhs;
+  std::string_view op(op_str);
+  if (ctx.mode == Mode::READABLE) {
+    // IEEE-754 exact sign tests: x >= -x <=> x >= 0.0, x < -x <=> x < 0.0, etc.
+    if (cmp_type == ValueType::FLOAT32 && (op == ">=" || op == "<") && SameOperandBaseForCmp(op_a, op_b, mask, ctx.shader.relative_operands)) {
+      if (op_a.modifier == dxbc::OperandModifier::NONE && op_b.modifier == dxbc::OperandModifier::NEG) {
+        return StripTopLevelNegParens(WrapForPrec(lhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " 0.0";
+      }
+      if (op_a.modifier == dxbc::OperandModifier::NEG && op_b.modifier == dxbc::OperandModifier::NONE) {
+        const char* flipped = (op == ">=") ? "<=" : ">";
+        return StripTopLevelNegParens(WrapForPrec(rhs, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + flipped + " 0.0";
+      }
+    }
+    // IEEE-754 exact Yoda flip: imm op expr -> expr flipped_op imm.
+    if (op_a.type == dxbc::OperandType::IMMEDIATE32 && op_b.type != dxbc::OperandType::IMMEDIATE32) {
+      op_str = FlipCompareOp(op_str);
+      a_ptr = &rhs;
+      b_ptr = &lhs;
+    }
+  }
+  return StripTopLevelNegParens(WrapForPrec(*a_ptr, ExprPrec::ADD_SUB, ctx.mode), ctx.mode) + " " + op_str + " " + StripTopLevelNegParens(WrapForPrec(*b_ptr, ExprPrec::ADD_SUB, ctx.mode), ctx.mode);
+}
+
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
                  bool safe_float_bits) {
   if (expr.type == target || target == ValueType::UNKNOWN) {
@@ -541,7 +618,8 @@ TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
     out.is_immediate = true;
     std::memcpy(out.imm_bits, expr.imm_bits, sizeof(out.imm_bits));
     out.code = FormatImmediateVec(expr.imm_bits, expr.lanes, target, ctx);
-    out.is_atomic = (out.code.empty() || out.code[0] != '-');
+    const bool is_min16_cast = (out.code.starts_with("(min16"));
+    out.is_atomic = (!is_min16_cast && (out.code.empty() || out.code[0] != '-'));
     if (!out.is_atomic) out.prec = ExprPrec::UNARY;
     return out;
   }
@@ -580,24 +658,34 @@ TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
     return t == ValueType::MIN16_FLOAT || t == ValueType::MIN16_INT || t == ValueType::MIN16_UINT;
   };
   if (is_min16(expr.type) || is_min16(target)) {
+    auto emit_cast = [&](const TypedExpr& e, ValueType dst_t) -> std::string {
+      if (ctx.mode == Mode::READABLE) {
+        return "(" + VectorTypeName(dst_t, e.lanes) + ")" + WrapForPrec(e, ExprPrec::UNARY, ctx.mode);
+      }
+      return "((" + VectorTypeName(dst_t, e.lanes) + ")" + WrapParens(e) + ")";
+    };
     if ((expr.type == ValueType::MIN16_FLOAT && target == ValueType::FLOAT32) || (expr.type == ValueType::FLOAT32 && target == ValueType::MIN16_FLOAT) || (expr.type == ValueType::MIN16_INT && target == ValueType::SINT32) || (expr.type == ValueType::SINT32 && target == ValueType::MIN16_INT) || (expr.type == ValueType::MIN16_UINT && target == ValueType::UINT32) || (expr.type == ValueType::UINT32 && target == ValueType::MIN16_UINT) || (expr.type == ValueType::MIN16_INT && target == ValueType::MIN16_UINT) || (expr.type == ValueType::MIN16_UINT && target == ValueType::MIN16_INT)) {
-      out.code = "((" + VectorTypeName(target, expr.lanes) + ")" + WrapParens(expr) + ")";
+      out.code = emit_cast(expr, target);
       out.is_atomic = false;
+      if (ctx.mode == Mode::READABLE) out.prec = ExprPrec::UNARY;
       return out;
     }
     TypedExpr wide = expr;
     if (expr.type == ValueType::MIN16_FLOAT) {
       wide.type = ValueType::FLOAT32;
-      wide.code = "(" + VectorTypeName(ValueType::FLOAT32, expr.lanes) + ")" + WrapParens(expr);
+      wide.code = "(" + VectorTypeName(ValueType::FLOAT32, expr.lanes) + ")" + WrapForPrec(expr, ExprPrec::UNARY, ctx.mode);
       wide.is_atomic = false;
+      wide.prec = ExprPrec::UNARY;
     } else if (expr.type == ValueType::MIN16_INT) {
       wide.type = ValueType::SINT32;
-      wide.code = "(" + VectorTypeName(ValueType::SINT32, expr.lanes) + ")" + WrapParens(expr);
+      wide.code = "(" + VectorTypeName(ValueType::SINT32, expr.lanes) + ")" + WrapForPrec(expr, ExprPrec::UNARY, ctx.mode);
       wide.is_atomic = false;
+      wide.prec = ExprPrec::UNARY;
     } else if (expr.type == ValueType::MIN16_UINT) {
       wide.type = ValueType::UINT32;
-      wide.code = "(" + VectorTypeName(ValueType::UINT32, expr.lanes) + ")" + WrapParens(expr);
+      wide.code = "(" + VectorTypeName(ValueType::UINT32, expr.lanes) + ")" + WrapForPrec(expr, ExprPrec::UNARY, ctx.mode);
       wide.is_atomic = false;
+      wide.prec = ExprPrec::UNARY;
     }
     const ValueType wide_target =
         target == ValueType::MIN16_FLOAT  ? ValueType::FLOAT32
@@ -606,9 +694,10 @@ TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,
                                           : target;
     TypedExpr bits = Coerce(wide, wide_target, ctx, safe_float_bits);
     if (is_min16(target)) {
-      bits.code = "((" + VectorTypeName(target, expr.lanes) + ")" + WrapParens(bits) + ")";
+      bits.code = emit_cast(bits, target);
       bits.type = target;
       bits.is_atomic = false;
+      if (ctx.mode == Mode::READABLE) bits.prec = ExprPrec::UNARY;
     }
     return bits;
   }

@@ -78,6 +78,83 @@ std::string FormatDwordIndex(const TypedExpr& byte_off, uint32_t lane_off,
   return "(" + base + ") + " + std::to_string(lane_off) + "u";
 }
 
+// Bit-exact simplification for dword index operands when byte_off is a fused
+// `x << 2u` where the top 2 bits of `x` are provably zero:
+//   - `((a >> k) << 2u) >> 2` == `a >> k` (for k >= 2, unsigned shift)
+//   - `((a & m) << 2u) >> 2`  == `a & m`  (for m <= 0x3FFFFFFFu)
+bool TryFormatProvablyDwordIndex(const dxbc::Operand& byte_off_op,
+                                 uint32_t inst_idx, uint32_t op_idx,
+                                 uint8_t addr_lane, uint32_t lane_off,
+                                 EmitContext& ctx, std::string& out) {
+  if (ctx.mode != Mode::READABLE || byte_off_op.type != dxbc::OperandType::TEMP || byte_off_op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  const auto& pt = ctx.PhaseTypes();
+  const auto& insts = ctx.shader.phases[ctx.phase_idx].insts;
+  const uint8_t sl = byte_off_op.SourceLane(addr_lane);
+  const int32_t shl_idx = pt.GetFusedDefInst(inst_idx, op_idx, sl);
+  if (shl_idx < 0) return false;
+  const auto& shl_i = insts[shl_idx];
+  if (shl_i.opcode != dxbc::Opcode::I_SHL || shl_i.num_operands < 3) return false;
+  if (shl_i.operands[2].type != dxbc::OperandType::IMMEDIATE32 || shl_i.operands[2].modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  const uint8_t shl_lane = shl_i.operands[0].write_mask & 1   ? 0
+                           : shl_i.operands[0].write_mask & 2 ? 1
+                           : shl_i.operands[0].write_mask & 4 ? 2
+                                                              : 3;
+  if ((shl_i.operands[2].imm32[shl_i.operands[2].SourceLane(shl_lane)] & 31u) != 2u) {
+    return false;
+  }
+  const auto& x_op = shl_i.operands[1];
+  if (x_op.type != dxbc::OperandType::TEMP || x_op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  const int32_t inner_idx = pt.GetFusedDefInst(static_cast<uint32_t>(shl_idx), 1, x_op.SourceLane(shl_lane));
+  if (inner_idx < 0) return false;
+  const auto& inner_i = insts[inner_idx];
+  bool safe = false;
+  if (inner_i.opcode == dxbc::Opcode::U_SHR && inner_i.num_operands >= 3 && inner_i.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inner_i.operands[2].modifier == dxbc::OperandModifier::NONE) {
+    const uint8_t il = inner_i.operands[0].write_mask & 1   ? 0
+                       : inner_i.operands[0].write_mask & 2 ? 1
+                       : inner_i.operands[0].write_mask & 4 ? 2
+                                                            : 3;
+    const uint32_t k = inner_i.operands[2].imm32[inner_i.operands[2].SourceLane(il)] & 31u;
+    safe = (k >= 2u);
+  } else if (inner_i.opcode == dxbc::Opcode::AND && inner_i.num_operands >= 3) {
+    const uint8_t il = inner_i.operands[0].write_mask & 1   ? 0
+                       : inner_i.operands[0].write_mask & 2 ? 1
+                       : inner_i.operands[0].write_mask & 4 ? 2
+                                                            : 3;
+    for (int s = 1; s <= 2; ++s) {
+      if (inner_i.operands[s].type == dxbc::OperandType::IMMEDIATE32 && inner_i.operands[s].modifier == dxbc::OperandModifier::NONE && inner_i.operands[s].imm32[inner_i.operands[s].SourceLane(il)] <= 0x3FFFFFFFu) {
+        safe = true;
+        break;
+      }
+    }
+  }
+  if (!safe) return false;
+  const auto inner_expr = FormatFusedExpr(static_cast<uint32_t>(inner_idx), ctx, x_op.SourceLane(shl_lane), ValueType::UINT32);
+  const std::string base = StripOuterBalancedParens(inner_expr.code, ctx.mode);
+  if (lane_off == 0u) {
+    out = base;
+  } else {
+    out = "(" + base + ") + " + std::to_string(lane_off) + "u";
+  }
+  return true;
+}
+
+std::string FormatDwordIndexForOp(const dxbc::Operand& byte_off_op,
+                                  const TypedExpr& byte_off, uint32_t inst_idx,
+                                  uint32_t op_idx, uint8_t addr_lane,
+                                  uint32_t lane_off, EmitContext& ctx) {
+  std::string simplified;
+  if (TryFormatProvablyDwordIndex(byte_off_op, inst_idx, op_idx, addr_lane, lane_off, ctx, simplified)) {
+    return simplified;
+  }
+  return FormatDwordIndex(byte_off, lane_off, ctx.mode);
+}
+
 std::string LoadSuffix(uint8_t count) {
   return count <= 1 ? "" : std::to_string(count);
 }
@@ -169,7 +246,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dst_op,
           ReadOperandLane(addr_op, 0, ValueType::UINT32, inst_idx, addr_op_idx, ctx);
       const auto off =
           ReadOperandLane(addr_op, 1, ValueType::UINT32, inst_idx, addr_op_idx, ctx);
-      return name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "]";
+      return name + "[" + idx.code + "].d[" + FormatDwordIndexForOp(addr_op, off, inst_idx, addr_op_idx, 1, 0, ctx) + "]";
     }
     if (g->mode == analysis::TgsmMode::RAW_MIXED_STRUCT) {
       uint32_t byte_off = 0;
@@ -183,7 +260,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dst_op,
     }
     const auto addr =
         ReadOperandLane(addr_op, 0, ValueType::UINT32, inst_idx, addr_op_idx, ctx);
-    return name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "]";
+    return name + "[" + FormatDwordIndexForOp(addr_op, addr, inst_idx, addr_op_idx, 0, 0, ctx) + "]";
   }
 
   if (const auto* uav = ctx.layout.FindUav(dst_op.Reg())) {
@@ -203,7 +280,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dst_op,
       }
       const auto off =
           ReadOperandLane(addr_op, 1, ValueType::UINT32, inst_idx, addr_op_idx, ctx);
-      return name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "]";
+      return name + "[" + idx.code + "].d[" + FormatDwordIndexForOp(addr_op, off, inst_idx, addr_op_idx, 1, 0, ctx) + "]";
     }
     out_is_signed_target = (uav->has_signed_atomic || uav->return_type == dxbc::ReturnType::SINT);
     return name + "[" + UavCoordExpr(addr_op, inst_idx, addr_op_idx, uav, ctx) + "]";
@@ -362,7 +439,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           first = false;
           const uint32_t lane_off = res_op.SourceLane(c);
           std::string e =
-              name + "[" + FormatDwordIndex(addr, lane_off, ctx.mode) + "]";
+              name + "[" + FormatDwordIndexForOp(addr_op, addr, inst_idx, addr_idx, 0, lane_off, ctx) + "]";
           expr += is_signed_arr ? ("asuint(" + e + ")") : e;
         }
         if (count > 1) expr.push_back(')');
@@ -460,7 +537,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         const bool is_signed_arr =
             (g && g->mode == analysis::TgsmMode::RAW_SINT_ARRAY);
         if (count == 1) {
-          ctx.Line(name + "[" + FormatDwordIndex(addr, 0, ctx.mode) + "] = " + (is_signed_arr ? ("asint(" + val.code + ")") : val.code) + ";");
+          ctx.Line(name + "[" + FormatDwordIndexForOp(addr_op, addr, inst_idx, 1, 0, 0, ctx) + "] = " + (is_signed_arr ? ("asint(" + val.code + ")") : val.code) + ";");
         } else {
           const bool simple_val =
               IsSimpleUintStoreValue(val_op, mask, inst_idx, 2, ctx);
@@ -483,7 +560,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             ctx.Line(vt + " _rv = " + val.code + ";");
           }
           if (!simple_addr) {
-            ctx.Line("uint _ra = " + FormatDwordIndex(addr, 0, ctx.mode) + ";");
+            ctx.Line("uint _ra = " + FormatDwordIndexForOp(addr_op, addr, inst_idx, 1, 0, 0, ctx) + ";");
           }
           for (uint8_t i = 0; i < count; ++i) {
             const std::string rhs =
@@ -541,7 +618,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             if (!first) expr += ", ";
             first = false;
             const uint32_t lane_off = res_op.SourceLane(c);
-            expr += "_ls.d[" + FormatDwordIndex(off, lane_off, ctx.mode) + "]";
+            expr += "_ls.d[" + FormatDwordIndexForOp(off_op, off, inst_idx, off_op_i, 0, lane_off, ctx) + "]";
           }
           if (count > 1) expr.push_back(')');
           WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
@@ -581,7 +658,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (!first) expr += ", ";
         first = false;
         const uint32_t lane_off = res_op.SourceLane(c);
-        expr += name + "[" + idx.code + "].d[" + FormatDwordIndex(off, lane_off, ctx.mode) + "]";
+        expr += name + "[" + idx.code + "].d[" + FormatDwordIndexForOp(off_op, off, inst_idx, off_op_i, 0, lane_off, ctx) + "]";
       }
       if (count > 1) expr.push_back(')');
       WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
@@ -647,7 +724,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         return true;
       }
       if (count == 1) {
-        ctx.Line(name + "[" + idx.code + "].d[" + FormatDwordIndex(off, 0, ctx.mode) + "] = " + val.code + ";");
+        ctx.Line(name + "[" + idx.code + "].d[" + FormatDwordIndexForOp(off_op, off, inst_idx, 2, 0, 0, ctx) + "] = " + val.code + ";");
       } else {
         const bool simple_val =
             IsSimpleUintStoreValue(val_op, mask, inst_idx, 3, ctx);
@@ -674,7 +751,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           ctx.Line("uint _si = " + idx.code + ";");
         }
         if (!simple_off) {
-          ctx.Line("uint _so = " + FormatDwordIndex(off, 0, ctx.mode) + ";");
+          ctx.Line("uint _so = " + FormatDwordIndexForOp(off_op, off, inst_idx, 2, 0, 0, ctx) + ";");
         }
         const std::string idx_expr = simple_idx ? idx.code : "_si";
         for (uint8_t i = 0; i < count; ++i) {

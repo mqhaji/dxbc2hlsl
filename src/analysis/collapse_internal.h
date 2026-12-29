@@ -46,11 +46,18 @@ struct CollapseCtx {
   const std::vector<StorageBank>& def_banks;
   const UseLookup& ul;
   const std::vector<uint8_t>& feeds_precise;
+  const std::vector<uint8_t>& def_bool_only_uses;
+  const std::vector<uint8_t>& def_float_only_uses;
   PhaseTypeInfo& info;
   std::vector<uint8_t>& claimed;
 
   void Commit(uint32_t sink_idx, CollapsedOp cop) const;
 };
+
+bool IsDefBoolOnly(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t lane);
+bool IsDefFloatOnly(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t lane);
+bool IsMaskAllCmpDefs(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
+                      uint8_t mask);
 
 bool IsDefaultPrec(const dxbc::Instruction& inst);
 bool IsImmScalarBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits);

@@ -116,6 +116,13 @@ void TestReadableModeNamedCBufferAndFolding() {
   ifn.operands[0] = make_temp(0, 0, true, 1);
   phase.insts.push_back(ifn);
 
+  dxbc::Instruction body_op;
+  body_op.opcode = dxbc::Opcode::MOV;
+  body_op.num_operands = 2;
+  body_op.operands[0] = make_temp(2, 1);
+  body_op.operands[1] = make_cb(1, 0);
+  phase.insts.push_back(body_op);
+
   dxbc::Instruction ei;
   ei.opcode = dxbc::Opcode::END_IF;
   phase.insts.push_back(ei);
@@ -1866,5 +1873,343 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
     const std::string h_part = run_ps({if_i, mv_cond, ei, out_part});
     CHECK(h_part.find("float4 o0 = 0;\n") != std::string::npos);
     CHECK(h_part.find("float4 r1 = 0;\n") != std::string::npos);
+  }
+
+  // Tier A + B readability regressions
+  {
+    CHECK(emit::FormatSint32(0x80000000u) == "asint(0x80000000u)");
+
+    auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false, uint8_t lane = 0) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::TEMP;
+      op.num_components = 4;
+      op.index_dims = 1;
+      op.indices[0].imm = reg;
+      if (is_src) {
+        op.sel_mode = dxbc::OperandSelectionMode::SELECT1;
+        op.swizzle[0] = op.swizzle[1] = op.swizzle[2] = op.swizzle[3] = lane;
+      } else {
+        op.sel_mode = dxbc::OperandSelectionMode::MASK;
+        op.write_mask = mask;
+      }
+      return op;
+    };
+    auto make_imm = [](uint32_t v) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::IMMEDIATE32;
+      op.num_components = 4;
+      op.sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      op.imm32[0] = op.imm32[1] = op.imm32[2] = op.imm32[3] = v;
+      return op;
+    };
+    auto make_cb = [](uint32_t slot, uint32_t row, uint8_t l0, uint8_t l1, uint8_t l2, uint8_t l3) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::CONSTANT_BUFFER;
+      op.num_components = 4;
+      op.sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      op.swizzle[0] = l0;
+      op.swizzle[1] = l1;
+      op.swizzle[2] = l2;
+      op.swizzle[3] = l3;
+      op.index_dims = 2;
+      op.indices[0].imm = slot;
+      op.indices[1].imm = row;
+      return op;
+    };
+    auto make_temp_swiz = [](uint32_t reg, uint8_t l0, uint8_t l1, uint8_t l2, uint8_t l3) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::TEMP;
+      op.num_components = 4;
+      op.sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      op.swizzle[0] = l0;
+      op.swizzle[1] = l1;
+      op.swizzle[2] = l2;
+      op.swizzle[3] = l3;
+      op.index_dims = 1;
+      op.indices[0].imm = reg;
+      return op;
+    };
+    auto make_out_m = [](uint32_t reg, uint8_t mask) {
+      dxbc::Operand op;
+      op.type = dxbc::OperandType::OUTPUT;
+      op.num_components = 4;
+      op.sel_mode = dxbc::OperandSelectionMode::MASK;
+      op.write_mask = mask;
+      op.index_dims = 1;
+      op.indices[0].imm = reg;
+      return op;
+    };
+    auto run_ps = [&](std::vector<dxbc::Instruction> insts,
+                      const std::vector<dxbc::Declaration>& extra_decls = {}) {
+      dxbc::DecodedShader ps;
+      ps.stage = dxbc::ShaderStage::PIXEL;
+      ps.major = 5;
+      ps.minor = 0;
+      ps.temp_count = 4;
+      dxbc::Phase ph;
+      ph.temp_count = 4;
+      dxbc::Declaration dcb;
+      dcb.opcode = dxbc::Opcode::DCL_CONSTANT_BUFFER;
+      dcb.cb_vec4_size = 4;
+      dcb.num_operands = 1;
+      dcb.operands[0] = make_cb(0, 4, 0, 1, 2, 3);
+      ph.decls.push_back(dcb);
+      for (const auto& d : extra_decls) ph.decls.push_back(d);
+      dxbc::Declaration dout;
+      dout.opcode = dxbc::Opcode::DCL_OUTPUT;
+      dout.num_operands = 1;
+      dout.operands[0] = make_out_m(0, 0xFu);
+      ph.decls.push_back(dout);
+      ph.insts = std::move(insts);
+      ps.phases.push_back(std::move(ph));
+      dxbc::ReflectionInfo rdef;
+      const auto layout = analysis::BuildShaderLayout(ps, rdef);
+      analysis::SignatureLayout sigs;
+      analysis::SigField o0;
+      o0.reg = 0;
+      o0.mask = 0xFu;
+      o0.first_lane = 0;
+      o0.lane_count = 4;
+      o0.type = analysis::ValueType::FLOAT32;
+      o0.field_name = "o0";
+      o0.semantic = "SV_Target0";
+      sigs.outputs.push_back(o0);
+      const auto types = analysis::AnalyzeTypes(ps, layout, sigs, Mode::READABLE);
+      dxbc::IfceInfo ifce;
+      dxbc::DebugInfo dbg;
+      Options opts;
+      opts.mode = Mode::READABLE;
+      std::string hlsl, err;
+      CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+      return hlsl;
+    };
+
+    // Commutative compound assignment: add r0.xyz, -cb0[0].xyz, r0.xyz -> r0.xyz -= cb0[0].xyz;
+    {
+      dxbc::Instruction mv0;
+      mv0.opcode = dxbc::Opcode::MOV;
+      mv0.num_operands = 2;
+      mv0.operands[0] = make_temp(0, 0x7u);
+      mv0.operands[1] = make_cb(0, 1, 0, 1, 2, 3);
+      dxbc::Instruction use_mv0;
+      use_mv0.opcode = dxbc::Opcode::MOV;
+      use_mv0.num_operands = 2;
+      use_mv0.operands[0] = make_out_m(0, 0x8u);
+      use_mv0.operands[1] = make_temp(0, 0, true, 0);
+      dxbc::Instruction add_neg;
+      add_neg.opcode = dxbc::Opcode::ADD;
+      add_neg.num_operands = 3;
+      add_neg.operands[0] = make_temp(0, 0x7u);
+      add_neg.operands[1] = make_cb(0, 0, 0, 1, 2, 3);
+      add_neg.operands[1].modifier = dxbc::OperandModifier::NEG;
+      add_neg.operands[2] = make_temp_swiz(0, 0, 1, 2, 3);
+      dxbc::Instruction mul_c;
+      mul_c.opcode = dxbc::Opcode::MUL;
+      mul_c.num_operands = 3;
+      mul_c.operands[0] = make_temp(0, 0x7u);
+      mul_c.operands[1] = make_cb(0, 2, 0, 0, 0, 0);
+      mul_c.operands[2] = make_temp_swiz(0, 0, 1, 2, 3);
+      dxbc::Instruction out_i;
+      out_i.opcode = dxbc::Opcode::MOV;
+      out_i.num_operands = 2;
+      out_i.operands[0] = make_out_m(0, 0x7u);
+      out_i.operands[1] = make_temp_swiz(0, 0, 1, 2, 3);
+      const auto h = run_ps({mv0, use_mv0, add_neg, mul_c, out_i});
+      CHECK(h.find("r0.xyz -= cb0[0].xyz;") != std::string::npos);
+      CHECK(h.find("r0.xyz *= cb0[2].x;") != std::string::npos);
+    }
+
+    // Integer imul low-only *= and udiv quotient-only /=
+    {
+      dxbc::Instruction ld;
+      ld.opcode = dxbc::Opcode::U_SHR;
+      ld.num_operands = 3;
+      ld.operands[0] = make_temp(0, 1);
+      ld.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      ld.operands[2] = make_imm(1u);
+      dxbc::Instruction use_ld;
+      use_ld.opcode = dxbc::Opcode::MOV;
+      use_ld.num_operands = 2;
+      use_ld.operands[0] = make_out_m(0, 2);
+      use_ld.operands[1] = make_temp(0, 0, true, 0);
+      dxbc::Operand null_op;
+      null_op.type = dxbc::OperandType::Null;
+      dxbc::Instruction im;
+      im.opcode = dxbc::Opcode::I_MUL;
+      im.num_operands = 4;
+      im.operands[0] = null_op;
+      im.operands[1] = make_temp(0, 1);
+      im.operands[2] = make_imm(3u);
+      im.operands[3] = make_temp(0, 0, true, 0);
+      dxbc::Instruction ud;
+      ud.opcode = dxbc::Opcode::U_DIV;
+      ud.num_operands = 4;
+      ud.operands[0] = make_temp(0, 1);
+      ud.operands[1] = null_op;
+      ud.operands[2] = make_temp(0, 0, true, 0);
+      ud.operands[3] = make_imm(5u);
+      dxbc::Instruction out_i;
+      out_i.opcode = dxbc::Opcode::MOV;
+      out_i.num_operands = 2;
+      out_i.operands[0] = make_out_m(0, 1);
+      out_i.operands[1] = make_temp(0, 0, true, 0);
+      const auto h = run_ps({ld, use_ld, im, ud, out_i});
+      CHECK(h.find("r0_u.x *= 3u;") != std::string::npos);
+      CHECK(h.find("r0_u.x /= 5u;") != std::string::npos);
+    }
+
+    // Float !(a != b) -> a == b, float !(a < b) kept as !(...) for NaN safety,
+    // Yoda flip, and float sign-test x >= -x -> x >= 0.0.
+    {
+      dxbc::Instruction ne;
+      ne.opcode = dxbc::Opcode::NE;
+      ne.num_operands = 3;
+      ne.operands[0] = make_temp(0, 1);
+      ne.operands[1] = make_imm(0u);
+      ne.operands[2] = make_cb(0, 0, 0, 0, 0, 0);
+      dxbc::Instruction if_ne;
+      if_ne.opcode = dxbc::Opcode::IF;
+      if_ne.test_non_zero = false;
+      if_ne.num_operands = 1;
+      if_ne.operands[0] = make_temp(0, 0, true, 0);
+      dxbc::Instruction body1;
+      body1.opcode = dxbc::Opcode::MOV;
+      body1.num_operands = 2;
+      body1.operands[0] = make_out_m(0, 1);
+      body1.operands[1] = make_imm(0x3F800000u);
+      dxbc::Instruction ei1;
+      ei1.opcode = dxbc::Opcode::END_IF;
+
+      dxbc::Instruction ge_neg;
+      ge_neg.opcode = dxbc::Opcode::GE;
+      ge_neg.num_operands = 3;
+      ge_neg.operands[0] = make_temp(0, 2);
+      ge_neg.operands[1] = make_cb(0, 0, 1, 1, 1, 1);
+      ge_neg.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+      ge_neg.operands[2].modifier = dxbc::OperandModifier::NEG;
+      dxbc::Instruction if_ge;
+      if_ge.opcode = dxbc::Opcode::IF;
+      if_ge.test_non_zero = true;
+      if_ge.num_operands = 1;
+      if_ge.operands[0] = make_temp(0, 0, true, 1);
+      dxbc::Instruction body2 = body1;
+      body2.operands[0] = make_out_m(0, 2);
+      dxbc::Instruction ei2 = ei1;
+
+      // Empty if (...) {} must be omitted completely.
+      dxbc::Instruction empty_lt;
+      empty_lt.opcode = dxbc::Opcode::LT;
+      empty_lt.num_operands = 3;
+      empty_lt.operands[0] = make_temp(1, 1);
+      empty_lt.operands[1] = make_cb(0, 0, 2, 2, 2, 2);
+      empty_lt.operands[2] = make_imm(0u);
+      dxbc::Instruction empty_if;
+      empty_if.opcode = dxbc::Opcode::IF;
+      empty_if.test_non_zero = true;
+      empty_if.num_operands = 1;
+      empty_if.operands[0] = make_temp(1, 0, true, 0);
+      dxbc::Instruction noop_xor;
+      noop_xor.opcode = dxbc::Opcode::XOR;
+      noop_xor.num_operands = 3;
+      noop_xor.operands[0] = make_temp(2, 1);
+      noop_xor.operands[1] = make_temp(2, 0, true, 0);
+      noop_xor.operands[2] = make_imm(0u);
+      dxbc::Instruction empty_ei = ei1;
+
+      // Constant-condition movc -> direct branch
+      dxbc::Instruction mc;
+      mc.opcode = dxbc::Opcode::MOV_C;
+      mc.num_operands = 4;
+      mc.operands[0] = make_out_m(0, 4);
+      mc.operands[1] = make_imm(0xFFFFFFFFu);
+      mc.operands[2] = make_cb(0, 1, 0, 0, 0, 0);
+      mc.operands[3] = make_imm(0u);
+
+      const auto h = run_ps({ne, if_ne, body1, ei1, ge_neg, if_ge, body2, ei2,
+                             empty_lt, empty_if, noop_xor, empty_ei, mc});
+      CHECK(h.find("if (cb0[0].x == 0.0)") != std::string::npos);
+      CHECK(h.find("if (cb0[0].y >= 0.0)") != std::string::npos);
+      CHECK(h.find("cb0[0].z < 0.0") == std::string::npos);
+      CHECK(h.find("^ 0u") == std::string::npos);
+      CHECK(h.find("true ?") == std::string::npos);
+      CHECK(h.find("o0.z = cb0[1].x;") != std::string::npos);
+    }
+
+    // Fused * inside comparison without redundant parens & RES_INFO 2D omits _ri2
+    {
+      dxbc::Declaration tex;
+      tex.opcode = dxbc::Opcode::DCL_RESOURCE;
+      tex.resource_dim = dxbc::ResourceDim::TEXTURE2_D;
+      tex.return_type[0] = tex.return_type[1] = tex.return_type[2] = tex.return_type[3] = dxbc::ReturnType::FLOAT;
+      dxbc::Operand t0;
+      t0.type = dxbc::OperandType::RESOURCE;
+      t0.num_components = 4;
+      t0.sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      t0.swizzle[0] = 0;
+      t0.swizzle[1] = 1;
+      t0.swizzle[2] = 2;
+      t0.swizzle[3] = 3;
+      t0.index_dims = 1;
+      t0.indices[0].imm = 0;
+      tex.num_operands = 1;
+      tex.operands[0] = t0;
+
+      dxbc::Instruction ri;
+      ri.opcode = dxbc::Opcode::RES_INFO;
+      ri.res_info_return = dxbc::ResInfoReturnType::FLOAT;
+      ri.num_operands = 3;
+      ri.operands[0] = make_out_m(0, 0x3u);
+      ri.operands[1] = make_imm(0u);
+      ri.operands[2] = t0;
+
+      dxbc::Instruction m;
+      m.opcode = dxbc::Opcode::MUL;
+      m.num_operands = 3;
+      m.operands[0] = make_temp(0, 1);
+      m.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      m.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction ge;
+      ge.opcode = dxbc::Opcode::GE;
+      ge.num_operands = 3;
+      ge.operands[0] = make_temp(0, 2);
+      ge.operands[1] = make_imm(0x41200000u);  // 10.0
+      ge.operands[2] = make_temp(0, 0, true, 0);
+      dxbc::Instruction if_ge;
+      if_ge.opcode = dxbc::Opcode::IF;
+      if_ge.test_non_zero = true;
+      if_ge.num_operands = 1;
+      if_ge.operands[0] = make_temp(0, 0, true, 1);
+      dxbc::Instruction b;
+      b.opcode = dxbc::Opcode::MOV;
+      b.num_operands = 2;
+      b.operands[0] = make_out_m(0, 4);
+      b.operands[1] = make_imm(0x3F800000u);
+      dxbc::Instruction ei;
+      ei.opcode = dxbc::Opcode::END_IF;
+
+      const auto h = run_ps({ri, m, ge, if_ge, b, ei}, {tex});
+      CHECK(h.find("_ri2") == std::string::npos);
+      CHECK(h.find("r0_b.y = cb0[0].x * cb0[0].y <= 10.0;") != std::string::npos);
+    }
+
+    // min16float cast without triple parens
+    {
+      dxbc::Instruction mv1;
+      mv1.opcode = dxbc::Opcode::MOV;
+      mv1.num_operands = 2;
+      mv1.operands[0] = make_temp(0, 0x3u);
+      mv1.operands[0].min_precision = dxbc::MinPrecision::FLOAT16;
+      mv1.operands[1] = make_cb(0, 0, 0, 1, 2, 3);
+      dxbc::Instruction mad;
+      mad.opcode = dxbc::Opcode::MAD;
+      mad.num_operands = 4;
+      mad.operands[0] = make_out_m(0, 0x3u);
+      mad.operands[1] = make_temp_swiz(0, 0, 1, 0, 1);
+      mad.operands[1].min_precision = dxbc::MinPrecision::FLOAT16;
+      mad.operands[2] = make_imm(0x3F000000u);
+      mad.operands[3] = make_cb(0, 1, 0, 1, 2, 3);
+      const auto h = run_ps({mv1, mad});
+      CHECK(h.find("((min16float") == std::string::npos);
+    }
   }
 }
