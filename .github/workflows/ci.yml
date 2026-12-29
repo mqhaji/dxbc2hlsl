@@ -276,6 +276,7 @@ jobs:
         run: |
           clang-tidy --version
           git ls-files 'src/*.cpp' 'src/**/*.cpp' | xargs -r -P "$(nproc)" -n 1 clang-tidy -p build --quiet \
+            --extra-arg=-Wno-ignored-gch \
             --config="Checks: '-*,bugprone-*,performance-*,clang-analyzer-*,-bugprone-branch-clone,-bugprone-easily-swappable-parameters,-bugprone-narrowing-conversions,-bugprone-implicit-widening-of-multiplication-result'" \
             --header-filter='^(src|include)/' \
             --warnings-as-errors='*'
