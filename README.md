@@ -8,7 +8,7 @@ C++20 decompiler for Direct3D DXBC bytecode (Shader Model 4.0 to 5.1) to HLSL, b
 ## Features
 
 - Zero third-party runtime dependencies in `dxbc2hlsl_lib` (`d3dcompiler.lib` is only linked into the CLI for `--validate`).
-- 1:1 (0-ULP) FXC `/O3` runtime equivalence in both `readable` (default) and `exact` modes (`194/194` on WARP, including double-roundtrip).
+- 1:1 (0-ULP) FXC `/O3` runtime equivalence in both `readable` (default) and `exact` modes (`196/196` on WARP, including double-roundtrip).
 - Per-lane live-range splitting, exact expression type propagation, native `uint` system values, and `bool` comparison fusion to avoid unnecessary bitcasts.
 - Reflection-driven `cbuffer` structs, `packoffset`, and `// RDEF layout:` comments on raw indexed buffers, plus `SDBG` debug metadata, inline function scope comments, and embedded source extraction.
 - Stage-accurate output structs (`VSOut`, `DSOut`, `PSOut`), selective zero-initialization (omitting `= 0` on definitely-initialized temps/outputs in `readable` mode), `else if` / `if (a && b)` merging, `[loop] for` and `[loop] while` recovery, compound assignments, and folded immediate dword offsets.
@@ -113,7 +113,7 @@ cmake -S . -B build
 cmake --build build --config Release -- /m:4
 ctest --test-dir build -C Release --output-on-failure
 
-# Equivalence suite (194 tests, 0 ULP on WARP)
+# Equivalence suite (196 tests, 0 ULP on WARP)
 powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Jobs 4
 powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Jobs 4 -DecompileMode exact
 powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -Milestone 0 -Jobs 4 -DoubleRoundtrip
@@ -145,7 +145,7 @@ Release builds write PDBs to `bin\Release\dxbc2hlsl.pdb` and `bin\Release\dxbc2h
 
 † Excluded shaders on synthetic WARP inputs fail or hang identically on `orig vs orig` (3 QB BVH traversal shaders, 2 MEC infinite-loop shaders, and 9 MEC multi-threaded atomic shaders whose output depends on thread scheduling order).
 
-Every push and pull request to `main` builds Release x64 with `Ninja` + `sccache`, verifies both PDBs, runs `ctest`, `--version`, `cmake --install`/`find_package` smoke tests, `cli_test.ps1`, and the 194-test WARP suite in `readable`, `exact`, and `-DoubleRoundtrip` modes, plus a parallel Ubuntu job running `clang-format --dry-run --Werror`, `clang-tidy`, Linux build, `ctest`, `find_package` smoke tests, `cli_test.ps1`, and `unit_tests` under ASan + UBSan. Windows builds upload `dxbc2hlsl-win64.zip` with `SHA256SUMS.txt` (published to the rolling [latest release](https://github.com/mqhaji/dxbc2hlsl/releases/latest) on pushes to `main` and as a workflow artifact on pull requests; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+Every push and pull request to `main` builds Release x64 with `Ninja` + `sccache`, verifies both PDBs, runs `ctest`, `--version`, `cmake --install`/`find_package` smoke tests, `cli_test.ps1`, and the 196-test WARP suite in `readable`, `exact`, and `-DoubleRoundtrip` modes, plus a parallel Ubuntu job running `clang-format --dry-run --Werror`, `clang-tidy`, Linux build, `ctest`, `find_package` smoke tests, `cli_test.ps1`, and `unit_tests` under ASan + UBSan. Windows builds upload `dxbc2hlsl-win64.zip` with `SHA256SUMS.txt` (published to the rolling [latest release](https://github.com/mqhaji/dxbc2hlsl/releases/latest) on pushes to `main` and as a workflow artifact on pull requests; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## License
 

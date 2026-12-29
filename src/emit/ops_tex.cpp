@@ -599,7 +599,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           default:
             ctx.Line(st + " _ri0 = " + zero + ";");
             ctx.Line(name + ".GetDimensions(_ri0);");
-            v[0] = "_ri0";
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
             break;
         }
       }
@@ -653,7 +653,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (!first) expr += ", ";
         first = false;
         const uint8_t sl = res_op.SourceLane(c) & 3u;
-        expr += sl == 0 ? "_bi0" : (sl == 1 ? "_bi1" : "0u");
+        expr += sl == 0 ? "_bi0" : ((sl == 1 && is_struct) ? "_bi1" : "0u");
       }
       if (count > 1) expr.push_back(')');
       WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
@@ -718,31 +718,49 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       const auto& src_op = inst.operands[1];
       const bool is_uint = (inst.raw_token & 0x800u) != 0;
       const ValueType rt = is_uint ? ValueType::UINT32 : ValueType::FLOAT32;
-      std::string val;
-      if (src_op.type == dxbc::OperandType::RASTERIZER) {
-        val = is_uint ? "GetRenderTargetSampleCount()"
-                      : "(float)GetRenderTargetSampleCount()";
-      } else {
-        const auto* srv = ctx.layout.FindSrv(src_op.Reg());
-        const std::string name = ResExpr(src_op, srv, inst_idx, 1, ctx);
-        const bool is_arr = srv && srv->dim == dxbc::ResourceDim::TEXTURE2_DMS_ARRAY;
-        ctx.Line("{");
-        ctx.indent++;
-        if (is_arr) {
-          ctx.Line("uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
-          ctx.Line(name + ".GetDimensions(_sw, _sh, _sa, _sc);");
-        } else {
-          ctx.Line("uint _sw = 0u, _sh = 0u, _sc = 0u;");
-          ctx.Line(name + ".GetDimensions(_sw, _sh, _sc);");
+      const uint8_t dst_mask = dst.write_mask & 0xFu;
+      const uint8_t count = MaskLaneCount(dst_mask);
+      const std::string zero = is_uint ? "0u" : "0.0";
+      auto build_expr = [&](const std::string& sample_count_expr) {
+        if (count == 1) {
+          const uint8_t sl = src_op.SourceLane(FirstMaskLane(dst_mask)) & 3u;
+          return sl == 0 ? sample_count_expr : zero;
         }
-        WriteOperand(dst, {is_uint ? "_sc" : "(float)_sc", rt, 1, true, false, {}},
+        std::string expr = VectorTypeName(rt, count) + "(";
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((dst_mask & (1u << c)) == 0) continue;
+          if (!first) expr += ", ";
+          first = false;
+          const uint8_t sl = src_op.SourceLane(c) & 3u;
+          expr += sl == 0 ? sample_count_expr : zero;
+        }
+        expr.push_back(')');
+        return expr;
+      };
+      if (src_op.type == dxbc::OperandType::RASTERIZER) {
+        const std::string val = is_uint ? "GetRenderTargetSampleCount()"
+                                        : "(float)GetRenderTargetSampleCount()";
+        WriteOperand(dst, {build_expr(val), rt, count, true, false, {}},
                      inst_idx, 0, false, inst.precise_mask, ctx);
-        ctx.indent--;
-        ctx.Line("}");
         return true;
       }
-      WriteOperand(dst, {val, rt, MaskLaneCount(dst.write_mask & 0xFu), true, false, {}},
+      const auto* srv = ctx.layout.FindSrv(src_op.Reg());
+      const std::string name = ResExpr(src_op, srv, inst_idx, 1, ctx);
+      const bool is_arr = srv && srv->dim == dxbc::ResourceDim::TEXTURE2_DMS_ARRAY;
+      ctx.Line("{");
+      ctx.indent++;
+      if (is_arr) {
+        ctx.Line("uint _sw = 0u, _sh = 0u, _sa = 0u, _sc = 0u;");
+        ctx.Line(name + ".GetDimensions(_sw, _sh, _sa, _sc);");
+      } else {
+        ctx.Line("uint _sw = 0u, _sh = 0u, _sc = 0u;");
+        ctx.Line(name + ".GetDimensions(_sw, _sh, _sc);");
+      }
+      WriteOperand(dst, {build_expr(is_uint ? "_sc" : "(float)_sc"), rt, count, true, false, {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
+      ctx.indent--;
+      ctx.Line("}");
       return true;
     }
 

@@ -43,6 +43,59 @@ bool IsAllZeroImm(const TypedExpr& e) {
   return true;
 }
 
+bool IsAllOneImm(const TypedExpr& e) {
+  if (!e.is_immediate) return false;
+  for (uint8_t i = 0; i < e.lanes; ++i) {
+    if (e.imm_bits[i] != 1u) return false;
+  }
+  return true;
+}
+
+bool IsZeroOrThisPtr(const dxbc::Operand& op, uint8_t mask) {
+  return IsUniformImmBits(op, mask, 0u) || op.type == dxbc::OperandType::THIS_POINTER;
+}
+
+bool IsUniformZeroShift(const dxbc::Operand& op, uint8_t mask) {
+  if (mask == 0 || op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0 && (op.imm32[op.SourceLane(c)] & 31u) != 0u) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string FormatIntAddPair(const dxbc::Instruction& inst, uint32_t inst_idx,
+                             uint32_t a_slot, uint32_t b_slot,
+                             const TypedExpr& a, const TypedExpr& b,
+                             ValueType t, uint8_t mask, EmitContext& ctx) {
+  const bool use_u = (t == ValueType::UINT32);
+  if (ctx.mode == Mode::READABLE && use_u && inst.operands[b_slot].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[b_slot].modifier == dxbc::OperandModifier::NONE) {
+    bool ok_neg = true;
+    const uint32_t ref = inst.operands[b_slot].imm32[inst.operands[b_slot].SourceLane(FirstMaskLane(mask))];
+    if (ref >= 0xFFFF0001u) {
+      for (uint8_t k = 0; k < 4; ++k) {
+        if ((mask & (1u << k)) != 0 && inst.operands[b_slot].imm32[inst.operands[b_slot].SourceLane(k)] != ref) {
+          ok_neg = false;
+          break;
+        }
+      }
+      if (ok_neg) {
+        return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + FormatUint32(0u - ref);
+      }
+    }
+  }
+  if (ctx.mode == Mode::READABLE && !use_u && b.is_immediate && b.code.size() > 1 && b.code[0] == '-' && b.code != "-2147483648" && b.code.find(',') == std::string::npos) {
+    return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + b.code.substr(1);
+  }
+  (void)inst_idx;
+  (void)a_slot;
+  const bool b_is_neg = (b.code.size() > 1 && b.code[0] == '-') || (b.code.size() > 2 && b.code[0] == '(' && b.code[1] == '-');
+  return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " + " + (b_is_neg ? WrapParens(b) : WrapForPrec(b, ExprPrec::MUL_DIV, ctx.mode));
+}
+
 std::string FormatConstUbfe(uint32_t wm, uint32_t om, const TypedExpr& s,
                             bool& out_is_atomic) {
   if (wm == 0u) {
@@ -115,14 +168,14 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
               ? ValueType::UINT32
               : s_type;
       if (ctx.mode == Mode::READABLE && (add_t == ValueType::UINT32 || add_t == ValueType::SINT32)) {
-        if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
+        if (IsZeroOrThisPtr(inst.operands[2], mask)) {
           if (!IsNoOpSelfCopy(inst, inst_idx, 1, ctx.PhaseTypes())) {
             WriteOperand(dst, ReadOperand(inst.operands[1], mask, add_t, inst_idx, 1, ctx),
                          inst_idx, 0, false, inst.precise_mask, ctx);
           }
           return true;
         }
-        if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
+        if (IsZeroOrThisPtr(inst.operands[1], mask)) {
           if (!IsNoOpSelfCopy(inst, inst_idx, 2, ctx.PhaseTypes())) {
             WriteOperand(dst, ReadOperand(inst.operands[2], mask, add_t, inst_idx, 2, ctx),
                          inst_idx, 0, false, inst.precise_mask, ctx);
@@ -135,13 +188,57 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       }
       return true;
     }
-    case Op::I_MAD: {
-      const bool use_u =
-          ShouldUseUnsignedIntArith(inst, inst_idx, 0, 1, 2, mask, ctx, 3);
-      const ValueType mad_t = use_u ? ValueType::UINT32 : s_type;
+    case Op::I_MAD:
+    case Op::U_MAD: {
+      const bool is_u_mad = (inst.opcode == Op::U_MAD);
+      const bool use_u = is_u_mad || ShouldUseUnsignedIntArith(inst, inst_idx, 0, 1, 2, mask, ctx, 3);
+      const ValueType mad_t = is_u_mad ? u_type : (use_u ? ValueType::UINT32 : s_type);
+      const bool is_32bit_int = (mad_t == ValueType::UINT32 || mad_t == ValueType::SINT32);
       const auto a = ReadOperand(inst.operands[1], mask, mad_t, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, mad_t, inst_idx, 2, ctx);
+      if (ctx.mode == Mode::READABLE && is_32bit_int) {
+        if (IsAllZeroImm(a) || IsAllZeroImm(b)) {
+          if (!IsNoOpSelfCopy(inst, inst_idx, 3, ctx.PhaseTypes())) {
+            const auto c = ReadOperand(inst.operands[3], mask, mad_t, inst_idx, 3, ctx);
+            WriteOperand(dst, c, inst_idx, 0, false, inst.precise_mask, ctx);
+          }
+          return true;
+        }
+        const uint32_t other_slot = IsAllOneImm(a) ? 2u : (IsAllOneImm(b) ? 1u : 0u);
+        if (other_slot != 0u) {
+          const auto& other_expr = (other_slot == 1u) ? a : b;
+          const auto c = ReadOperand(inst.operands[3], mask, mad_t, inst_idx, 3, ctx);
+          if (IsAllZeroImm(c)) {
+            if (!IsNoOpSelfCopy(inst, inst_idx, other_slot, ctx.PhaseTypes())) {
+              WriteOperand(dst, other_expr, inst_idx, 0, false, inst.precise_mask, ctx);
+            }
+            return true;
+          }
+          if (!TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", mad_t, ctx, false, true, 0, other_slot, 3)) {
+            WriteOperand(dst,
+                         {FormatIntAddPair(inst, inst_idx, other_slot, 3, other_expr, c, mad_t, mask, ctx),
+                          mad_t,
+                          count,
+                          false,
+                          false,
+                          {},
+                          ExprPrec::ADD_SUB},
+                         inst_idx, 0, false, inst.precise_mask, ctx);
+          }
+          return true;
+        }
+      }
       const std::string ab = StripTopLevelNegParens(WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ctx.mode) + " * " + StripTopLevelNegParens(WrapForPrec(b, ExprPrec::UNARY, ctx.mode), ctx.mode);
+      if (ctx.mode == Mode::READABLE && is_32bit_int) {
+        const auto c = ReadOperand(inst.operands[3], mask, mad_t, inst_idx, 3, ctx);
+        if (IsAllZeroImm(c)) {
+          if (!TryEmitAluCompoundBinary(inst, inst_idx, "*=", "*", mad_t, ctx, false, true, 0, 1, 2)) {
+            WriteOperand(dst, {ab, mad_t, count, false, false, {}, ExprPrec::MUL_DIV},
+                         inst_idx, 0, false, inst.precise_mask, ctx);
+          }
+          return true;
+        }
+      }
       if (ctx.mode == Mode::READABLE && !inst.saturate && dst.type == dxbc::OperandType::TEMP && inst.operands[3].type == dxbc::OperandType::TEMP && dst.Reg() == inst.operands[3].Reg() && inst.operands[3].modifier == dxbc::OperandModifier::NONE && count > 0) {
         const auto& pt = ctx.PhaseTypes();
         StorageBank first_bank = StorageBank::FLOAT32;
@@ -198,47 +295,6 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         }
       }
       TypedExpr res{ab + tail, mad_t, count, false, false, {}};
-      WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
-      return true;
-    }
-    case Op::U_MAD: {
-      const auto a = ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx);
-      const auto b = ReadOperand(inst.operands[2], mask, u_type, inst_idx, 2, ctx);
-      if (ctx.mode == Mode::READABLE && !inst.saturate && dst.type == dxbc::OperandType::TEMP && inst.operands[3].type == dxbc::OperandType::TEMP && dst.Reg() == inst.operands[3].Reg() && inst.operands[3].modifier == dxbc::OperandModifier::NONE && count > 0) {
-        const auto& pt = ctx.PhaseTypes();
-        StorageBank first_bank = StorageBank::FLOAT32;
-        bool ok = true;
-        bool first = true;
-        for (uint8_t c = 0; c < 4; ++c) {
-          if ((mask & (1u << c)) == 0) continue;
-          if (inst.operands[3].SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, 3, c) >= 0) {
-            ok = false;
-            break;
-          }
-          const StorageBank db = pt.GetDefBank(inst_idx, 0, c);
-          const StorageBank ub = pt.GetUseBank(inst_idx, 3, c);
-          if (db != ub || BankToValueType(db) != u_type) {
-            ok = false;
-            break;
-          }
-          if (first) {
-            first_bank = db;
-            first = false;
-          } else if (db != first_bank) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) {
-          const std::string lhs = (mask == 0xFu)
-                                      ? TempName(dst.Reg(), first_bank)
-                                      : (TempName(dst.Reg(), first_bank) + "." + MaskSuffix(mask));
-          ctx.Line(lhs + " += " + WrapParens(a) + " * " + WrapParens(b) + ";");
-          return true;
-        }
-      }
-      const auto c = ReadOperand(inst.operands[3], mask, u_type, inst_idx, 3, ctx);
-      TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), u_type, count, false, false, {}};
       WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
@@ -320,16 +376,37 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
     case Op::I_SHL:
+      if (ctx.mode == Mode::READABLE && u_type == ValueType::UINT32 && IsUniformZeroShift(inst.operands[2], mask)) {
+        if (!IsNoOpSelfCopy(inst, inst_idx, 1, ctx.PhaseTypes())) {
+          WriteOperand(dst, ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+        }
+        return true;
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "<<=", "<<", u_type, ctx, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "<<", u_type, ctx, true), u_type, count, false, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
     case Op::U_SHR:
+      if (ctx.mode == Mode::READABLE && u_type == ValueType::UINT32 && IsUniformZeroShift(inst.operands[2], mask)) {
+        if (!IsNoOpSelfCopy(inst, inst_idx, 1, ctx.PhaseTypes())) {
+          WriteOperand(dst, ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+        }
+        return true;
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, ">>=", ">>", u_type, ctx, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, ">>", u_type, ctx, true), u_type, count, false, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
       return true;
     case Op::I_SHR:
+      if (ctx.mode == Mode::READABLE && s_type == ValueType::SINT32 && IsUniformZeroShift(inst.operands[2], mask)) {
+        if (!IsNoOpSelfCopy(inst, inst_idx, 1, ctx.PhaseTypes())) {
+          WriteOperand(dst, ReadOperand(inst.operands[1], mask, s_type, inst_idx, 1, ctx),
+                       inst_idx, 0, false, inst.precise_mask, ctx);
+        }
+        return true;
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, ">>=", ">>", s_type, ctx, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, ">>", s_type, ctx, true), s_type, count, false, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
       }
@@ -376,9 +453,33 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             (is_signed && ShouldUseUnsignedIntArith(inst, inst_idx, 1, 2, 3, m, ctx))
                 ? ValueType::UINT32
                 : t;
+        const auto ma = (mul_t != t) ? ReadOperand(inst.operands[2], m, mul_t, inst_idx, 2, ctx) : a;
+        const auto mb = (mul_t != t) ? ReadOperand(inst.operands[3], m, mul_t, inst_idx, 3, ctx) : b;
+        if (ctx.mode == Mode::READABLE) {
+          if (IsAllZeroImm(ma) || IsAllZeroImm(mb)) {
+            TypedExpr z;
+            z.type = mul_t;
+            z.lanes = cnt;
+            z.is_atomic = true;
+            z.is_immediate = true;
+            z.code = (mul_t == ValueType::UINT32) ? "0u" : "0";
+            WriteOperand(d_lo, z, inst_idx, 1, false, inst.precise_mask, ctx);
+            return true;
+          }
+          if (IsAllOneImm(mb)) {
+            if (!IsNoOpSelfCopy(inst, inst_idx, 2, ctx.PhaseTypes(), 1)) {
+              WriteOperand(d_lo, ma, inst_idx, 1, false, inst.precise_mask, ctx);
+            }
+            return true;
+          }
+          if (IsAllOneImm(ma)) {
+            if (!IsNoOpSelfCopy(inst, inst_idx, 3, ctx.PhaseTypes(), 1)) {
+              WriteOperand(d_lo, mb, inst_idx, 1, false, inst.precise_mask, ctx);
+            }
+            return true;
+          }
+        }
         if (!TryEmitAluCompoundBinary(inst, inst_idx, "*=", "*", mul_t, ctx, false, true, 1, 2, 3)) {
-          const auto ma = (mul_t != t) ? ReadOperand(inst.operands[2], m, mul_t, inst_idx, 2, ctx) : a;
-          const auto mb = (mul_t != t) ? ReadOperand(inst.operands[3], m, mul_t, inst_idx, 3, ctx) : b;
           WriteOperand(d_lo, {WrapForPrec(ma, ExprPrec::UNARY, ctx.mode) + " * " + WrapForPrec(mb, ExprPrec::UNARY, ctx.mode), mul_t, cnt, false, false, {}},
                        inst_idx, 1, false, inst.precise_mask, ctx);
         }

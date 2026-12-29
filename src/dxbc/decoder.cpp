@@ -5,6 +5,8 @@
 
 #include "dxbc/container.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 namespace dxbc2hlsl::dxbc {
@@ -429,7 +431,7 @@ bool DecodeDecl(const uint32_t* tokens, size_t inst_len, bool is_sm51,
       if (pos + 1 < inst_len) {
         decl.func_table_id = tokens[pos++];
         const uint32_t len = tokens[pos++];
-        decl.table_entries.reserve(len);
+        decl.table_entries.reserve(std::min<size_t>(len, inst_len - pos));
         for (uint32_t i = 0; i < len && pos < inst_len; ++i) {
           decl.table_entries.push_back(tokens[pos++]);
         }
@@ -443,7 +445,7 @@ bool DecodeDecl(const uint32_t* tokens, size_t inst_len, bool is_sm51,
         const uint32_t num_tables = DecodeInterfaceTableLength(packed);
         decl.interface_array_length = DecodeInterfaceArrayLength(packed);
         if (decl.interface_array_length == 0) decl.interface_array_length = 1;
-        decl.table_entries.reserve(num_tables);
+        decl.table_entries.reserve(std::min<size_t>(num_tables, inst_len - pos));
         for (uint32_t i = 0; i < num_tables && pos < inst_len; ++i) {
           decl.table_entries.push_back(tokens[pos++]);
         }
@@ -543,7 +545,15 @@ bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
     return false;
   }
   const uint32_t total_dwords = static_cast<uint32_t>(shdr_chunk.size() / 4);
-  const auto* tokens = reinterpret_cast<const uint32_t*>(shdr_chunk.data());
+  std::vector<uint32_t> aligned_tokens;
+  const uint32_t* tokens = nullptr;
+  if ((reinterpret_cast<uintptr_t>(shdr_chunk.data()) & 3u) != 0) {
+    aligned_tokens.resize(total_dwords);
+    std::memcpy(aligned_tokens.data(), shdr_chunk.data(), shdr_chunk.size());
+    tokens = aligned_tokens.data();
+  } else {
+    tokens = reinterpret_cast<const uint32_t*>(shdr_chunk.data());
+  }
 
   const uint32_t version_tok = tokens[0];
   out.stage = DecodeShaderStage(version_tok);

@@ -80,17 +80,24 @@ bool IsReservedGeneratedName(const std::string& name) {
 
 }  // namespace
 
-void FindBoolOffsetsRecursive(const dxbc::ReflectionVarType& t,
-                              uint32_t base_off,
-                              std::vector<uint32_t>& out) {
+namespace {
+
+void FindBoolOffsetsRecursiveImpl(const dxbc::ReflectionVarType& t,
+                                  uint32_t base_off,
+                                  std::vector<uint32_t>& out,
+                                  int depth) {
+  if (depth > 8 || out.size() >= 4096u) return;
   if (!t.members.empty()) {
     const uint32_t count = t.elements > 0 ? t.elements : 1u;
-    const uint32_t single = dxbc::ComputeVarTypeByteSize(t);
+    dxbc::ReflectionVarType single_type = t;
+    single_type.elements = 0;
+    const uint32_t single = dxbc::ComputeVarTypeByteSize(single_type);
     const uint32_t stride =
-        count > 1 ? ((single / count + 15u) & ~15u) : 0u;
-    for (uint32_t e = 0; e < count; ++e) {
+        count > 1 ? ((single + 15u) & ~15u) : 0u;
+    for (uint32_t e = 0; e < count && out.size() < 4096u; ++e) {
       for (const auto& m : t.members) {
-        FindBoolOffsetsRecursive(m, base_off + e * stride + m.offset, out);
+        FindBoolOffsetsRecursiveImpl(m, base_off + e * stride + m.offset, out, depth + 1);
+        if (out.size() >= 4096u) return;
       }
     }
     return;
@@ -98,6 +105,14 @@ void FindBoolOffsetsRecursive(const dxbc::ReflectionVarType& t,
   if (t.var_type == dxbc::ShaderVarType::BOOL) {
     out.push_back(base_off);
   }
+}
+
+}  // namespace
+
+void FindBoolOffsetsRecursive(const dxbc::ReflectionVarType& t,
+                              uint32_t base_off,
+                              std::vector<uint32_t>& out) {
+  FindBoolOffsetsRecursiveImpl(t, base_off, out, 0);
 }
 
 bool IsValidHlslIdentifier(const std::string& name) {

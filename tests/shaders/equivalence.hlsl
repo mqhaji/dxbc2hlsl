@@ -2089,4 +2089,24 @@ float4 eq_ps_sdbg_debug_info(float4 pos : SV_Position, float4 uv : TEXCOORD0) : 
     float3 tinted = HelperTint(scaled, dbgBias.xyz);
     return float4(tinted, saturate(dbgScale.w + uv.w * 0.5));
 }
+
+#elif defined(EQ_CS_BARRIERS)
+RWStructuredBuffer<uint> eqBarOut : register(u0);
+groupshared uint eqBarShared[4];
+[numthreads(4, 1, 1)]
+void eq_cs_barriers(uint gi : SV_GroupIndex) {
+    eqBarShared[gi] = gi + 1u;
+    GroupMemoryBarrier();
+    eqBarOut[gi] = eqBarShared[(gi + 1u) & 3u];
+    GroupMemoryBarrierWithGroupSync();
+    eqBarShared[gi] = eqBarOut[(gi + 2u) & 3u];
+    DeviceMemoryBarrier();
+    eqBarOut[gi + 4u] = eqBarShared[gi];
+    DeviceMemoryBarrierWithGroupSync();
+    eqBarShared[gi] = eqBarOut[(gi + 3u) & 3u];
+    AllMemoryBarrier();
+    eqBarOut[gi + 8u] = eqBarShared[(gi + 1u) & 3u];
+    AllMemoryBarrierWithGroupSync();
+    eqBarOut[gi + 12u] = eqBarShared[(gi + 2u) & 3u];
+}
 #endif

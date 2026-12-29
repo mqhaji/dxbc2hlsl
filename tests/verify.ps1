@@ -161,6 +161,7 @@ $cases = @(
     @(4, "cs_5_0", "eq_cs_double2_dmovc", "hlsl"),
     @(4, "cs_5_0", "eq_cs_bitfield_and_vec_shift", "hlsl"),
     @(4, "ps_5_0", "eq_ps_sdbg_debug_info", "hlsl"),
+    @(4, "cs_5_0", "eq_cs_barriers", "hlsl"),
     @(4, "cs_5_0", "asm_edge_ops", "fixture")
 )
 

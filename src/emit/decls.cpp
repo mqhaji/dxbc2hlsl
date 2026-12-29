@@ -3,6 +3,7 @@
 
 #include "emit/writer.h"
 
+#include <algorithm>
 #include <unordered_set>
 
 namespace dxbc2hlsl::emit {
@@ -302,19 +303,25 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
 
   // 2. Structured buffer element structs
   bool any_elem_struct = false;
+  constexpr uint64_t k_max_struct_dwords = 16384ull;
   for (const auto& s : ctx.layout.srvs) {
     if (!s.is_structured) continue;
     any_elem_struct = true;
-    const uint32_t dwords = std::max(1u, (s.stride + 3u) / 4u);
+    const uint64_t raw_dwords = (static_cast<uint64_t>(s.stride) + 3ull) / 4ull;
+    const uint32_t dwords = static_cast<uint32_t>(std::clamp<uint64_t>(raw_dwords, 1ull, k_max_struct_dwords));
     out += "struct " + s.elem_type_name + " {\n  uint d[" + std::to_string(dwords) + "];\n};\n";
   }
   for (const auto& u : ctx.layout.uavs) {
     if (!u.is_structured) continue;
     any_elem_struct = true;
-    const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
+    const uint64_t raw_dwords = (static_cast<uint64_t>(u.stride) + 3ull) / 4ull;
+    const uint32_t dwords = static_cast<uint32_t>(std::clamp<uint64_t>(raw_dwords, 1ull, k_max_struct_dwords));
     if (u.has_signed_atomic) {
+      const uint32_t field_count = u.signed_dword_slots.empty()
+                                       ? dwords
+                                       : std::min<uint32_t>(dwords, static_cast<uint32_t>(u.signed_dword_slots.size()));
       out += "struct " + u.elem_type_name + " {\n";
-      for (uint32_t d = 0; d < dwords; ++d) {
+      for (uint32_t d = 0; d < field_count; ++d) {
         const bool is_int =
             d < u.signed_dword_slots.size() && u.signed_dword_slots[d];
         out += "  " + std::string(is_int ? "int" : "uint") + " f" + std::to_string(d) + ";\n";

@@ -3325,6 +3325,190 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
           CHECK(chlsl.find("_so + 0u") == std::string::npos);
           CHECK(chlsl.find(".d[_so + 1u] =") != std::string::npos);
         }
+
+        // 10i. All 6 D3D11 compute memory barriers emit exact 1:1 HLSL intrinsics.
+        {
+          auto test_sync = [&](uint32_t flags, const char* expected) {
+            dxbc::DecodedShader cs;
+            cs.stage = dxbc::ShaderStage::COMPUTE;
+            cs.major = 5;
+            cs.minor = 0;
+            cs.thread_group_size[0] = 1;
+            cs.thread_group_size[1] = 1;
+            cs.thread_group_size[2] = 1;
+            dxbc::Phase cph;
+            dxbc::Instruction s;
+            s.opcode = dxbc::Opcode::SYNC;
+            s.sync_flags = flags;
+            cph.insts.push_back(s);
+            dxbc::Instruction ret;
+            ret.opcode = dxbc::Opcode::RET;
+            cph.insts.push_back(ret);
+            cs.phases.push_back(cph);
+            dxbc::ReflectionInfo crdef;
+            const auto clayout = analysis::BuildShaderLayout(cs, crdef);
+            const auto csigs = analysis::BuildSignatureLayout(cs, {}, {}, {}, Mode::READABLE, &clayout);
+            const auto ctypes = analysis::AnalyzeTypes(cs, clayout, csigs, Mode::READABLE);
+            dxbc::IfceInfo cifce;
+            dxbc::DebugInfo cdbg;
+            Options copts;
+            copts.mode = Mode::READABLE;
+            std::string chlsl, cerr;
+            CHECK(emit::EmitHlsl(cs, clayout, csigs, ctypes, cifce, cdbg, copts, chlsl, cerr));
+            CHECK(chlsl.find(expected) != std::string::npos);
+          };
+          using namespace dxbc::sync_flags;
+          test_sync(TGSM_MEMORY, "GroupMemoryBarrier();");
+          test_sync(THREADS_IN_GROUP | TGSM_MEMORY, "GroupMemoryBarrierWithGroupSync();");
+          test_sync(UAV_MEMORY_GLOBAL, "DeviceMemoryBarrier();");
+          test_sync(THREADS_IN_GROUP | UAV_MEMORY_GLOBAL, "DeviceMemoryBarrierWithGroupSync();");
+          test_sync(UAV_MEMORY_GLOBAL | TGSM_MEMORY, "AllMemoryBarrier();");
+          test_sync(THREADS_IN_GROUP | UAV_MEMORY_GLOBAL | TGSM_MEMORY, "AllMemoryBarrierWithGroupSync();");
+        }
+
+        // 10j. BUF_INFO non-structured .xy never references _bi1; RES_INFO rcpFloat on Buffer emits 1.0 / _ri0.
+        {
+          dxbc::DecodedShader cs;
+          cs.stage = dxbc::ShaderStage::COMPUTE;
+          cs.major = 5;
+          cs.minor = 0;
+          cs.temp_count = 2;
+          cs.thread_group_size[0] = 1;
+          cs.thread_group_size[1] = 1;
+          cs.thread_group_size[2] = 1;
+          dxbc::Phase cph;
+          cph.temp_count = 2;
+          dxbc::Declaration dt;
+          dt.opcode = dxbc::Opcode::DCL_RESOURCE;
+          dt.resource_dim = dxbc::ResourceDim::BUFFER;
+          dt.return_type[0] = dxbc::ReturnType::FLOAT;
+          dt.num_operands = 1;
+          dt.operands[0].type = dxbc::OperandType::RESOURCE;
+          dt.operands[0].index_dims = 1;
+          dt.operands[0].indices[0].imm = 0;
+          cph.decls.push_back(dt);
+          dxbc::Declaration du;
+          du.opcode = dxbc::Opcode::DCL_UAV_RAW;
+          du.num_operands = 1;
+          du.operands[0].type = dxbc::OperandType::UNORDERED_ACCESS_VIEW;
+          du.operands[0].index_dims = 1;
+          du.operands[0].indices[0].imm = 0;
+          cph.decls.push_back(du);
+
+          dxbc::Instruction bi;
+          bi.opcode = dxbc::Opcode::BUF_INFO;
+          bi.num_operands = 2;
+          bi.operands[0] = make_temp(0, 3);
+          bi.operands[1].type = dxbc::OperandType::UNORDERED_ACCESS_VIEW;
+          bi.operands[1].num_components = 4;
+          bi.operands[1].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+          bi.operands[1].swizzle[0] = 0;
+          bi.operands[1].swizzle[1] = 1;
+          bi.operands[1].index_dims = 1;
+          bi.operands[1].indices[0].imm = 0;
+          cph.insts.push_back(bi);
+
+          dxbc::Instruction ri;
+          ri.opcode = dxbc::Opcode::RES_INFO;
+          ri.res_info_return = dxbc::ResInfoReturnType::RCP_FLOAT;
+          ri.num_operands = 3;
+          ri.operands[0] = make_temp(1, 1);
+          ri.operands[1] = make_imm(0u);
+          ri.operands[2].type = dxbc::OperandType::RESOURCE;
+          ri.operands[2].num_components = 4;
+          ri.operands[2].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+          ri.operands[2].index_dims = 1;
+          ri.operands[2].indices[0].imm = 0;
+          cph.insts.push_back(ri);
+
+          dxbc::Instruction ret;
+          ret.opcode = dxbc::Opcode::RET;
+          cph.insts.push_back(ret);
+          cs.phases.push_back(cph);
+          dxbc::ReflectionInfo crdef;
+          const auto clayout = analysis::BuildShaderLayout(cs, crdef);
+          const auto csigs = analysis::BuildSignatureLayout(cs, {}, {}, {}, Mode::READABLE, &clayout);
+          const auto ctypes = analysis::AnalyzeTypes(cs, clayout, csigs, Mode::READABLE);
+          dxbc::IfceInfo cifce;
+          dxbc::DebugInfo cdbg;
+          Options copts;
+          copts.mode = Mode::READABLE;
+          std::string chlsl, cerr;
+          CHECK(emit::EmitHlsl(cs, clayout, csigs, ctypes, cifce, cdbg, copts, chlsl, cerr));
+          CHECK(chlsl.find("_bi1") == std::string::npos);
+          CHECK(chlsl.find("1.0 / _ri0") != std::string::npos);
+        }
+
+        // 10k. Integer identity/bitcast cleanups: U_MAD/I_MAD 0/1/addend-0, unsigned I_ADD, shift-by-0, this[0].y + 0u.
+        {
+          // I_ADD cb0[0].x + (-1) -> uint dst emits `asuint(cb0[0].x) - 1u` (no `asint`)
+          dxbc::Instruction sub1;
+          sub1.opcode = dxbc::Opcode::I_ADD;
+          sub1.num_operands = 3;
+          sub1.operands[0] = make_temp(0, 1);
+          sub1.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          sub1.operands[2] = make_imm(0xFFFFFFFFu);
+          const auto h_sub1 = run_ps({sub1, uout});
+          CHECK(h_sub1.find("asuint(cb0[0].x) - 1u") != std::string::npos);
+          CHECK(h_sub1.find("asint(") == std::string::npos);
+
+          // U_MAD 0u * cb0[0].x + cb0[0].y -> asuint(cb0[0].y) (no `0u *`)
+          dxbc::Instruction umad0;
+          umad0.opcode = dxbc::Opcode::U_MAD;
+          umad0.num_operands = 4;
+          umad0.operands[0] = make_temp(0, 1);
+          umad0.operands[1] = make_imm(0u);
+          umad0.operands[2] = make_cb(0, 0, 0, 0, 0, 0);
+          umad0.operands[3] = make_cb(0, 0, 1, 1, 1, 1);
+          const auto h_umad0 = run_ps({umad0, uout});
+          CHECK(h_umad0.find("0u *") == std::string::npos);
+
+          // U_MAD 1u * cb0[0].x + cb0[0].y -> asuint(cb0[0].x) + asuint(cb0[0].y) (no `1u *`)
+          dxbc::Instruction umad1;
+          umad1.opcode = dxbc::Opcode::U_MAD;
+          umad1.num_operands = 4;
+          umad1.operands[0] = make_temp(0, 1);
+          umad1.operands[1] = make_imm(1u);
+          umad1.operands[2] = make_cb(0, 0, 0, 0, 0, 0);
+          umad1.operands[3] = make_cb(0, 0, 1, 1, 1, 1);
+          const auto h_umad1 = run_ps({umad1, uout});
+          CHECK(h_umad1.find("1u *") == std::string::npos);
+          CHECK(h_umad1.find("asuint(cb0[0].x) + asuint(cb0[0].y)") != std::string::npos);
+
+          // I_MAD cb0[0].x * cb0[0].y + 0 -> no `+ 0`
+          dxbc::Instruction imadc0;
+          imadc0.opcode = dxbc::Opcode::I_MAD;
+          imadc0.num_operands = 4;
+          imadc0.operands[0] = make_temp(0, 1);
+          imadc0.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          imadc0.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+          imadc0.operands[3] = make_imm(0u);
+          const auto h_imadc0 = run_ps({imadc0, uout});
+          CHECK(h_imadc0.find("+ 0") == std::string::npos);
+
+          // I_SHL by 0 / 32 elided
+          dxbc::Instruction shl0;
+          shl0.opcode = dxbc::Opcode::I_SHL;
+          shl0.num_operands = 3;
+          shl0.operands[0] = make_temp(0, 1);
+          shl0.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          shl0.operands[2] = make_imm(32u);
+          const auto h_shl0 = run_ps({shl0, uout});
+          CHECK(h_shl0.find("<<") == std::string::npos);
+
+          // I_ADD with THIS_POINTER elides `+ 0u`
+          dxbc::Instruction add_this;
+          add_this.opcode = dxbc::Opcode::I_ADD;
+          add_this.num_operands = 3;
+          add_this.operands[0] = make_temp(0, 1);
+          add_this.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          add_this.operands[2].type = dxbc::OperandType::THIS_POINTER;
+          add_this.operands[2].num_components = 4;
+          add_this.operands[2].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+          add_this.operands[2].swizzle[0] = 1;
+          const auto h_this = run_ps({add_this, uout});
+          CHECK(h_this.find("+ 0u") == std::string::npos);
+        }
       }
     }
   }

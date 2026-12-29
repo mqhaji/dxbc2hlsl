@@ -152,7 +152,8 @@ std::string FormatComparisonPair(const dxbc::Operand& op_a,
                                  uint8_t mask, const EmitContext& ctx);
 
 bool IsNoOpSelfCopy(const dxbc::Instruction& inst, uint32_t inst_idx,
-                    uint32_t src_op_idx, const analysis::PhaseTypeInfo& pt);
+                    uint32_t src_op_idx, const analysis::PhaseTypeInfo& pt,
+                    uint32_t dst_slot = 0);
 
 // Central typed coercion — STRICT NO-OP when expr.type == target!
 TypedExpr Coerce(const TypedExpr& expr, ValueType target, EmitContext& ctx,

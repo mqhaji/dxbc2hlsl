@@ -155,11 +155,56 @@ bool IsNoOpSelfInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       }
     }
     if (all_int) {
-      if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
+      const auto is_zero = [&](const dxbc::Operand& op) {
+        return IsUniformImmBits(op, mask, 0u) || op.type == dxbc::OperandType::THIS_POINTER;
+      };
+      if (is_zero(inst.operands[2])) {
         return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
       }
-      if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
+      if (is_zero(inst.operands[1])) {
         return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
+      }
+    }
+    return false;
+  }
+  if ((inst.opcode == Op::I_SHL || inst.opcode == Op::U_SHR || inst.opcode == Op::I_SHR) && mask != 0) {
+    bool all_int = true;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      const auto db = pt.GetDefBank(inst_idx, 0, c);
+      if (db != StorageBank::UINT32 && db != StorageBank::SINT32) {
+        all_int = false;
+        break;
+      }
+    }
+    if (all_int && inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE) {
+      bool all_zero_shift = true;
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) != 0 && (inst.operands[2].imm32[inst.operands[2].SourceLane(c)] & 31u) != 0u) {
+          all_zero_shift = false;
+          break;
+        }
+      }
+      if (all_zero_shift) return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
+    }
+    return false;
+  }
+  if ((inst.opcode == Op::I_MAD || inst.opcode == Op::U_MAD) && inst.num_operands >= 4 && mask != 0) {
+    bool all_int = true;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((mask & (1u << c)) == 0) continue;
+      const auto db = pt.GetDefBank(inst_idx, 0, c);
+      if (db != StorageBank::UINT32 && db != StorageBank::SINT32) {
+        all_int = false;
+        break;
+      }
+    }
+    if (all_int) {
+      const auto is_zero = [&](const dxbc::Operand& op) {
+        return IsUniformImmBits(op, mask, 0u) || op.type == dxbc::OperandType::THIS_POINTER;
+      };
+      if (is_zero(inst.operands[1]) || is_zero(inst.operands[2])) {
+        return IsNoOpSelfCopy(inst, inst_idx, 3, pt);
       }
     }
     return false;
@@ -232,11 +277,12 @@ bool TryEmitDebugFunctionComment(const dxbc::Instruction& inst,
 }  // namespace
 
 bool IsNoOpSelfCopy(const dxbc::Instruction& inst, uint32_t inst_idx,
-                    uint32_t src_op_idx, const analysis::PhaseTypeInfo& pt) {
-  if (inst.saturate || inst.precise_mask != 0 || inst.num_operands <= src_op_idx) {
+                    uint32_t src_op_idx, const analysis::PhaseTypeInfo& pt,
+                    uint32_t dst_slot) {
+  if (inst.saturate || inst.precise_mask != 0 || inst.num_operands <= src_op_idx || inst.num_operands <= dst_slot) {
     return false;
   }
-  const auto& dst = inst.operands[0];
+  const auto& dst = inst.operands[dst_slot];
   const auto& src = inst.operands[src_op_idx];
   const uint8_t mask = dst.write_mask & 0xFu;
   if (dst.type != dxbc::OperandType::TEMP || src.type != dxbc::OperandType::TEMP || dst.Reg() != src.Reg() || src.modifier != dxbc::OperandModifier::NONE || dst.min_precision != dxbc::MinPrecision::DEFAULT || src.min_precision != dxbc::MinPrecision::DEFAULT || mask == 0) {
@@ -244,7 +290,7 @@ bool IsNoOpSelfCopy(const dxbc::Instruction& inst, uint32_t inst_idx,
   }
   for (uint8_t c = 0; c < 4; ++c) {
     if ((mask & (1u << c)) == 0) continue;
-    if (src.SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, src_op_idx, c) >= 0 || pt.GetDefBank(inst_idx, 0, c) != pt.GetUseBank(inst_idx, src_op_idx, c)) {
+    if (src.SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, src_op_idx, c) >= 0 || pt.GetDefBank(inst_idx, dst_slot, c) != pt.GetUseBank(inst_idx, src_op_idx, c)) {
       return false;
     }
   }

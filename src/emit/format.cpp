@@ -585,10 +585,9 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
     }
   }
 
-  // Require >=1 Uint32 operand and NO Sint32 (or negative immediate) operand,
-  // except small negative immediate offsets on I_ADD / I_MAD's addend, and
-  // at most one NEG modifier on I_ADD (unsigned mod-2^32 subtraction).
-  bool saw_uint = false;
+  // Require NO Sint32 / min16int (or negative immediate) operand, except small
+  // negative immediate offsets on I_ADD / I_MAD's addend, and at most one NEG
+  // modifier on I_ADD (unsigned mod-2^32 subtraction).
   uint32_t neg_count = 0;
   const uint32_t ops[3] = {src_a_idx, src_b_idx, src_c_idx};
   const uint32_t op_count = (src_c_idx != 0xFFFFFFFFu) ? 3u : 2u;
@@ -610,11 +609,10 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
     for (uint8_t c = 0; c < 4; ++c) {
       if ((mask & (1u << c)) == 0) continue;
       const ValueType nt = OperandNaturalIntType(op, inst_idx, oi, c, ctx);
-      if (nt == ValueType::SINT32) return false;
-      if (nt == ValueType::UINT32) saw_uint = true;
+      if (nt == ValueType::SINT32 || nt == ValueType::MIN16_INT) return false;
     }
   }
-  return saw_uint;
+  return true;
 }
 
 bool ShouldUseUnsignedIntCompare(const dxbc::Instruction& inst,

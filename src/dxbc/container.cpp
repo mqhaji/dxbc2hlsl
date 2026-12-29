@@ -40,8 +40,8 @@ bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
   }
   const uint32_t total_size = ReadU32(bytes, 24);
   const uint32_t chunk_count = ReadU32(bytes, 28);
-  if (total_size > bytes.size()) {
-    error = "DXBC totalSize exceeds input buffer";
+  if (total_size < 32 || total_size > bytes.size()) {
+    error = "DXBC totalSize out of bounds";
     return false;
   }
   if (chunk_count > (bytes.size() - 32) / 4) {

@@ -272,6 +272,17 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                                     expected_hint == ValueType::UINT32)
               ? ValueType::UINT32
               : ValueType::SINT32;
+      if (ctx.mode == Mode::READABLE) {
+        const auto is_zero = [&](const dxbc::Operand& o) {
+          return o.type == dxbc::OperandType::THIS_POINTER || (o.type == dxbc::OperandType::IMMEDIATE32 && o.modifier == dxbc::OperandModifier::NONE && o.imm32[o.SourceLane(dst_lane)] == 0u);
+        };
+        if (is_zero(inst.operands[2])) {
+          return finish(ReadOperandLane(inst.operands[1], dst_lane, add_t, def_inst_idx, 1, ctx));
+        }
+        if (is_zero(inst.operands[1])) {
+          return finish(ReadOperandLane(inst.operands[2], dst_lane, add_t, def_inst_idx, 2, ctx));
+        }
+      }
       return emit_bin("+", add_t);
     }
     case Op::I_NEG: {
@@ -325,9 +336,21 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx);
       return finish({"~" + WrapParens(a), ValueType::UINT32, 1, false, false, {}});
     }
-    case Op::I_SHL: return emit_bin("<<", ValueType::UINT32, true);
-    case Op::U_SHR: return emit_bin(">>", ValueType::UINT32, true);
-    case Op::I_SHR: return emit_bin(">>", ValueType::SINT32, true);
+    case Op::I_SHL:
+      if (ctx.mode == Mode::READABLE && inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE && (inst.operands[2].imm32[inst.operands[2].SourceLane(dst_lane)] & 31u) == 0u) {
+        return finish(ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx));
+      }
+      return emit_bin("<<", ValueType::UINT32, true);
+    case Op::U_SHR:
+      if (ctx.mode == Mode::READABLE && inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE && (inst.operands[2].imm32[inst.operands[2].SourceLane(dst_lane)] & 31u) == 0u) {
+        return finish(ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx));
+      }
+      return emit_bin(">>", ValueType::UINT32, true);
+    case Op::I_SHR:
+      if (ctx.mode == Mode::READABLE && inst.operands[2].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[2].modifier == dxbc::OperandModifier::NONE && (inst.operands[2].imm32[inst.operands[2].SourceLane(dst_lane)] & 31u) == 0u) {
+        return finish(ReadOperandLane(inst.operands[1], dst_lane, ValueType::SINT32, def_inst_idx, 1, ctx));
+      }
+      return emit_bin(">>", ValueType::SINT32, true);
     case Op::ITO_F: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::SINT32, def_inst_idx, 1, ctx);
       return finish({"(float)" + WrapParens(a), ValueType::FLOAT32, 1, false, false, {}, ExprPrec::UNARY});

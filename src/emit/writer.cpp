@@ -348,6 +348,8 @@ TypedExpr ReadOperandLane(const dxbc::Operand& op, uint8_t dst_lane,
     case dxbc::OperandType::THIS_POINTER: {
       res.type = ValueType::UINT32;
       res.code = "0u";
+      res.is_immediate = true;
+      res.imm_bits[0] = 0u;
       return Coerce(res, expected, ctx);
     }
     case dxbc::OperandType::OUTPUT: {

@@ -373,18 +373,17 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     case Op::SYNC: {
       const bool t = (inst.sync_flags & dxbc::sync_flags::THREADS_IN_GROUP) != 0;
       const bool g = (inst.sync_flags & dxbc::sync_flags::TGSM_MEMORY) != 0;
-      const bool ug = (inst.sync_flags & dxbc::sync_flags::UAV_MEMORY_GROUP) != 0;
-      const bool u = (inst.sync_flags & dxbc::sync_flags::UAV_MEMORY_GLOBAL) != 0;
-      if (t && (u || ug)) {
+      const bool u = (inst.sync_flags & (dxbc::sync_flags::UAV_MEMORY_GLOBAL | dxbc::sync_flags::UAV_MEMORY_GROUP)) != 0;
+      if (t && u && g) {
         ctx.Line("AllMemoryBarrierWithGroupSync();");
-      } else if (t && g) {
-        ctx.Line("GroupMemoryBarrierWithGroupSync();");
+      } else if (t && u) {
+        ctx.Line("DeviceMemoryBarrierWithGroupSync();");
       } else if (t) {
         ctx.Line("GroupMemoryBarrierWithGroupSync();");
+      } else if (u && g) {
+        ctx.Line("AllMemoryBarrier();");
       } else if (u) {
         ctx.Line("DeviceMemoryBarrier();");
-      } else if (ug) {
-        ctx.Line("AllMemoryBarrier();");
       } else if (g) {
         ctx.Line("GroupMemoryBarrier();");
       }

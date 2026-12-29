@@ -236,6 +236,85 @@ void TestFuzzDecoderAndCAbi() {
     ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SHEX, shex));
   }
 
+  // Crafted total_size < 32.
+  {
+    std::vector<uint8_t> tiny(40, 0);
+    tiny[0] = 'D';
+    tiny[1] = 'X';
+    tiny[2] = 'B';
+    tiny[3] = 'C';
+    WriteU32(tiny, 24, 16u);
+    ExerciseAllApis(tiny);
+  }
+
+  // Misaligned SHEX chunk at byte offset 33 (verifies zero alignment UB under UBSan).
+  {
+    std::vector<uint8_t> unaligned(32u + 4u + 1u + 8u + 8u, 0);
+    unaligned[0] = 'D';
+    unaligned[1] = 'X';
+    unaligned[2] = 'B';
+    unaligned[3] = 'C';
+    WriteU32(unaligned, 20, 1u);
+    WriteU32(unaligned, 24, static_cast<uint32_t>(unaligned.size()));
+    WriteU32(unaligned, 28, 1u);
+    WriteU32(unaligned, 32, 37u);  // non-4-byte aligned chunk offset
+    WriteU32(unaligned, 37, Fcc('S', 'H', 'E', 'X'));
+    WriteU32(unaligned, 41, 8u);
+    WriteU32(unaligned, 45, 0x00050050u);  // cs_5_0
+    WriteU32(unaligned, 49, 2u);
+    ExerciseAllApis(unaligned);
+  }
+
+  // DCL_FUNCTION_TABLE with huge table length (0xFFFFFFFFu) — must not OOM.
+  {
+    std::vector<uint8_t> shex(24, 0);
+    WriteU32(shex, 0, 0x00050050u);         // cs_5_0
+    WriteU32(shex, 4, 6u);                  // 6 dwords
+    WriteU32(shex, 8, (4u << 24) | 0x67u);  // DCL_FUNCTION_TABLE, len=4 dwords
+    WriteU32(shex, 12, 0u);                 // func_table_id
+    WriteU32(shex, 16, 0xFFFFFFFFu);        // huge table len
+    WriteU32(shex, 20, 0u);
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SHEX, shex));
+  }
+
+  // DCL_UAV_STRUCTURED with huge stride and DCL_TGSM_RAW with huge count — must not overflow/OOM.
+  {
+    std::vector<uint8_t> shex(48, 0);
+    WriteU32(shex, 0, 0x00050050u);  // cs_5_0
+    WriteU32(shex, 4, 12u);          // 12 dwords
+    // dcl_uav_structured u0, 0xFFFFFFFC
+    WriteU32(shex, 8, (4u << 24) | 0x9Eu);
+    WriteU32(shex, 12, 0x0010001Eu);  // u0 operand
+    WriteU32(shex, 16, 0u);
+    WriteU32(shex, 20, 0xFFFFFFFCu);  // huge stride
+    // dcl_tgsm_raw g0, 0x3FFFFFFF
+    WriteU32(shex, 24, (4u << 24) | 0x9Fu);
+    WriteU32(shex, 28, 0x0010001Fu);  // g0 operand
+    WriteU32(shex, 32, 0u);
+    WriteU32(shex, 36, 0x3FFFFFFFu);         // huge count
+    WriteU32(shex, 40, (1u << 24) | 0x3Eu);  // ret
+    WriteU32(shex, 44, (1u << 24) | 0x3Eu);
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SHEX, shex));
+  }
+
+  // Deeply nested RDEF struct array with elements=1000 — must not blow up FindBoolOffsetsRecursive.
+  {
+    std::vector<uint8_t> rdef(200, 0);
+    WriteU32(rdef, 0, 1u);   // cbCount
+    WriteU32(rdef, 4, 28u);  // cbOffset
+    WriteU32(rdef, 16, 0x0500u);
+    WriteU32(rdef, 32, 1u);        // varCount
+    WriteU32(rdef, 36, 52u);       // varOffset
+    WriteU32(rdef, 52 + 12, 92u);  // typeOffset
+    rdef[92] = 3;                  // STRUCT
+    rdef[100] = 0xE8;
+    rdef[101] = 0x03;           // elements = 1000
+    rdef[102] = 1;              // memberCount = 1
+    WriteU32(rdef, 104, 108u);  // memberOffset
+    WriteU32(rdef, 112, 92u);   // self-referential typeOff (cycle with elements=1000)
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_RDEF, rdef));
+  }
+
   // 3. Deterministic random bit-flips & dword corruptions (1,200 cases).
   uint64_t rng = 0xD8BC24151C0FFEE1ULL;
   for (int i = 0; i < 1200; ++i) {

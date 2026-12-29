@@ -253,16 +253,20 @@ void MarkShadowSamplers(const dxbc::DecodedShader& shader,
 
 void AnalyzeUavAndTgsmAtomics(const dxbc::DecodedShader& shader,
                               ShaderLayout& layout) {
+  constexpr uint64_t k_max_slot_count = 16384ull;
   for (auto& u : layout.uavs) {
     if (u.is_structured) {
-      const uint32_t dwords = std::max(1u, (u.stride + 3u) / 4u);
+      const uint64_t raw_dwords = (static_cast<uint64_t>(u.stride) + 3ull) / 4ull;
+      const uint32_t dwords = static_cast<uint32_t>(std::clamp<uint64_t>(raw_dwords, 1ull, k_max_slot_count));
       u.signed_dword_slots.assign(dwords, false);
     }
   }
   for (auto& g : layout.tgsm) {
-    const uint32_t dwords = g.is_structured
-                                ? std::max(1u, (g.stride + 3u) / 4u)
-                                : std::max(1u, (g.stride * g.count + 3u) / 4u);
+    const uint64_t raw_dwords =
+        g.is_structured
+            ? (static_cast<uint64_t>(g.stride) + 3ull) / 4ull
+            : (static_cast<uint64_t>(g.stride) * static_cast<uint64_t>(g.count) + 3ull) / 4ull;
+    const uint32_t dwords = static_cast<uint32_t>(std::clamp<uint64_t>(raw_dwords, 1ull, k_max_slot_count));
     g.signed_dword_slots.assign(dwords, false);
   }
 
