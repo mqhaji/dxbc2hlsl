@@ -2211,5 +2211,41 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
       const auto h = run_ps({mv1, mad});
       CHECK(h.find("((min16float") == std::string::npos);
     }
+
+    // Early-return if/else keeps `= 0` on r1 (avoids FXC X4000) while
+    // pre-initialized r0 still omits `= 0`.
+    {
+      dxbc::Instruction init_r0;
+      init_r0.opcode = dxbc::Opcode::ADD;
+      init_r0.num_operands = 3;
+      init_r0.operands[0] = make_temp(0, 1);
+      init_r0.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      init_r0.operands[2] = make_imm(0x3F800000u);
+      dxbc::Instruction if_c;
+      if_c.opcode = dxbc::Opcode::IF;
+      if_c.test_non_zero = true;
+      if_c.num_operands = 1;
+      if_c.operands[0] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction set_r1;
+      set_r1.opcode = dxbc::Opcode::ADD;
+      set_r1.num_operands = 3;
+      set_r1.operands[0] = make_temp(1, 1);
+      set_r1.operands[1] = make_temp(0, 0, true, 0);
+      set_r1.operands[2] = make_imm(0x3F800000u);
+      dxbc::Instruction el_c;
+      el_c.opcode = dxbc::Opcode::ELSE;
+      dxbc::Instruction ret_c;
+      ret_c.opcode = dxbc::Opcode::RET;
+      dxbc::Instruction ei_c;
+      ei_c.opcode = dxbc::Opcode::END_IF;
+      dxbc::Instruction out_c;
+      out_c.opcode = dxbc::Opcode::ADD;
+      out_c.num_operands = 3;
+      out_c.operands[0] = make_out_m(0, 1);
+      out_c.operands[1] = make_temp(0, 0, true, 0);
+      out_c.operands[2] = make_temp(1, 0, true, 0);
+      const auto h = run_ps({init_r0, if_c, set_r1, el_c, ret_c, ei_c, out_c});
+      CHECK(h.find("r0, r1 = 0;") != std::string::npos);
+    }
   }
 }

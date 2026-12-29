@@ -316,6 +316,45 @@ void ComputeDefiniteInit(
   std::vector<uint64_t> tmp_in(words, 0ULL);
   std::vector<UpwardRead> upward_reads;
 
+  // FXC conservatively warns X4000 on variables initialized in one branch of an
+  // if/else whose sibling branch terminates early (return/break/continue). Add
+  // the enclosing if-header block as an extra predecessor of the merge block so
+  // those variables keep `= 0`.
+  std::vector<std::vector<uint32_t>> fxc_extra_preds(num_blocks);
+  {
+    struct IfEntry {
+      uint32_t if_idx;
+      uint32_t else_idx;
+    };
+    std::vector<IfEntry> if_stack;
+    for (uint32_t i = 0; i < n; ++i) {
+      const auto op = phase.insts[i].opcode;
+      if (op == dxbc::Opcode::IF) {
+        if_stack.push_back({i, n});
+      } else if (op == dxbc::Opcode::ELSE && !if_stack.empty()) {
+        if_stack.back().else_idx = i;
+      } else if (op == dxbc::Opcode::END_IF && !if_stack.empty()) {
+        const IfEntry e = if_stack.back();
+        if_stack.pop_back();
+        if (e.else_idx < n && e.else_idx > e.if_idx && i > e.else_idx && i + 1 < n) {
+          const uint32_t if_blk = cfg.inst_to_block[e.if_idx];
+          const uint32_t after_blk = cfg.inst_to_block[i + 1];
+          const uint32_t then_tail = cfg.inst_to_block[e.else_idx - 1];
+          const uint32_t else_tail = cfg.inst_to_block[i - 1];
+          if (if_blk < num_blocks && after_blk < num_blocks && then_tail < num_blocks && else_tail < num_blocks) {
+            auto flows_to = [&](uint32_t blk_id) {
+              const auto& succ = cfg.blocks[blk_id].succ;
+              return std::find(succ.begin(), succ.end(), after_blk) != succ.end();
+            };
+            if (!flows_to(then_tail) || !flows_to(else_tail)) {
+              fxc_extra_preds[after_blk].push_back(if_blk);
+            }
+          }
+        }
+      }
+    }
+  }
+
   if (words > 0) {
     block_gen.resize(static_cast<size_t>(num_blocks) * words, 0ULL);
     def_in.resize(static_cast<size_t>(num_blocks) * words, 0ULL);
@@ -392,6 +431,12 @@ void ComputeDefiniteInit(
             if (!reachable[pr]) continue;
             any_pred = true;
             const size_t pbase = static_cast<size_t>(pr) * words;
+            for (size_t w = 0; w < words; ++w) tmp_in[w] &= def_out[pbase + w];
+          }
+          for (uint32_t ep : fxc_extra_preds[b]) {
+            if (!reachable[ep]) continue;
+            any_pred = true;
+            const size_t pbase = static_cast<size_t>(ep) * words;
             for (size_t w = 0; w < words; ++w) tmp_in[w] &= def_out[pbase + w];
           }
           if (!any_pred) std::fill(tmp_in.begin(), tmp_in.end(), 0ULL);

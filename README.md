@@ -13,6 +13,7 @@ C++20 decompiler for Direct3D DXBC bytecode (Shader Model 4.0 to 5.1) to HLSL, b
 - Reflection-driven `cbuffer` structs, `packoffset`, and `// RDEF layout:` comments on raw indexed buffers, plus `SDBG` debug metadata, inline function scope comments, and embedded source extraction.
 - Stage-accurate output structs (`VSOut`, `DSOut`, `PSOut`), selective zero-initialization (omitting `= 0` on definitely-initialized temps/outputs in `readable` mode), `else if` / `if (a && b)` merging, `[loop] for` and `[loop] while` recovery, compound assignments, and folded immediate dword offsets.
 - Bit-exact intrinsic collapses in `readable` mode: `saturate`, `clamp`, `pow`, `lerp`, `length`, `distance`, `normalize`, `step`, `smoothstep`, `reflect`, `sign`, `exp`, `log`, `faceforward`, `any`, and `all`.
+- Clean batch handling for mixed dump folders and multi-file selections: DX9 (SM 1.x–3.0) and DXIL (SM 6.0+) shaders are skipped automatically with a concise summary count (single explicit unsupported inputs still report a clear error).
 
 ## Usage
 
@@ -42,7 +43,7 @@ dxbc2hlsl <input.cso|dir>... [-o <out.hlsl|out_dir>] [-j <1..N>]
 
 ### Drag-and-Drop & Explorer SendTo
 
-Drop one or more `.cso` files or folders onto `dxbc2hlsl.exe` to write sibling `.hlsl` files in `readable` mode (the console pauses only on error). To add an optional Explorer SendTo shortcut:
+Drop one or more `.cso` files or folders onto `dxbc2hlsl.exe` to write sibling `.hlsl` files in `readable` mode (mixed DX9/DXIL files in folders or multi-file selections are skipped automatically; the console pauses only on error). To add an optional Explorer SendTo shortcut:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install_sendto.ps1

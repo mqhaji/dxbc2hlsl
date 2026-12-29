@@ -550,11 +550,11 @@ int main(int argc, char** argv) {
       if (!MatchesStageFilter(bytes, stage_filter)) continue;
       const auto info = dxbc2hlsl::Inspect(bytes);
       if (!info.ok) {
-        if (item.from_dir && IsUnsupportedDxilError(info.error)) {
+        if ((item.from_dir || files.size() > 1) && IsUnsupportedDxilError(info.error)) {
           ++skipped_dxil;
           continue;
         }
-        if (item.from_dir && IsUnsupportedDx9Error(info.error)) {
+        if ((item.from_dir || files.size() > 1) && IsUnsupportedDx9Error(info.error)) {
           ++skipped_dx9;
           continue;
         }
@@ -671,11 +671,11 @@ int main(int argc, char** argv) {
 
       const auto result = dxbc2hlsl::Decompile(bytes, options);
       if (!result.ok) {
-        if (item.from_dir && IsUnsupportedDxilError(result.error)) {
+        if ((item.from_dir || files.size() > 1) && IsUnsupportedDxilError(result.error)) {
           skipped_dxil.fetch_add(1);
           continue;
         }
-        if (item.from_dir && IsUnsupportedDx9Error(result.error)) {
+        if ((item.from_dir || files.size() > 1) && IsUnsupportedDx9Error(result.error)) {
           skipped_dx9.fetch_add(1);
           continue;
         }
