@@ -140,6 +140,13 @@ $cases = @(
     @(4, "gs_5_0", "eq_gs_triadj_points", "hlsl"),
     @(4, "cs_5_0", "eq_cs_doubles_adv", "hlsl"),
     @(4, "hs_5_0", "eq_hs_int_x0", "hlsl"),
+    @(4, "ps_4_0", "eq_ps_40_tex_mrt_depth", "hlsl"),
+    @(4, "vs_4_0", "eq_vs_40_int_skin_clip", "hlsl"),
+    @(4, "ps_4_1", "eq_ps_41_msaa_gather_cov", "hlsl"),
+    @(4, "vs_4_1", "eq_vs_41_packed_flow", "hlsl"),
+    @(4, "gs_4_1", "eq_gs_41_adj_rt", "hlsl"),
+    @(4, "cs_4_0", "eq_cs_40_raw_tgsm", "hlsl"),
+    @(4, "cs_4_1", "eq_cs_41_struct_tgsm", "hlsl"),
     @(4, "cs_5_0", "asm_edge_ops", "fixture")
 )
 

@@ -32,7 +32,7 @@ Contributor and automation guidance for `dxbc2hlsl`.
   Must build with **0 errors and 0 `/W4` warnings**.
 - **Unit tests**:
   `bin\Release\unit_tests.exe`
-- **Equivalence suite** (172 tests: 85 HLSL x full/stripped + 2 binary fixtures, 0-ULP on WARP):
+- **Equivalence suite** (186 tests: 92 HLSL x full/stripped + 2 binary fixtures, 0-ULP on WARP):
   `powershell -ExecutionPolicy Bypass -File tests\verify.ps1`
   `powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -DecompileMode exact`
   Add `-Filter <regex>` to iterate on a single test, `-Mode full|stripped` for one reflection mode, or `-Hardware` to run on a hardware GPU.

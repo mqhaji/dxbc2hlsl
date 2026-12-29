@@ -1790,4 +1790,185 @@ void eq_ps_uint_f16_target(float4 pos : SV_Position, float2 uv : TEXCOORD0,
     c1 = uint2(h0, h1 | (asuint(pos.x) & 0xFFFF0000u));
     c2 = int2((int)h0, -(int)h1);
 }
+
+#elif defined(EQ_PS_40_TEX_MRT_DEPTH)
+Texture2D<float4> eq40Tex : register(t0);
+SamplerState eq40Samp : register(s0);
+SamplerComparisonState eq40Cmp : register(s1);
+cbuffer Eq40PsCb : register(b0) {
+    float4 eq40Params;
+    float eq40CmpRef;
+};
+struct Eq40PsOut {
+    float4 c0 : SV_Target0;
+    float4 c1 : SV_Target1;
+    float depth : SV_Depth;
+};
+Eq40PsOut eq_ps_40_tex_mrt_depth(float4 pos : SV_Position, float2 uv : TEXCOORD0, bool isFront : SV_IsFrontFace) {
+    Eq40PsOut o;
+    if (uv.x < 0.02) discard;
+    uint w, h, levels;
+    eq40Tex.GetDimensions(0, w, h, levels);
+    float4 s0 = eq40Tex.Sample(eq40Samp, uv);
+    float4 s1 = eq40Tex.SampleBias(eq40Samp, uv, eq40Params.x);
+    float4 s2 = eq40Tex.SampleLevel(eq40Samp, uv, 0.0);
+    float4 s3 = eq40Tex.SampleGrad(eq40Samp, uv, ddx(uv), ddy(uv));
+    float cmp = eq40Tex.SampleCmpLevelZero(eq40Cmp, uv, eq40CmpRef);
+    float4 ld = eq40Tex.Load(int3(int2(pos.xy) & 7, 0));
+    float3 d = ddx(s0.xyz) + ddy(s1.xyz);
+    o.c0 = (s0 + s2) * 0.5 + ld * (isFront ? 1.0 : 0.5);
+    o.c1 = float4(d, cmp + (float)w * 0.001 + (float)h * 0.001) + s3 * 0.25;
+    o.depth = saturate(uv.y * 0.5 + 0.25);
+    return o;
+}
+
+#elif defined(EQ_VS_40_INT_SKIN_CLIP)
+cbuffer Eq40VsCb : register(b0) {
+    float4 eq40Rows[4];
+    float4 eq40Plane;
+    uint eq40Mask;
+};
+struct Eq40VsIn {
+    float3 pos : POSITION0;
+    uint4 idx : BLENDINDICES0;
+    float2 uv : TEXCOORD0;
+    uint vid : SV_VertexID;
+    uint iid : SV_InstanceID;
+};
+struct Eq40VsOut {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    uint tag : TEXCOORD1;
+    float clip : SV_ClipDistance0;
+    float cull : SV_CullDistance0;
+};
+Eq40VsOut eq_vs_40_int_skin_clip(Eq40VsIn i) {
+    Eq40VsOut o;
+    uint k = (i.idx.x + i.vid + i.iid) & 3u;
+    float4 row = eq40Rows[k];
+    float4 wp = float4(i.pos, 1.0) + row * 0.25;
+    o.pos = wp;
+    o.uv = i.uv + float2((float)(i.vid & 3u), (float)(i.iid & 3u)) * 0.125;
+    o.tag = ((i.idx.y << 2u) | (i.idx.z & 3u)) ^ eq40Mask ^ (i.vid + i.iid * 7u);
+    o.clip = dot(wp, eq40Plane);
+    o.cull = dot(wp, -eq40Plane) + 2.0;
+    return o;
+}
+
+#elif defined(EQ_PS_41_MSAA_GATHER_COV)
+Texture2DMS<float4, 4> eq41Ms : register(t0);
+Texture2D<float4> eq41Tex : register(t1);
+SamplerState eq41Samp : register(s0);
+struct Eq41PsOut {
+    float4 col : SV_Target0;
+    uint cov : SV_Coverage;
+};
+Eq41PsOut eq_ps_41_msaa_gather_cov(float4 pos : SV_Position, float2 uv : TEXCOORD0, uint si : SV_SampleIndex) {
+    Eq41PsOut o;
+    int2 px = int2(pos.xy) & 7;
+    float4 ms = eq41Ms.Load(px, si & 3u);
+    float2 sp = eq41Ms.GetSamplePosition(si & 3u);
+    float4 gt = eq41Tex.Gather(eq41Samp, uv);
+    float lod = eq41Tex.CalculateLevelOfDetail(eq41Samp, uv);
+    o.col = ms + gt * 0.25 + float4(sp, lod, 0.0);
+    o.cov = (1u << (si & 3u)) | 0x2u;
+    return o;
+}
+
+#elif defined(EQ_VS_41_PACKED_FLOW)
+cbuffer Eq41VsCb : register(b0) {
+    float4 eq41A;
+    float4 eq41B;
+    uint eq41Sel;
+};
+struct Eq41VsOut {
+    float4 pos : SV_Position;
+    float4 val : TEXCOORD0;
+    int code : TEXCOORD1;
+};
+Eq41VsOut eq_vs_41_packed_flow(float3 p : POSITION0, float2 uv : TEXCOORD0, int k : TEXCOORD1) {
+    Eq41VsOut o;
+    float3 acc = normalize(p + float3(0.0, 0.0, 1.0));
+    [loop] for (uint i = 0; i < (eq41Sel & 3u) + 1u; ++i) {
+        acc = lerp(acc, eq41A.xyz, 0.25) + float3(abs(uv.x), 0.0, (float)i * 0.125);
+    }
+    int code = k;
+    [call] switch (eq41Sel & 3u) {
+        case 0: code = (k + 3) * 2; break;
+        case 1: code = (k - 1) ^ 5; break;
+        case 2: code = (k << 1) + 7; break;
+        default: code = -k; break;
+    }
+    o.pos = float4(acc + eq41B.xyz * 0.1, 1.0);
+    o.val = float4(acc, eq41A.w);
+    o.code = code;
+    return o;
+}
+
+#elif defined(EQ_GS_41_ADJ_RT)
+struct Eq41GsIn {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+struct Eq41GsOut {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+    uint rt : SV_RenderTargetArrayIndex;
+    uint vp : SV_ViewportArrayIndex;
+};
+[maxvertexcount(4)]
+void eq_gs_41_adj_rt(lineadj Eq41GsIn inp[4], uint primId : SV_PrimitiveID, inout TriangleStream<Eq41GsOut> stream) {
+    uint baseRt = primId & 1u;
+    uint baseVp = (primId >> 1u) & 1u;
+    [unroll] for (uint i = 0; i < 3; ++i) {
+        Eq41GsOut o;
+        o.pos = (inp[i].pos + inp[3].pos * 0.125);
+        o.uv = inp[i].uv + float2((float)i * 0.1, 0.0);
+        o.rt = baseRt;
+        o.vp = baseVp;
+        stream.Append(o);
+    }
+    stream.RestartStrip();
+    if ((primId & 1u) != 0u) {
+        Eq41GsOut o;
+        o.pos = inp[1].pos;
+        o.uv = inp[2].uv;
+        o.rt = baseRt;
+        o.vp = baseVp;
+        stream.Append(o);
+        stream.RestartStrip();
+    }
+}
+
+#elif defined(EQ_CS_40_RAW_TGSM)
+ByteAddressBuffer eq40RawIn : register(t0);
+RWByteAddressBuffer eq40RawOut : register(u0);
+groupshared uint eq40Shared[4];
+[numthreads(4, 1, 1)]
+void eq_cs_40_raw_tgsm(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+    uint v = eq40RawIn.Load(tid.x * 4u);
+    eq40Shared[gi] = v ^ (tid.x * 17u + 3u);
+    GroupMemoryBarrierWithGroupSync();
+    uint partner = eq40Shared[(gi + 1u) & 3u];
+    eq40RawOut.Store(tid.x * 4u, eq40Shared[gi] + partner);
+}
+
+#elif defined(EQ_CS_41_STRUCT_TGSM)
+struct Eq41Item { float4 v; uint k; };
+StructuredBuffer<Eq41Item> eq41SbIn : register(t0);
+RWStructuredBuffer<Eq41Item> eq41SbOut : register(u0);
+groupshared Eq41Item eq41Shared[4];
+[numthreads(4, 1, 1)]
+void eq_cs_41_struct_tgsm(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
+    Eq41Item it = eq41SbIn[tid.x];
+    it.v = it.v * 1.5 + float4((float)tid.x, (float)gi, 0.25, 0.0);
+    it.k = it.k + (gi * 3u + 1u);
+    eq41Shared[gi] = it;
+    GroupMemoryBarrierWithGroupSync();
+    Eq41Item nb = eq41Shared[(gi + 2u) & 3u];
+    Eq41Item res;
+    res.v = eq41Shared[gi].v + nb.v * 0.5;
+    res.k = eq41Shared[gi].k ^ nb.k;
+    eq41SbOut[tid.x] = res;
+}
 #endif
