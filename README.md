@@ -12,7 +12,7 @@ C++20 decompiler for Direct3D DXBC bytecode (Shader Model 4.0 to 5.1) to HLSL, b
 - Per-lane live-range splitting, exact expression type propagation, native `uint` system values, and `bool` comparison fusion to avoid unnecessary bitcasts.
 - Reflection-driven `cbuffer` structs, `packoffset`, and `// RDEF layout:` comments on raw indexed buffers, plus `SDBG` debug metadata, inline function scope comments, and embedded source extraction.
 - Stage-accurate output structs (`VSOut`, `DSOut`, `PSOut`), selective zero-initialization (omitting `= 0` on definitely-initialized temps/outputs in `readable` mode), `else if` / `if (a && b)` merging, `[loop] for` and `[loop] while` recovery, compound assignments, and folded immediate dword offsets.
-- Bit-exact intrinsic collapses in `readable` mode: `saturate`, `clamp`, `pow`, `lerp`, `length`, `distance`, `normalize`, `step`, `smoothstep`, `reflect`, `sign`, `exp`, `log`, `faceforward`, `any`, and `all`.
+- Bit-exact intrinsic collapses in `readable` mode: `saturate`, `clamp`, `pow`, `lerp`, `length`, `distance`, `normalize`, `step`, `smoothstep`, `reflect`, `sign`, `exp`, `log`, `faceforward`, `firstbithigh`, `any`, and `all`.
 - Clean batch handling for mixed dump folders and multi-file selections: DX9 (SM 1.x–3.0) and DXIL (SM 6.0+) shaders are skipped automatically with a concise summary count (single explicit unsupported inputs still report a clear error).
 
 ## Usage

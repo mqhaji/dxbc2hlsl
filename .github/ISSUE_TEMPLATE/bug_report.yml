@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a decompilation, compilation, or runtime mismatch issue
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please attach the offending `.cso` shader whenever possible so the issue can be reproduced directly.
+        Note: `dxbc2hlsl` supports DXBC (Shader Model 4.0–5.1) only; DX9 (SM 1.x–3.0) and DXIL (SM 6.0+) are out of scope.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Issue type
+      options:
+        - Decompile failure / crash
+        - FXC compile failure (`--validate`)
+        - Runtime output mismatch (ULP / rendering bug)
+        - Readability / formatting issue
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe what happened and what you expected (include any error message or ULP diff).
+    validations:
+      required: true
+
+  - type: textarea
+    id: shader
+    attributes:
+      label: Shader file (`.cso`)
+      description: Drag and drop the `.cso` file here (zipped if GitHub rejects the extension) or provide a link.
+    validations:
+      required: true
+
+  - type: textarea
+    id: info
+    attributes:
+      label: "`dxbc2hlsl --info` output"
+      description: Optional output of `dxbc2hlsl --info <shader.cso>`.
+      render: text
+
+  - type: input
+    id: context
+    attributes:
+      label: Game / engine / shader model
+      placeholder: "e.g. Example Game (Unreal Engine 4, ps_5_0)"
+
+  - type: input
+    id: version
+    attributes:
+      label: "`dxbc2hlsl --version`"
+      placeholder: "e.g. dxbc2hlsl 1.0.0 (or commit SHA)"
+
+  - type: input
+    id: flags
+    attributes:
+      label: Command flags used
+      placeholder: "e.g. default (readable), --mode exact, --validate"
