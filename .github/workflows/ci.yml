@@ -31,7 +31,33 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup MSVC x64 + Ninja
-        uses: ilammy/msvc-dev-cmd@v1
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { Write-Error "Visual Studio C++ tools not found"; exit 1 }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
+          $before = @{}
+          Get-ChildItem Env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          $output = cmd.exe /c "`"$vcvars`" >nul && set"
+          if ($LASTEXITCODE -ne 0) { Write-Error "vcvars64.bat failed"; exit $LASTEXITCODE }
+          $oldPath = $before['Path']
+          foreach ($line in $output) {
+            $eq = $line.IndexOf('=')
+            if ($eq -le 0) { continue }
+            $name = $line.Substring(0, $eq)
+            $val = $line.Substring($eq + 1)
+            if ($name -ieq 'PATH') {
+              $oldSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+              foreach ($p in ($oldPath -split ';')) { if ($p) { [void]$oldSet.Add($p) } }
+              $newEntries = @($val -split ';' | Where-Object { $_ -and -not $oldSet.Contains($_) })
+              [array]::Reverse($newEntries)
+              foreach ($p in $newEntries) { $p | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+            } elseif (-not $before.ContainsKey($name) -or $before[$name] -ne $val) {
+              if ($val -match "`r|`n") { continue }
+              "$name=$val" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            }
+          }
 
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.11
