@@ -21,17 +21,17 @@ int main() {
   TestCfgLoopBreakBeforeElse();
   TestLdStructuredSwizzle();
   TestMixedBankMovUsesUintCarrier();
-  TestWave1StructMatrixCBufferAndPolish();
-  TestWave2MadPreciseAndWhileLoop();
-  TestWave3SdbgExtractInspectAndCAbi();
-  TestWave4PerfLookupsAndPolish();
-  TestWave5BroadcastCoordParenAndRdef();
-  TestWave6InstructionCollapses();
-  TestWave7MovAbsOnUintTemp();
-  TestPhase2ReadabilityPolish();
+  TestStructMatrixCBufferAndFormatting();
+  TestMadPreciseAndWhileLoop();
+  TestSdbgExtractInspectAndCAbi();
+  TestLookupTablesAndFormatting();
+  TestBroadcastCoordAndPartialRdef();
+  TestInstructionCollapses();
+  TestMovAbsOnUintTemp();
+  TestReadabilityFormatting();
   TestDp4ClobberBlocksFusion();
   TestDynamicNamedCBufferAndRenoDxFormatting();
-  TestWave8ExtraCollapsesIfAndRdefComments();
+  TestExtraCollapsesIfAndRdefComments();
   TestSharedLibraryDllExports();
   TestFuzzDecoderAndCAbi();
   if (g_failures > 0) {

@@ -131,12 +131,12 @@ Release builds write PDBs to `bin\Release\dxbc2hlsl.pdb` and `bin\Release\dxbc2h
 | --- | --- | --- | --- |
 | Death Stranding DC (Decima, SM 5.1) | 400 / 400 | 300 / 300 (`0` `X4000`) | 30 / 30 EXACT (`/Gis`) |
 | Avatar: Frontiers of Pandora (Snowdrop, SM 5.1) | 400 / 400 | 30 / 30 | 0 FAIL |
-| Metal Gear Solid V (Fox, SM 5.0 + `SDBG`) | 300 / 300 | 300 / 300 (`0` `X4000`) | 30 / 30 0-ULP (`/Gis`)* |
-| Quantum Break (Northlight, SM 5.0) | 1,336 / 1,336 | 1,336 / 1,336 | 247 / 247 EXACT (0 FAIL)† |
-| Mirror's Edge Catalyst (Frostbite, SM 5.0) | 13,356 / 13,356 | 13,356 / 13,356 | 239 / 239 EXACT (0 FAIL)† |
-| Grand Theft Auto V (RAGE, SM 4.0 / 4.1) | 4,040 / 4,040 | 469 / 469 (`0` `X4000`) | 60 / 60 EXACT (`/O3`) |
+| Metal Gear Solid V (Fox, SM 5.0 + `SDBG`) | 1,624 / 1,624 | 1,624 / 1,624 (`0` `X4000`) | 80 / 80 0-ULP (`/Gis`)* |
+| Quantum Break (Northlight, SM 5.0) | 1,352 / 1,352 | 1,352 / 1,352 (`0` `X4000`) | 247 / 247 EXACT (0 FAIL)† |
+| Mirror's Edge Catalyst (Frostbite, SM 5.0) | 13,356 / 13,356 | 13,356 / 13,356 (`0` `X4000`) | 239 / 239 EXACT (0 FAIL)† |
+| Grand Theft Auto V (RAGE, SM 4.0 / 4.1 / 5.0) | 4,221 / 4,221 | 4,221 / 4,221 (`0` `X4000`) | 60 / 60 EXACT (`/O3`) |
 
-\* 29 EXACT + 1 `ULP_OK` (`0` mismatches, `0` ULP, `0.0` max abs diff) on synthetic WARP inputs under `/O3 /Gis`.
+\* All verified 0-ULP (`0` mismatches, `0` ULP, `0.0` max abs diff) on synthetic WARP inputs under `/O3 /Gis`.
 
 † Excluded shaders on synthetic WARP inputs fail or hang identically on `orig vs orig` (3 QB BVH traversal shaders, 2 MEC infinite-loop shaders, and 9 MEC multi-threaded atomic shaders whose output depends on thread scheduling order).
 

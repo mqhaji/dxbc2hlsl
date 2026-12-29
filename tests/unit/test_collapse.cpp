@@ -3,7 +3,7 @@
 
 #include "test_common.h"
 
-void TestWave6InstructionCollapses() {
+void TestInstructionCollapses() {
   using namespace dxbc2hlsl;
   auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false, uint8_t s0 = 0, uint8_t s1 = 1, uint8_t s2 = 2, uint8_t s3 = 3) {
     dxbc::Operand op;
@@ -383,7 +383,7 @@ void TestWave6InstructionCollapses() {
   }
 }
 
-void TestWave8ExtraCollapsesIfAndRdefComments() {
+void TestExtraCollapsesIfAndRdefComments() {
   using namespace dxbc2hlsl;
   auto make_temp = [](uint32_t reg, uint8_t mask, bool is_src = false,
                       uint8_t s0 = 0, uint8_t s1 = 1, uint8_t s2 = 2, uint8_t s3 = 3) {

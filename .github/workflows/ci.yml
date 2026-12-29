@@ -162,8 +162,14 @@ jobs:
           Write-Host "Using FXC: $fxc"
           New-Item -ItemType Directory -Force build\verify | Out-Null
           Set-Content -Path build\verify\dxbc2hlsl_exact.cmd -Value '@"%~dp0..\..\bin\Release\dxbc2hlsl.exe" --mode exact %*' -Encoding ASCII
-          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4 -WarpJobs 1
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4 -WarpJobs 1 | Tee-Object -Variable verifyOut
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $summaryLine = $verifyOut | Select-String -Pattern 'SUMMARY: total=(\d+) EXACT=(\d+)' | Select-Object -Last 1
+          if (-not $summaryLine) { Write-Error "Could not parse verified count from verify.ps1 output"; exit 1 }
+          $total = [int]$summaryLine.Matches[0].Groups[1].Value
+          $exact = [int]$summaryLine.Matches[0].Groups[2].Value
+          if ($exact -ne $total -or $total -le 0) { Write-Error "Unexpected verified count: $exact/$total"; exit 1 }
+          "$exact/$total" | Set-Content -Path build\verify\verified_count.txt -Encoding ASCII
           & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd -Jobs 4 -WarpJobs 1 -SkipOrigCompile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -198,8 +204,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $sha = "${{ github.sha }}".Substring(0, 7)
+          $verified = (Get-Content build\verify\verified_count.txt -Raw).Trim()
           $notes = @'
-          Rolling build from `main` (`__SHA__`). Verified **172/172 EXACT (0 ULP)** on WARP in both `readable` and `exact` modes.
+          Rolling build from `main` (`__SHA__`). Verified **__VERIFIED__ EXACT (0 ULP)** on WARP in both `readable` and `exact` modes.
 
           ### Package Contents (`dxbc2hlsl-win64.zip`)
           - `dxbc2hlsl.exe` / `dxbc2hlsl.pdb` — standalone CLI (drag-and-drop or command line)
@@ -221,16 +228,16 @@ jobs:
           - **DXBC Shader Model 4.0–5.1** (D3D10/D3D11/D3D12 legacy bytecode).
           - **DX9 (SM 1.x–3.0)** and **DXIL (SM 6.0+)** shaders are out of scope and are skipped automatically when processing mixed dump folders.
           '@
-          $notes.Replace('__SHA__', $sha) | Set-Content -Path build\release_notes.md -Encoding UTF8
-          git tag -f latest ${{ github.sha }}
-          git push origin refs/tags/latest --force
+          $notes.Replace('__SHA__', $sha).Replace('__VERIFIED__', $verified) | Set-Content -Path build\release_notes.md -Encoding UTF8
           gh release view latest 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release edit latest --title "Latest" --notes-file build\release_notes.md --prerelease=false --latest
-            gh release upload latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --clobber
-          } else {
-            gh release create latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --title "Latest" --notes-file build\release_notes.md --latest
+            gh release delete latest --yes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          git tag -f latest ${{ github.sha }}
+          git push origin refs/tags/latest --force
+          gh release create latest build\dxbc2hlsl-win64.zip build\SHA256SUMS.txt --title "Latest" --notes-file build\release_notes.md --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   linux-build:
     runs-on: ubuntu-latest

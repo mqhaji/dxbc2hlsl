@@ -17,7 +17,7 @@
 namespace dxbc2hlsl::analysis {
 
 struct SigField {
-  std::string field_name;  // e.g. "v0", "o1", "oDepth"
+  std::string field_name;  // e.g. "v_pos", "target0", "depth"
   std::string semantic;    // e.g. "TEXCOORD0", "SV_Position", "SV_Target1"
   uint32_t reg = 0;
   uint32_t stream = 0;

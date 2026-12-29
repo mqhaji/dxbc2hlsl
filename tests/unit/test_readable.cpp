@@ -151,7 +151,7 @@ void TestReadableModeNamedCBufferAndFolding() {
   CHECK(hlsl.find("if (!r0_b.y)") != std::string::npos && hlsl.find(">=") == std::string::npos);  // NaN-safe float negation without redundant parens!
 }
 
-void TestWave1StructMatrixCBufferAndPolish() {
+void TestStructMatrixCBufferAndFormatting() {
   using namespace dxbc2hlsl;
   dxbc::DecodedShader shader;
   shader.stage = dxbc::ShaderStage::PIXEL;
@@ -408,7 +408,7 @@ void TestWave1StructMatrixCBufferAndPolish() {
   }
 }
 
-void TestWave2MadPreciseAndWhileLoop() {
+void TestMadPreciseAndWhileLoop() {
   using namespace dxbc2hlsl;
   dxbc::DecodedShader shader;
   shader.stage = dxbc::ShaderStage::PIXEL;
@@ -629,7 +629,7 @@ void TestWave2MadPreciseAndWhileLoop() {
   CHECK(hlsl.find("while (true)") == std::string::npos);
 }
 
-void TestWave4PerfLookupsAndPolish() {
+void TestLookupTablesAndFormatting() {
   using namespace dxbc2hlsl;
   // 1. O(1) resource lookup (both < 64 and >= 64 fallback).
   analysis::ShaderLayout layout;
@@ -714,7 +714,7 @@ void TestWave4PerfLookupsAndPolish() {
   CHECK(hlsl.find("r0.w = -v_pos.y;") != std::string::npos);
 }
 
-void TestWave5BroadcastCoordParenAndRdef() {
+void TestBroadcastCoordAndPartialRdef() {
   using namespace dxbc2hlsl;
   // 1. StoreUavTyped on RWTexture2D with broadcast 0u must emit uint2(0u, 0u)
   dxbc::DecodedShader cs;
@@ -864,7 +864,7 @@ void TestWave5BroadcastCoordParenAndRdef() {
   CHECK(hlsl.find("mad(-v_pos.x, mScale, mBias)") != std::string::npos);
 }
 
-void TestWave7MovAbsOnUintTemp() {
+void TestMovAbsOnUintTemp() {
   using namespace dxbc2hlsl;
   dxbc::DecodedShader cs;
   cs.stage = dxbc::ShaderStage::COMPUTE;
@@ -941,7 +941,7 @@ void TestWave7MovAbsOnUintTemp() {
   }
 }
 
-void TestPhase2ReadabilityPolish() {
+void TestReadabilityFormatting() {
   using namespace dxbc2hlsl;
   auto make_temp = [](uint32_t reg, uint8_t mask) {
     dxbc::Operand op;
@@ -2248,8 +2248,8 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
       CHECK(h.find("r0, r1 = 0;") != std::string::npos);
     }
 
-    // Audit batch: unsigned I_EQ/I_NE, unsigned I_ADD sub, I_MAD +=, abs(),
-    // idempotent min/max, -0.0 vector ADD, * 1.0 / / 1.0, and non-imm for init.
+    // Unsigned I_EQ/I_NE, unsigned I_ADD sub, I_MAD +=, abs(), idempotent
+    // min/max, -0.0 vector ADD, * 1.0 / / 1.0, and non-imm for init.
     {
       // 1. I_EQ with uint temp + 1 -> r0_u.x == 1u; negative -1 stays signed.
       dxbc::Instruction u_src;
@@ -2465,9 +2465,8 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
       CHECK(h_norm.find("normalize(cb0[0].xyz)") != std::string::npos);
     }
 
-    // Batch 2: self-no-op and 0xffffffff before discard, SELECT_ZERO uint
-    // compare, mad(x, 1.0, c), add x, -0.0, De Morgan inversion, and
-    // float-ALU LD_RAW asfloat (no asfloatbits).
+    // Self-no-op and 0xffffffff before discard, SELECT_ZERO uint compare,
+    // mad(x, 1.0, c), add x, -0.0, De Morgan inversion, and float-ALU LD_RAW.
     {
       // 1. Self-no-op `and r0.z, r0.z, 0xffffffff` before discard vanishes and
       // keeps the comparison in BOOL.

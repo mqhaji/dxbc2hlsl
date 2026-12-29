@@ -281,7 +281,7 @@ void TestSdbgParser() {
   }
 }
 
-void TestWave3SdbgExtractInspectAndCAbi() {
+void TestSdbgExtractInspectAndCAbi() {
   using namespace dxbc2hlsl;
   // 1. Build a minimal synthetic SDBG chunk with 1 file entry.
   const std::string fname = "test_shader.hlsl";

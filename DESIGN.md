@@ -45,9 +45,9 @@ DXBC bytes (std::span<const uint8_t>)
 - `format.cpp`: literal, semantic, and stage struct name formatting (`VSOut`, `DSOut`, `PSOut`).
 - `decls.cpp`: structs, `cbuffer`s, SRVs/UAVs/samplers, TGSM, and entry signatures.
 - `ops_alu.cpp`, `ops_alu_int.cpp`, `ops_collapse.cpp`, `ops_double.cpp`: float/int/uint/bit ALU, conversions, `min16*`, collapsed intrinsics, and 64-bit doubles.
-- `ops_tex.cpp`: `Sample*`, `Load`, `Gather*`, `ResInfo`, `SampleInfo`, `SamplePos`, `LOD`, `Eval*`, and tiled status.
+- `ops_tex.cpp`: `Sample*`, `Load`, `Gather*`, `ResInfo` (SRV and UAV), `SampleInfo`, `SamplePos`, `LOD`, `Eval*`, and tiled status.
 - `ops_mem.cpp`: raw/structured/typed buffers, UAV counters, Append/Consume, TGSM, atomics, `sync`, and folded immediate dword offsets.
-- `ops_flow.cpp`: `if`/`else if`/`if (a && b)`, `[loop] while`/`[loop] for`, `switch`, `call`/`label`, `fcall`, `discard`, and `ret`/`retc`.
+- `ops_flow.cpp`: `if`/`else if`/`if (a && b)`, `[loop] while`/`[loop] for`, `switch`, `call`/`label`, `fcall`, `discard`, `ret`/`retc`, `abort`, and `debugbreak`.
 - `stages_gs_tess.cpp`: GS, HS (control-point, fork, join), and DS lowering.
 - `ifce_emit.cpp`: D3D11 dynamic shader linkage emission.
 - `emitter.h/.cpp`: top-level header, macro, declaration, subroutine, and phase orchestration.
@@ -71,7 +71,7 @@ To keep generated HLSL cast-minimal without post-hoc string rewrites:
 - **`RDEF` struct and `double` layout**: `SVC_STRUCT` byte size is `max(member.Offset + Size(member))`, not the sum of member sizes. `SVT_DOUBLE` elements are 8 bytes, and `double3`/`double4` span two `vec4` rows.
 - **64-bit `double` aliasing**: Guard write-after-read lane aliasing on 2-pair double ops (`r0.xyzw = dadd(r0.zwxy, ...)`) with a scratch temporary. Decode `IMMEDIATE64` from the true lane pair.
 - **SM 5.1 resource arrays**: Strip `[...]` suffixes when matching `RDEF` `ConstantBuffers[c].Name` against `ResourceBindings[i].Name`. Support `spaceN`, bounded arrays (`T0[0:3]`), unbounded arrays (`T0[0:*]`), and `NonUniformResourceIndex`.
-- **Signatures and system values**: Separate packed fields so FXC does not compact gaps (`SeparateFields`, `SeparatePatchConstants`). Scalar system values (`vOutputControlPointID`, `vForkInstanceID`, `vJoinInstanceID`, `vInnerCoverage`, `vGSInstanceID`, `vPrim`, `vCoverage`, `vThreadIDInGroupFlattened`, `oDepth`, `oDepthGE`, `oDepthLE`, `oMask`, `oStencilRef`) never take component swizzles. Emit rasterizer-generated PS inputs (`SV_IsFrontFace`, `SV_SampleIndex`, `SV_PrimitiveID`, `SV_Coverage`) after regular interpolants.
+- **Signatures and system values**: Separate packed fields so FXC does not compact gaps (`SeparateFields`, `SeparatePatchConstants`). Scalar system values (`vOutputControlPointID`, `vForkInstanceID`, `vJoinInstanceID`, `vInnerCoverage`, `vGSInstanceID`, `vPrim`, `vCoverage`, `vThreadIDInGroupFlattened`, `depth`/`depthGE`/`depthLE`/`coverage`/`stencilRef` in `Mode::READABLE`, or `oDepth`/`oDepthGE`/`oDepthLE`/`oMask`/`oStencilRef` in `Mode::EXACT`) never take component swizzles. Emit rasterizer-generated PS inputs (`SV_IsFrontFace`, `SV_SampleIndex`, `SV_PrimitiveID`, `SV_Coverage`) after regular interpolants.
 - **Minimum precision**: Preserve `{min16f}`, `{min16i}`, `{min16u}`, `{def32 as min16f}`, and `{min16f as def32}` when `GLOBAL_FLAG_ENABLE_MINIMUM_PRECISION` is set.
 - **Precision and control flow**: Preserve `precise` on variables written by precise-flagged ops (including `dmul`, `dadd`, `mad`). Promote shared registers/I/O to `static` globals for `call`/`label` subroutines, handle live comparison masks across `discard`, and emit outputs before early `retc`.
 - **Dynamic linkage (`IFCE`)**: Handle `dcl_interface`, `dcl_function_table`, `dcl_function_body`, `fcall`, and `this[slot].x/y` loads kept in `uint` temps.

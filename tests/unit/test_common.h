@@ -50,7 +50,7 @@ inline std::vector<uint8_t> ReadFile(const char* path) {
 void TestInvalidInputs();
 void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef);
 void TestSdbgParser();
-void TestWave3SdbgExtractInspectAndCAbi();
+void TestSdbgExtractInspectAndCAbi();
 void TestSharedLibraryDllExports();
 
 // test_types.cpp
@@ -67,18 +67,18 @@ void TestMixedBankMovUsesUintCarrier();
 
 // test_readable.cpp
 void TestReadableModeNamedCBufferAndFolding();
-void TestWave1StructMatrixCBufferAndPolish();
-void TestWave2MadPreciseAndWhileLoop();
-void TestWave4PerfLookupsAndPolish();
-void TestWave5BroadcastCoordParenAndRdef();
-void TestWave7MovAbsOnUintTemp();
-void TestPhase2ReadabilityPolish();
+void TestStructMatrixCBufferAndFormatting();
+void TestMadPreciseAndWhileLoop();
+void TestLookupTablesAndFormatting();
+void TestBroadcastCoordAndPartialRdef();
+void TestMovAbsOnUintTemp();
+void TestReadabilityFormatting();
 void TestDp4ClobberBlocksFusion();
 void TestDynamicNamedCBufferAndRenoDxFormatting();
 
 // test_collapse.cpp
-void TestWave6InstructionCollapses();
-void TestWave8ExtraCollapsesIfAndRdefComments();
+void TestInstructionCollapses();
+void TestExtraCollapsesIfAndRdefComments();
 
 // test_fuzz.cpp
 void TestFuzzDecoderAndCAbi();

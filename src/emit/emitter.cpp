@@ -65,7 +65,12 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
         p += analysis::InterpolationQualifier(f.interp);
       }
       const std::string pname = "_in_" + f.field_name;
-      p += type + " " + pname + (f.is_array1 ? "[1]" : "") + ": " + f.semantic;
+      p += type;
+      p.push_back(' ');
+      p += pname;
+      if (f.is_array1) p += "[1]";
+      p += ": ";
+      p += f.semantic;
       add_param(p, f.is_array1 ? (f.field_name + "[0]") : f.field_name,
                 f.is_array1 ? (pname + "[0]") : pname);
     }
@@ -540,8 +545,14 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
         const size_t c_end = while_line.rfind(") {");
         if (c_end != std::string::npos && c_end > c_start) {
           const std::string cond_expr = while_line.substr(c_start, c_end - c_start);
-          ctx.loop_for_header[static_cast<uint32_t>(lp)] =
-              "for (" + init_expr + "; " + cond_expr + "; " + step_expr + ") {";
+          std::string hdr = "for (";
+          hdr += init_expr;
+          hdr += "; ";
+          hdr += cond_expr;
+          hdr += "; ";
+          hdr += step_expr;
+          hdr += ") {";
+          ctx.loop_for_header[static_cast<uint32_t>(lp)] = std::move(hdr);
           ctx.skip_inst[step_idx] = 1;
           if (folded_init_idx < n) ctx.skip_inst[folded_init_idx] = 1;
         }

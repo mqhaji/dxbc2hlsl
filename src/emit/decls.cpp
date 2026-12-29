@@ -129,12 +129,16 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
     if (ctx.mode == Mode::READABLE) continue;
     for (StorageBank b : BANKS) {
       if (!pt.IsTempBankUsed(r, b)) continue;
-      std::string decl = indent_str;
-      decl += prefix;
-      if (pt.IsTempBankPrecise(r, b)) decl += "precise ";
+      out += indent_str;
+      out += prefix;
+      if (pt.IsTempBankPrecise(r, b)) out += "precise ";
       const std::string vt = VectorTypeName(BankToValueType(b), 4);
-      decl += vt + " " + TempName(r, b) + " = (" + vt + ")0;\n";
-      out += decl;
+      out += vt;
+      out.push_back(' ');
+      out += TempName(r, b);
+      out += " = (";
+      out += vt;
+      out += ")0;\n";
     }
   }
   if (ctx.mode == Mode::READABLE) {
@@ -174,7 +178,19 @@ void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,
     if (xt.phase_idx != ctx.phase_idx) continue;
     const std::string t =
         VectorTypeName(xt.storage_type, static_cast<uint8_t>(xt.components));
-    out += std::string(indent_str) + prefix + t + " x" + std::to_string(xt.reg) + "[" + std::to_string(xt.count) + "] = (" + t + "[" + std::to_string(xt.count) + "])0;\n";
+    const std::string cnt = std::to_string(xt.count);
+    out += indent_str;
+    out += prefix;
+    out += t;
+    out += " x";
+    out += std::to_string(xt.reg);
+    out.push_back('[');
+    out += cnt;
+    out += "] = (";
+    out += t;
+    out.push_back('[');
+    out += cnt;
+    out += "])0;\n";
   }
 }
 
@@ -208,7 +224,7 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
     if (emitted_header) out.push_back('\n');
   }
 
-  // 1. Conditional helper macros/functions (ONLY emitted if used!)
+  // 1. Conditional helper macros and functions
   if (ctx.need_as_float_bits) {
     out += "#define asfloatbits(value) asfloat((asuint(value) * 3u) * 0xaaaaaaabu)\n";
   }
@@ -281,14 +297,18 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
     if (!ctx.need_mad_p[k]) continue;
     any_mad_p = true;
     const std::string t = VectorTypeName(ValueType::FLOAT32, static_cast<uint8_t>(k + 1));
-    const std::string suffix = k == 0 ? "" : std::to_string(k + 1);
-    out += t + " dxbc_mad" + suffix + "(" + t + " a, " + t + " b, " + t +
-           " c) {\n"
-           "  precise "
-           + t +
-           " m = mad(a, b, c);\n"
-           "  return m;\n"
-           "}\n";
+    out += t;
+    out += " dxbc_mad";
+    if (k > 0) out += std::to_string(k + 1);
+    out.push_back('(');
+    out += t;
+    out += " a, ";
+    out += t;
+    out += " b, ";
+    out += t;
+    out += " c) {\n  precise ";
+    out += t;
+    out += " m = mad(a, b, c);\n  return m;\n}\n";
   }
   if (ctx.need_as_float_bits || ctx.need_umul_hi || ctx.need_imul_hi || ctx.need_bfi || ctx.need_ubfe || ctx.need_ibfe || ctx.need_first_bit_hi || ctx.need_first_bit_s_hi || any_mad_p) {
     out.push_back('\n');
