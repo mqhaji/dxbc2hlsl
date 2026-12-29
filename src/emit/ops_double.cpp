@@ -58,11 +58,11 @@ void EmitDoublePairsWrite(const dxbc::Operand& dst, bool do_lo, bool do_hi,
   }
   if (pairs == 2) {
     WriteOperand(dst,
-                 {"uint4(_dl0, _dh0, _dl1, _dh1)", ValueType::UINT32, 4, true, false, {}, false},
+                 {"uint4(_dl0, _dh0, _dl1, _dh1)", ValueType::UINT32, 4, true, false, {}},
                  inst_idx, 0, false, precise_mask, ctx);
   } else {
     WriteOperand(
-        dst, {"uint2(_dl0, _dh0)", ValueType::UINT32, 2, true, false, {}, false},
+        dst, {"uint2(_dl0, _dh0)", ValueType::UINT32, 2, true, false, {}},
         inst_idx, 0, false, precise_mask, ctx);
   }
   ctx.indent--;
@@ -197,7 +197,7 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         ++pair;
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, ValueType::BOOL, count, false, false, {}, false},
+      WriteOperand(dst, {expr, ValueType::BOOL, count, false, false, {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
@@ -221,7 +221,7 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         ++pair;
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, dst_t, count, true, false, {}, false}, inst_idx, 0,
+      WriteOperand(dst, {expr, dst_t, count, true, false, {}}, inst_idx, 0,
                    inst.saturate && dst_t == ValueType::FLOAT32,
                    inst.precise_mask, ctx);
       return true;

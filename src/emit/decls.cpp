@@ -116,12 +116,6 @@ bool HasSysValInput(const dxbc::DecodedShader& shader, dxbc::OperandType t) {
   return false;
 }
 
-std::string HexU32(uint32_t v) {
-  char buf[16];
-  std::snprintf(buf, sizeof(buf), "0x%xu", v);
-  return buf;
-}
-
 }  // namespace
 
 void EmitTempDecls(EmitContext& ctx, std::string& out, const char* prefix,

@@ -9,8 +9,6 @@
 
 namespace dxbc2hlsl::emit {
 
-namespace {
-
 std::string HexU32(uint32_t v) {
   char buf[16];
   buf[0] = '0';
@@ -20,6 +18,85 @@ std::string HexU32(uint32_t v) {
   *ptr++ = 'u';
   return std::string(buf, static_cast<size_t>(ptr - buf));
 }
+
+bool IsUniformImmBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
+  if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0 && op.imm32[op.SourceLane(c)] != bits) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool UnwrapNegParen(const std::string& s, std::string& out) {
+  if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') {
+    return false;
+  }
+  int depth = 0;
+  for (size_t i = 0; i + 1 < s.size(); ++i) {
+    if (s[i] == '(')
+      ++depth;
+    else if (s[i] == ')')
+      --depth;
+    if (depth == 0) return false;
+  }
+  out = s.substr(2, s.size() - 3);
+  return true;
+}
+
+void CompareOpInfo(dxbc::Opcode op, const char*& op_str, ValueType& cmp_type) {
+  op_str = "==";
+  cmp_type = ValueType::FLOAT32;
+  switch (op) {
+    case dxbc::Opcode::EQ:
+      op_str = "==";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::NE:
+      op_str = "!=";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::GE:
+      op_str = ">=";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::LT:
+      op_str = "<";
+      cmp_type = ValueType::FLOAT32;
+      break;
+    case dxbc::Opcode::I_EQ:
+      op_str = "==";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_NE:
+      op_str = "!=";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_GE:
+      op_str = ">=";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::I_LT:
+      op_str = "<";
+      cmp_type = ValueType::SINT32;
+      break;
+    case dxbc::Opcode::U_GE:
+      op_str = ">=";
+      cmp_type = ValueType::UINT32;
+      break;
+    case dxbc::Opcode::U_LT:
+      op_str = "<";
+      cmp_type = ValueType::UINT32;
+      break;
+    default:
+      break;
+  }
+}
+
+namespace {
 
 std::string FormatImmediateLane(uint32_t bits, ValueType target,
                                 EmitContext& ctx) {

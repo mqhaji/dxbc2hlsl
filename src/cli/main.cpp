@@ -74,11 +74,45 @@ std::unordered_set<std::string> ParseStageFilter(std::string_view csv) {
   return stages;
 }
 
+std::string_view PeekShaderStage(std::span<const uint8_t> bytes) {
+  auto read_u32 = [&](size_t off) -> uint32_t {
+    return static_cast<uint32_t>(bytes[off]) | (static_cast<uint32_t>(bytes[off + 1]) << 8) | (static_cast<uint32_t>(bytes[off + 2]) << 16) | (static_cast<uint32_t>(bytes[off + 3]) << 24);
+  };
+  constexpr uint32_t k_dxbc = 0x43425844u;  // "DXBC"
+  constexpr uint32_t k_shdr = 0x52444853u;  // "SHDR"
+  constexpr uint32_t k_shex = 0x58454853u;  // "SHEX"
+  if (bytes.size() < 32 || read_u32(0) != k_dxbc) return {};
+  const uint32_t total_size = read_u32(24);
+  const uint32_t chunk_count = read_u32(28);
+  if (total_size > bytes.size() || chunk_count > (bytes.size() - 32) / 4) {
+    return {};
+  }
+  for (uint32_t i = 0; i < chunk_count; ++i) {
+    const uint32_t off = read_u32(32 + static_cast<size_t>(i) * 4);
+    if (off > total_size || total_size - off < 8) return {};
+    const uint32_t fourcc = read_u32(off);
+    const uint32_t size = read_u32(off + 4);
+    if (size > total_size - (off + 8)) return {};
+    if ((fourcc == k_shdr || fourcc == k_shex) && size >= 4) {
+      switch (read_u32(off + 8) >> 16) {
+        case 0:  return "ps";
+        case 1:  return "vs";
+        case 2:  return "gs";
+        case 3:  return "hs";
+        case 4:  return "ds";
+        case 5:  return "cs";
+        default: return {};
+      }
+    }
+  }
+  return {};
+}
+
 bool MatchesStageFilter(const std::vector<uint8_t>& bytes,
                         const std::unordered_set<std::string>& filter) {
   if (filter.empty()) return true;
-  const auto info = dxbc2hlsl::Inspect(bytes);
-  return info.ok && filter.count(info.stage) > 0;
+  const std::string_view stage = PeekShaderStage(bytes);
+  return !stage.empty() && filter.count(std::string(stage)) > 0;
 }
 
 std::FILE* OpenFile(const fs::path& path, bool write) {

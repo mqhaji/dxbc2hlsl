@@ -267,8 +267,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                            1,
                            true,
                            false,
-                           {},
-                           false};
+                           {}};
               idx_code = Coerce(te, ValueType::UINT32, ctx).code;
             } else {
               idx_code =

@@ -7,63 +7,11 @@
 
 namespace dxbc2hlsl::emit {
 
-namespace {
-
-void CompareOpInfo(dxbc::Opcode op, const char*& op_str, ValueType& cmp_type) {
-  op_str = "==";
-  cmp_type = ValueType::FLOAT32;
-  switch (op) {
-    case dxbc::Opcode::EQ:
-      op_str = "==";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::NE:
-      op_str = "!=";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::GE:
-      op_str = ">=";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::LT:
-      op_str = "<";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::I_EQ:
-      op_str = "==";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_NE:
-      op_str = "!=";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_GE:
-      op_str = ">=";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_LT:
-      op_str = "<";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::U_GE:
-      op_str = ">=";
-      cmp_type = ValueType::UINT32;
-      break;
-    case dxbc::Opcode::U_LT:
-      op_str = "<";
-      cmp_type = ValueType::UINT32;
-      break;
-    default: break;
-  }
-}
-
-}  // namespace
-
 TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
   const auto& pt = ctx.PhaseTypes();
   const auto it = pt.collapsed_ops.find(inst_idx);
   if (it == pt.collapsed_ops.end()) {
-    return {"false", ValueType::BOOL, 1, true, false, {}, false, ExprPrec::ATOMIC};
+    return {"false", ValueType::BOOL, 1, true, false, {}, ExprPrec::ATOMIC};
   }
   const auto& cop = it->second;
   const auto& phase = ctx.shader.phases[ctx.phase_idx];
@@ -114,7 +62,7 @@ TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
       c2 = StripOuterBalancedParens(b2.code, ctx.mode);
     }
     const char* logic = (cop.kind == analysis::CollapseKind::BOOL_AND) ? " && " : " || ";
-    return {c1 + logic + c2, ValueType::BOOL, 1, false, false, {}, false, ExprPrec::LOWEST};
+    return {c1 + logic + c2, ValueType::BOOL, 1, false, false, {}, ExprPrec::LOWEST};
   }
 
   const auto& l_ref = cop.args[0];
@@ -132,7 +80,6 @@ TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
           true,
           false,
           {},
-          false,
           ExprPrec::ATOMIC};
 }
 
@@ -237,7 +184,7 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
     case CK::BOOL_OR:  {
       const auto expr = FormatCollapsedBoolOp(inst_idx, ctx);
       if (cop.select_one_float) {
-        TypedExpr res{"(" + expr.code + ") ? 1.0 : 0.0", vt, dst_count, false, false, {}, false};
+        TypedExpr res{"(" + expr.code + ") ? 1.0 : 0.0", vt, dst_count, false, false, {}};
         WriteOperand(dst, res, inst_idx, 0, sink_inst.saturate, sink_inst.precise_mask, ctx);
       } else {
         WriteOperand(dst, expr, inst_idx, 0, false, sink_inst.precise_mask, ctx);
@@ -251,7 +198,7 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
                                     ff_ref.read_mask, ValueType::BOOL,
                                     ff_ref.inst_idx, ff_ref.op_idx, ctx, false);
         code = ff.code + " ? 1.0 : 0.0";
-        TypedExpr res{std::move(code), vt, dst_count, false, false, {}, false};
+        TypedExpr res{std::move(code), vt, dst_count, false, false, {}};
         WriteOperand(dst, res, inst_idx, 0, sink_inst.saturate, sink_inst.precise_mask, ctx);
         return true;
       }
@@ -307,7 +254,7 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
       }
       code = cond_str + " ? " + val_str + " : 0.0";
       const bool sat = sink_inst.saturate;
-      TypedExpr res{std::move(code), vt, dst_count, false, false, {}, false};
+      TypedExpr res{std::move(code), vt, dst_count, false, false, {}};
       WriteOperand(dst, res, inst_idx, 0, sat, sink_inst.precise_mask, ctx);
       return true;
     }
@@ -316,7 +263,7 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
   }
 
   const bool sat = (cop.kind == CK::SATURATE) ? false : sink_inst.saturate;
-  TypedExpr res{std::move(code), vt, dst_count, true, false, {}, false};
+  TypedExpr res{std::move(code), vt, dst_count, true, false, {}};
   WriteOperand(dst, res, inst_idx, 0, sat, sink_inst.precise_mask, ctx);
   return true;
 }

@@ -7,33 +7,6 @@
 
 namespace dxbc2hlsl::emit {
 
-namespace {
-
-std::string TempLaneExpr(uint32_t reg, StorageBank bank, uint8_t lane) {
-  std::string s = TempName(reg, bank);
-  s.push_back('.');
-  s.push_back(LaneChar(lane));
-  return s;
-}
-
-std::string IdentitySwizzle(uint8_t lane_count) {
-  static constexpr const char* IDS[5] = {"", "x", "xy", "xyz", "xyzw"};
-  return lane_count <= 4 ? IDS[lane_count] : "xyzw";
-}
-
-std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
-                             bool is_output) {
-  std::string base = is_output ? ("o." + f.field_name) : f.field_name;
-  if (f.is_array1) base += "[0]";
-  if (f.is_scalar_sys_val || f.lane_count == 1) return base;
-  const uint8_t local = static_cast<uint8_t>((lane - f.first_lane) & 3u);
-  base.push_back('.');
-  base.push_back(LaneChar(local));
-  return base;
-}
-
-}  // namespace
-
 TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                           uint8_t lane_override, ValueType expected_hint) {
   const auto& pt = ctx.PhaseTypes();
@@ -97,19 +70,6 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
       r_code = WrapParens(rhs);
     }
     if (is_add) {
-      auto unwrap_neg = [](const std::string& s, std::string& out) -> bool {
-        if (s.size() <= 3 || s[0] != '(' || s[1] != '-' || s.back() != ')') return false;
-        int d = 0;
-        for (size_t i = 0; i + 1 < s.size(); ++i) {
-          if (s[i] == '(')
-            ++d;
-          else if (s[i] == ')')
-            --d;
-          if (d == 0) return false;
-        }
-        out = s.substr(2, s.size() - 3);
-        return true;
-      };
       std::string inner;
       const auto is_neg_or_abs_neg = [](dxbc::OperandModifier m) {
         return m == dxbc::OperandModifier::NEG || m == dxbc::OperandModifier::ABS_NEG;
@@ -124,7 +84,6 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                          false,
                          false,
                          {},
-                         false,
                          ExprPrec::ADD_SUB});
         }
         if (inst.operands[1].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[1].modifier == dxbc::OperandModifier::NONE && inst.operands[1].imm32[inst.operands[1].SourceLane(dst_lane)] >= 0xFFFF0001u) {
@@ -135,13 +94,12 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                          false,
                          false,
                          {},
-                         false,
                          ExprPrec::ADD_SUB});
         }
       }
       const auto a_mod = EffectiveOperandModifier(inst, def_inst_idx, 1, emask, ctx);
       const auto b_mod = EffectiveOperandModifier(inst, def_inst_idx, 2, emask, ctx);
-      if (is_neg_or_abs_neg(b_mod) && unwrap_neg(rhs.code, inner)) {
+      if (is_neg_or_abs_neg(b_mod) && UnwrapNegParen(rhs.code, inner)) {
         if (b_mod == dxbc::OperandModifier::NEG && rhs.prec >= ExprPrec::MUL_DIV) {
           inner = StripOuterBalancedParens(inner, ctx.mode);
         }
@@ -151,10 +109,9 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                        false,
                        false,
                        {},
-                       false,
                        ExprPrec::ADD_SUB});
       }
-      if (is_neg_or_abs_neg(a_mod) && b_mod == dxbc::OperandModifier::NONE && unwrap_neg(lhs.code, inner)) {
+      if (is_neg_or_abs_neg(a_mod) && b_mod == dxbc::OperandModifier::NONE && UnwrapNegParen(lhs.code, inner)) {
         if (a_mod == dxbc::OperandModifier::NEG && lhs.prec >= ExprPrec::MUL_DIV) {
           inner = StripOuterBalancedParens(inner, ctx.mode);
         }
@@ -164,7 +121,6 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                        false,
                        false,
                        {},
-                       false,
                        ExprPrec::ADD_SUB});
       }
       if (rhs.is_immediate && rhs.code.size() > 1 && rhs.code[0] == '-' && rhs.code[1] != '(' && rhs.code != "-0.0" && rhs.code != "-2147483648" && rhs.code.find(',') == std::string::npos) {
@@ -174,7 +130,6 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                        false,
                        false,
                        {},
-                       false,
                        ExprPrec::ADD_SUB});
       }
     }
@@ -189,23 +144,22 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                    false,
                    false,
                    {},
-                   false,
                    res_prec});
   };
   auto emit_fn1 = [&](const char* fn, ValueType st, ValueType dt) {
     const auto a = ReadOperandLane(inst.operands[1], dst_lane, st, def_inst_idx, 1, ctx);
-    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ")", dt, 1, true, false, {}, false});
+    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ")", dt, 1, true, false, {}});
   };
   auto emit_fn2 = [&](const char* fn, ValueType t) {
     const auto a = ReadOperandLane(inst.operands[1], dst_lane, t, def_inst_idx, 1, ctx);
     const auto b = ReadOperandLane(inst.operands[2], dst_lane, t, def_inst_idx, 2, ctx);
-    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", t, 1, true, false, {}, false});
+    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", t, 1, true, false, {}});
   };
   auto emit_dot = [&](uint8_t dim) {
     const uint8_t rm = static_cast<uint8_t>((1u << dim) - 1u);
     const auto a = ReadOperand(inst.operands[1], rm, ValueType::FLOAT32, def_inst_idx, 1, ctx);
     const auto b = ReadOperand(inst.operands[2], rm, ValueType::FLOAT32, def_inst_idx, 2, ctx);
-    return finish({"dot(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}, false});
+    return finish({"dot(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}});
   };
 
   switch (inst.opcode) {
@@ -250,10 +204,10 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
         };
         std::string inner;
         if (try_sat(b, a, inner) || try_sat(a, b, inner)) {
-          return finish({"saturate(" + StripTopLevelNegParens(inner, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}, false});
+          return finish({"saturate(" + StripTopLevelNegParens(inner, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}});
         }
       }
-      return finish({"min(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}, false});
+      return finish({"min(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}});
     }
     case Op::MAX:      return emit_fn2("max", ValueType::FLOAT32);
     case Op::RCP:      return emit_fn1("rcp", ValueType::FLOAT32, ValueType::FLOAT32);
@@ -278,7 +232,7 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
     }
     case Op::I_NEG: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::SINT32, def_inst_idx, 1, ctx);
-      return finish({"-" + WrapParens(a), ValueType::SINT32, 1, false, false, {}, false});
+      return finish({"-" + WrapParens(a), ValueType::SINT32, 1, false, false, {}});
     }
     case Op::AND:
       if (ctx.mode == Mode::READABLE) {
@@ -325,26 +279,26 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
     }
     case Op::NOT: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx);
-      return finish({"~" + WrapParens(a), ValueType::UINT32, 1, false, false, {}, false});
+      return finish({"~" + WrapParens(a), ValueType::UINT32, 1, false, false, {}});
     }
     case Op::I_SHL: return emit_bin("<<", ValueType::UINT32, true);
     case Op::U_SHR: return emit_bin(">>", ValueType::UINT32, true);
     case Op::I_SHR: return emit_bin(">>", ValueType::SINT32, true);
     case Op::ITO_F: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::SINT32, def_inst_idx, 1, ctx);
-      return finish({"(float)" + WrapParens(a), ValueType::FLOAT32, 1, false, false, {}, false, ExprPrec::UNARY});
+      return finish({"(float)" + WrapParens(a), ValueType::FLOAT32, 1, false, false, {}, ExprPrec::UNARY});
     }
     case Op::UTO_F: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::UINT32, def_inst_idx, 1, ctx);
-      return finish({"(float)" + WrapParens(a), ValueType::FLOAT32, 1, false, false, {}, false, ExprPrec::UNARY});
+      return finish({"(float)" + WrapParens(a), ValueType::FLOAT32, 1, false, false, {}, ExprPrec::UNARY});
     }
     case Op::FTO_I: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::FLOAT32, def_inst_idx, 1, ctx);
-      return finish({"(int)" + WrapParens(a), ValueType::SINT32, 1, false, false, {}, false, ExprPrec::UNARY});
+      return finish({"(int)" + WrapParens(a), ValueType::SINT32, 1, false, false, {}, ExprPrec::UNARY});
     }
     case Op::FTO_U: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::FLOAT32, def_inst_idx, 1, ctx);
-      return finish({"(uint)" + WrapParens(a), ValueType::UINT32, 1, false, false, {}, false, ExprPrec::UNARY});
+      return finish({"(uint)" + WrapParens(a), ValueType::UINT32, 1, false, false, {}, ExprPrec::UNARY});
     }
     case Op::F16TO_F32: return emit_fn1("f16tof32", ValueType::UINT32, ValueType::FLOAT32);
     case Op::F32TO_F16: return emit_fn1("f32tof16", ValueType::FLOAT32, ValueType::UINT32);
@@ -364,49 +318,7 @@ TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
   }
   const char* op_str = "==";
   ValueType cmp_type = ValueType::FLOAT32;
-  switch (inst.opcode) {
-    case dxbc::Opcode::EQ:
-      op_str = "==";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::NE:
-      op_str = "!=";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::GE:
-      op_str = ">=";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::LT:
-      op_str = "<";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::I_EQ:
-      op_str = "==";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_NE:
-      op_str = "!=";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_GE:
-      op_str = ">=";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_LT:
-      op_str = "<";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::U_GE:
-      op_str = ">=";
-      cmp_type = ValueType::UINT32;
-      break;
-    case dxbc::Opcode::U_LT:
-      op_str = "<";
-      cmp_type = ValueType::UINT32;
-      break;
-    default: break;
-  }
+  CompareOpInfo(inst.opcode, op_str, cmp_type);
   const auto lhs =
       ReadOperand(inst.operands[1], mask, cmp_type, def_inst_idx, 1, ctx);
   const auto rhs =
@@ -417,7 +329,6 @@ TypedExpr FormatFusedVectorExpr(uint32_t def_inst_idx, uint8_t mask,
           false,
           false,
           {},
-          false,
           ExprPrec::COMPARE};
 }
 
@@ -475,53 +386,11 @@ TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx) {
   if (inst.opcode == dxbc::Opcode::CHECK_ACCESS_FULLY_MAPPED) {
     const auto st = ReadOperandLane(inst.operands[1], 0, ValueType::UINT32,
                                     def_inst_idx, 1, ctx);
-    return {"CheckAccessFullyMapped(" + st.code + ")", ValueType::BOOL, 1, true, false, {}, false};
+    return {"CheckAccessFullyMapped(" + st.code + ")", ValueType::BOOL, 1, true, false, {}};
   }
   const char* op_str = "==";
   ValueType cmp_type = ValueType::FLOAT32;
-  switch (inst.opcode) {
-    case dxbc::Opcode::EQ:
-      op_str = "==";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::NE:
-      op_str = "!=";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::GE:
-      op_str = ">=";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::LT:
-      op_str = "<";
-      cmp_type = ValueType::FLOAT32;
-      break;
-    case dxbc::Opcode::I_EQ:
-      op_str = "==";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_NE:
-      op_str = "!=";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_GE:
-      op_str = ">=";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::I_LT:
-      op_str = "<";
-      cmp_type = ValueType::SINT32;
-      break;
-    case dxbc::Opcode::U_GE:
-      op_str = ">=";
-      cmp_type = ValueType::UINT32;
-      break;
-    case dxbc::Opcode::U_LT:
-      op_str = "<";
-      cmp_type = ValueType::UINT32;
-      break;
-    default: break;
-  }
+  CompareOpInfo(inst.opcode, op_str, cmp_type);
   const uint8_t dst_lane = static_cast<uint8_t>(
       (inst.operands[0].write_mask & 1)   ? 0
       : (inst.operands[0].write_mask & 2) ? 1
@@ -537,7 +406,6 @@ TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx) {
           false,
           false,
           {},
-          false,
           ExprPrec::COMPARE};
 }
 

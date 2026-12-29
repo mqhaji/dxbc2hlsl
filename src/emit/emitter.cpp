@@ -103,18 +103,6 @@ void AppendMainSignatureWithGlobals(EmitContext& ctx, std::string& out) {
   out += copies;
 }
 
-bool IsUniformImmBitsEmit(const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
-  if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
-    return false;
-  }
-  for (uint8_t c = 0; c < 4; ++c) {
-    if ((mask & (1u << c)) != 0 && op.imm32[op.SourceLane(c)] != bits) {
-      return false;
-    }
-  }
-  return true;
-}
-
 bool AllActiveUint32Def(const dxbc::Instruction& inst, uint32_t inst_idx,
                         const analysis::PhaseTypeInfo& pt) {
   const uint8_t mask = inst.operands[0].write_mask & 0xFu;
@@ -134,19 +122,19 @@ bool IsNoOpSelfInst(const dxbc::Instruction& inst, uint32_t inst_idx,
   if (inst.num_operands < 3) return false;
   const uint8_t mask = inst.operands[0].write_mask & 0xFu;
   if (inst.opcode == Op::AND && AllActiveUint32Def(inst, inst_idx, pt)) {
-    if (IsUniformImmBitsEmit(inst.operands[2], mask, 0xFFFFFFFFu)) {
+    if (IsUniformImmBits(inst.operands[2], mask, 0xFFFFFFFFu)) {
       return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
     }
-    if (IsUniformImmBitsEmit(inst.operands[1], mask, 0xFFFFFFFFu)) {
+    if (IsUniformImmBits(inst.operands[1], mask, 0xFFFFFFFFu)) {
       return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
     }
     return false;
   }
   if ((inst.opcode == Op::OR || inst.opcode == Op::XOR) && AllActiveUint32Def(inst, inst_idx, pt)) {
-    if (IsUniformImmBitsEmit(inst.operands[2], mask, 0u)) {
+    if (IsUniformImmBits(inst.operands[2], mask, 0u)) {
       return IsNoOpSelfCopy(inst, inst_idx, 1, pt);
     }
-    if (IsUniformImmBitsEmit(inst.operands[1], mask, 0u)) {
+    if (IsUniformImmBits(inst.operands[1], mask, 0u)) {
       return IsNoOpSelfCopy(inst, inst_idx, 2, pt);
     }
     return false;

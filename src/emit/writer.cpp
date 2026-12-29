@@ -10,8 +10,6 @@
 
 namespace dxbc2hlsl::emit {
 
-namespace {
-
 std::string TempLaneExpr(uint32_t reg, StorageBank bank, uint8_t lane) {
   char buf[32];
   buf[0] = 'r';
@@ -55,6 +53,24 @@ std::string TempLaneExpr(uint32_t reg, StorageBank bank, uint8_t lane) {
   *ptr++ = LaneChar(lane);
   return std::string(buf, static_cast<size_t>(ptr - buf));
 }
+
+std::string IdentitySwizzle(uint8_t lane_count) {
+  static constexpr const char* IDS[5] = {"", "x", "xy", "xyz", "xyzw"};
+  return lane_count <= 4 ? IDS[lane_count] : "xyzw";
+}
+
+std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
+                             bool is_output) {
+  std::string base = is_output ? ("o." + f.field_name) : f.field_name;
+  if (f.is_array1) base += "[0]";
+  if (f.is_scalar_sys_val || f.lane_count == 1) return base;
+  const uint8_t local = static_cast<uint8_t>((lane - f.first_lane) & 3u);
+  base.push_back('.');
+  base.push_back(LaneChar(local));
+  return base;
+}
+
+namespace {
 
 std::string ReadSysValExpr(dxbc::OperandType type) {
   switch (type) {
@@ -106,22 +122,6 @@ bool IsScalarSysValOperand(dxbc::OperandType type) {
   }
 }
 
-std::string IdentitySwizzle(uint8_t lane_count) {
-  static constexpr const char* IDS[5] = {"", "x", "xy", "xyz", "xyzw"};
-  return lane_count <= 4 ? IDS[lane_count] : "xyzw";
-}
-
-std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
-                             bool is_output) {
-  std::string base = is_output ? ("o." + f.field_name) : f.field_name;
-  if (f.is_array1) base += "[0]";
-  if (f.is_scalar_sys_val || f.lane_count == 1) return base;
-  const uint8_t local = static_cast<uint8_t>((lane - f.first_lane) & 3u);
-  base.push_back('.');
-  base.push_back(LaneChar(local));
-  return base;
-}
-
 }  // namespace
 
 std::string ReadCBufferRelOnlyIndex(const dxbc::Operand& op, uint32_t dim,
@@ -136,7 +136,7 @@ std::string ReadCBufferRelOnlyIndex(const dxbc::Operand& op, uint32_t dim,
     const uint8_t lane = rel.SourceLane(0);
     const StorageBank bank =
         ctx.PhaseTypes().GetRelUseBank(inst_idx, op_idx, dim, lane);
-    TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1, true, false, {}, false};
+    TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1, true, false, {}};
     return Coerce(te, ValueType::UINT32, ctx).code;
   }
   return ReadOperandLane(rel, 0, ValueType::UINT32, inst_idx, op_idx, ctx).code;
@@ -177,7 +177,7 @@ std::string FormatResourceAccess(const std::string& base_name,
       const uint8_t lane = rel.SourceLane(0);
       const StorageBank bank =
           ctx.PhaseTypes().GetRelUseBank(inst_idx, op_idx, 1, lane);
-      TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1, true, false, {}, false};
+      TypedExpr te{TempLaneExpr(rel.Reg(), bank, lane), BankToValueType(bank), 1, true, false, {}};
       rel_code = Coerce(te, ValueType::UINT32, ctx).code;
     } else {
       rel_code =

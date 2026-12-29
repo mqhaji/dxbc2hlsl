@@ -424,7 +424,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             expr += SlotIsSigned(g->signed_dword_slots, sl) ? ("asuint(" + f + ")") : f;
           }
           if (count > 1) expr.push_back(')');
-          WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+          WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                        inst_idx, 0, false, inst.precise_mask, ctx);
           return true;
         }
@@ -443,7 +443,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           expr += is_signed_arr ? ("asuint(" + e + ")") : e;
         }
         if (count > 1) expr.push_back(')');
-        WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+        WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                      inst_idx, 0, false, inst.precise_mask, ctx);
       } else {
         uint8_t max_lane = 0;
@@ -468,10 +468,10 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             ctx.Line(expr + ";");
           } else {
             if (!is_identity) expr += "." + swiz;
-            WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+            WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                          inst_idx, 0, false, inst.precise_mask, ctx);
           }
-          WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}, false},
+          WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}},
                        inst_idx, 1, false, inst.precise_mask, ctx);
           ctx.indent--;
           ctx.Line("}");
@@ -479,7 +479,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           std::string expr =
               name + ".Load" + LoadSuffix(load_count) + "(" + addr.code + ")";
           if (!is_identity) expr += "." + swiz;
-          WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+          WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                        inst_idx, 0, false, inst.precise_mask, ctx);
         }
       }
@@ -621,10 +621,10 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             expr += "_ls.d[" + FormatDwordIndexForOp(off_op, off, inst_idx, off_op_i, 0, lane_off, ctx) + "]";
           }
           if (count > 1) expr.push_back(')');
-          WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+          WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                        inst_idx, 0, false, inst.precise_mask, ctx);
         }
-        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}, false},
+        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}},
                      inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
@@ -646,7 +646,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           expr += SlotIsSigned(*typed_slots, sl) ? ("asuint(" + f + ")") : f;
         }
         if (count > 1) expr.push_back(')');
-        WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+        WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                      inst_idx, 0, false, inst.precise_mask, ctx);
         return true;
       }
@@ -661,7 +661,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         expr += name + "[" + idx.code + "].d[" + FormatDwordIndexForOp(off_op, off, inst_idx, off_op_i, 0, lane_off, ctx) + "]";
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
@@ -801,8 +801,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                     1,
                     true,
                     false,
-                    {},
-                    false},
+                    {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
@@ -816,8 +815,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                     1,
                     true,
                     false,
-                    {},
-                    false},
+                    {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
@@ -883,7 +881,7 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         ctx.indent++;
         ctx.Line(arg_type_name + " _ao = 0;");
         ctx.Line(call + ", _ao);");
-        TypedExpr orig{"_ao", target_signed ? ValueType::SINT32 : ValueType::UINT32, 1, true, false, {}, false};
+        TypedExpr orig{"_ao", target_signed ? ValueType::SINT32 : ValueType::UINT32, 1, true, false, {}};
         WriteOperand(inst.operands[0], orig, inst_idx, 0, false,
                      inst.precise_mask, ctx);
         ctx.indent--;

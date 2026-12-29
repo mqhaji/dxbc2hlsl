@@ -262,15 +262,15 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
-          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                        inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
         }
-        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}, false},
+        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}},
                      inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
       } else {
-        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                      inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
@@ -339,15 +339,15 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
-          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                        inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
         }
-        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}, false},
+        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}},
                      inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
       } else {
-        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                      inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
@@ -401,15 +401,15 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
-          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                        inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
         }
-        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}, false},
+        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}},
                      inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
       } else {
-        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                      inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
@@ -452,15 +452,15 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if (dst.type == dxbc::OperandType::Null) {
           ctx.Line(call + ";");
         } else {
-          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+          WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                        inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
         }
-        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}, false},
+        WriteOperand(inst.operands[1], {"_ts", ValueType::UINT32, 1, true, false, {}},
                      inst_idx, 1, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
       } else {
-        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}, false},
+        WriteOperand(dst, {call, rt, MaskLaneCount(dst_mask), true, false, {}},
                      inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
@@ -557,7 +557,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         expr += v[res_op.SourceLane(c) & 3u];
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, rt, count, true, false, {}, false},
+      WriteOperand(dst, {expr, rt, count, true, false, {}},
                    inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       ctx.indent--;
       ctx.Line("}");
@@ -599,7 +599,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         expr += sl == 0 ? "_bi0" : (sl == 1 ? "_bi1" : "0u");
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}, false},
+      WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
       ctx.indent--;
       ctx.Line("}");
@@ -641,7 +641,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         }
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, ValueType::FLOAT32, count, true, false, {}, false},
+      WriteOperand(dst, {expr, ValueType::FLOAT32, count, true, false, {}},
                    inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       return true;
     }
@@ -668,13 +668,13 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           ctx.Line("uint _sw = 0u, _sh = 0u, _sc = 0u;");
           ctx.Line(name + ".GetDimensions(_sw, _sh, _sc);");
         }
-        WriteOperand(dst, {is_uint ? "_sc" : "(float)_sc", rt, 1, true, false, {}, false},
+        WriteOperand(dst, {is_uint ? "_sc" : "(float)_sc", rt, 1, true, false, {}},
                      inst_idx, 0, false, inst.precise_mask, ctx);
         ctx.indent--;
         ctx.Line("}");
         return true;
       }
-      WriteOperand(dst, {val, rt, MaskLaneCount(dst.write_mask & 0xFu), true, false, {}, false},
+      WriteOperand(dst, {val, rt, MaskLaneCount(dst.write_mask & 0xFu), true, false, {}},
                    inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
@@ -706,7 +706,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         expr += sl == 0 ? "_sp.x" : (sl == 1 ? "_sp.y" : "0.0");
       }
       if (count > 1) expr.push_back(')');
-      WriteOperand(dst, {expr, ValueType::FLOAT32, count, true, false, {}, false},
+      WriteOperand(dst, {expr, ValueType::FLOAT32, count, true, false, {}},
                    inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       ctx.indent--;
       ctx.Line("}");
@@ -731,7 +731,7 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             ReadOperand(inst.operands[2], 0x3u, ValueType::SINT32, inst_idx, 2, ctx);
         call = "EvaluateAttributeSnapped(" + in_arg + ", " + off.code + ")";
       }
-      WriteOperand(dst, {call, ValueType::FLOAT32, MaskLaneCount(dst_mask), true, false, {}, false},
+      WriteOperand(dst, {call, ValueType::FLOAT32, MaskLaneCount(dst_mask), true, false, {}},
                    inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       return true;
     }

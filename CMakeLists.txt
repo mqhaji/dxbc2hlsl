@@ -10,6 +10,23 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/bin")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+function(dxbc2hlsl_apply_compile_options target_name include_z7)
+    target_compile_features(${target_name} PRIVATE cxx_std_20)
+    target_compile_definitions(${target_name} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(MSVC)
+        if(${include_z7})
+            target_compile_options(${target_name} PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7 $<$<CONFIG:Release>:/Gw;/GF>)
+        else()
+            target_compile_options(${target_name} PRIVATE /W4 /permissive- /Zc:__cplusplus $<$<CONFIG:Release>:/Gw;/GF>)
+        endif()
+        if(CMAKE_GENERATOR MATCHES "Visual Studio")
+            target_compile_options(${target_name} PRIVATE /MP)
+        endif()
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
 add_library(dxbc2hlsl_core OBJECT
     src/dxbc2hlsl.cpp
     src/dxbc/container.cpp
@@ -26,6 +43,7 @@ add_library(dxbc2hlsl_core OBJECT
     src/analysis/types_dataflow.cpp
     src/analysis/types_fuse.cpp
     src/analysis/collapse.cpp
+    src/analysis/collapse_masks.cpp
     src/analysis/collapse_patterns.cpp
     src/emit/format.cpp
     src/emit/writer.cpp
@@ -48,15 +66,7 @@ target_include_directories(dxbc2hlsl_core
     PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src"
 )
 target_compile_features(dxbc2hlsl_core PUBLIC cxx_std_20)
-target_compile_definitions(dxbc2hlsl_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-if(MSVC)
-    target_compile_options(dxbc2hlsl_core PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
-    if(CMAKE_GENERATOR MATCHES "Visual Studio")
-        target_compile_options(dxbc2hlsl_core PRIVATE /MP)
-    endif()
-else()
-    target_compile_options(dxbc2hlsl_core PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+dxbc2hlsl_apply_compile_options(dxbc2hlsl_core ON)
 if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
     target_precompile_headers(dxbc2hlsl_core PRIVATE
         <algorithm>
@@ -84,15 +94,7 @@ target_include_directories(dxbc2hlsl_lib
         $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/src>
 )
 target_compile_features(dxbc2hlsl_lib PUBLIC cxx_std_20)
-target_compile_definitions(dxbc2hlsl_lib PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-if(MSVC)
-    target_compile_options(dxbc2hlsl_lib PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
-    if(CMAKE_GENERATOR MATCHES "Visual Studio")
-        target_compile_options(dxbc2hlsl_lib PRIVATE /MP)
-    endif()
-else()
-    target_compile_options(dxbc2hlsl_lib PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+dxbc2hlsl_apply_compile_options(dxbc2hlsl_lib ON)
 
 add_library(dxbc2hlsl_shared SHARED
     $<TARGET_OBJECTS:dxbc2hlsl_core>
@@ -114,23 +116,18 @@ target_include_directories(dxbc2hlsl_shared
 target_compile_features(dxbc2hlsl_shared PUBLIC cxx_std_20)
 target_compile_definitions(dxbc2hlsl_shared
     INTERFACE $<$<PLATFORM_ID:Windows>:DXBC2HLSL_USE_DLL>
-    PRIVATE DXBC2HLSL_BUILD_DLL NOMINMAX WIN32_LEAN_AND_MEAN
+    PRIVATE DXBC2HLSL_BUILD_DLL
 )
+dxbc2hlsl_apply_compile_options(dxbc2hlsl_shared ON)
 if(MSVC)
-    target_compile_options(dxbc2hlsl_shared PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
-    if(CMAKE_GENERATOR MATCHES "Visual Studio")
-        target_compile_options(dxbc2hlsl_shared PRIVATE /MP)
-    endif()
     target_link_options(dxbc2hlsl_shared PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
-else()
-    target_compile_options(dxbc2hlsl_shared PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 add_executable(dxbc2hlsl
     src/cli/main.cpp
 )
-target_compile_features(dxbc2hlsl PRIVATE cxx_std_20)
-target_compile_definitions(dxbc2hlsl PRIVATE DXBC2HLSL_VERSION="${PROJECT_VERSION}" NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(dxbc2hlsl PRIVATE DXBC2HLSL_VERSION="${PROJECT_VERSION}")
+dxbc2hlsl_apply_compile_options(dxbc2hlsl ON)
 if(WIN32)
     target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib d3dcompiler.lib)
     set(DXBC2HLSL_RC_FILETYPE "VFT_DLL")
@@ -151,13 +148,7 @@ else()
     target_link_libraries(dxbc2hlsl PRIVATE dxbc2hlsl_lib Threads::Threads)
 endif()
 if(MSVC)
-    target_compile_options(dxbc2hlsl PRIVATE /W4 /permissive- /Zc:__cplusplus /Z7)
-    if(CMAKE_GENERATOR MATCHES "Visual Studio")
-        target_compile_options(dxbc2hlsl PRIVATE /MP)
-    endif()
     target_link_options(dxbc2hlsl PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL;/OPT:REF;/OPT:ICF>)
-else()
-    target_compile_options(dxbc2hlsl PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 install(TARGETS dxbc2hlsl_lib dxbc2hlsl_shared dxbc2hlsl
@@ -201,16 +192,7 @@ add_executable(unit_tests
 )
 target_link_libraries(unit_tests PRIVATE dxbc2hlsl_lib)
 target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src" "${CMAKE_CURRENT_LIST_DIR}/tests/unit")
-target_compile_features(unit_tests PRIVATE cxx_std_20)
-target_compile_definitions(unit_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-if(MSVC)
-    target_compile_options(unit_tests PRIVATE /W4 /permissive- /Zc:__cplusplus)
-    if(CMAKE_GENERATOR MATCHES "Visual Studio")
-        target_compile_options(unit_tests PRIVATE /MP)
-    endif()
-else()
-    target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+dxbc2hlsl_apply_compile_options(unit_tests OFF)
 add_test(NAME unit_tests COMMAND unit_tests WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}")
 
 if(WIN32)

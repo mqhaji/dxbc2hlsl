@@ -38,7 +38,6 @@ struct TypedExpr {
   bool is_atomic = false;  // doesn't need parens in binary expressions
   bool is_immediate = false;
   uint32_t imm_bits[4] = {};
-  bool is_broadcast_imm = false;
   ExprPrec prec = ExprPrec::LOWEST;
 };
 
@@ -61,7 +60,6 @@ struct EmitContext {
   bool need_imul_hi = false;
   bool need_first_bit_hi = false;
   bool need_first_bit_s_hi = false;
-  bool need_first_bit_lo = false;
   bool need_mad_p[4] = {};
   bool returns_struct = false;
   bool single_return_output = false;
@@ -91,7 +89,6 @@ struct EmitContext {
   std::vector<ValueType> patch_reg_types;
   const dxbc::IfceInfo* ifce = nullptr;
   std::unordered_map<uint32_t, uint32_t> iface_array_sizes;
-  std::string gs_stream_pack_fn;  // callback-free inline helper flag via gsEmitStream
 
   std::string Indent() const;
   void Line(std::string_view text);
@@ -103,6 +100,7 @@ struct EmitContext {
 };
 
 // Exact formatting helpers
+std::string HexU32(uint32_t v);
 std::string FormatFloat32(uint32_t bits, EmitContext& ctx);
 std::string FormatUint32(uint32_t bits);
 std::string FormatSint32(uint32_t bits);
@@ -116,6 +114,13 @@ const char* OutStructName(dxbc::ShaderStage stage);
 std::string VectorTypeName(ValueType t, uint8_t lanes);
 ValueType BankToValueType(StorageBank b);
 std::string TempName(uint32_t reg, StorageBank bank);
+std::string TempLaneExpr(uint32_t reg, StorageBank bank, uint8_t lane);
+std::string IdentitySwizzle(uint8_t lane_count);
+std::string ReadSigFieldLane(const analysis::SigField& f, uint8_t lane,
+                             bool is_output);
+bool IsUniformImmBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits);
+bool UnwrapNegParen(const std::string& s, std::string& out);
+void CompareOpInfo(dxbc::Opcode op, const char*& op_str, ValueType& cmp_type);
 std::string WrapParens(const TypedExpr& e);
 std::string WrapForPrec(const TypedExpr& e, ExprPrec min_prec, Mode mode);
 std::string StripOuterBalancedParens(std::string s, Mode mode);
