@@ -2928,6 +2928,150 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
         CHECK(hlsl.find("oRaw[0] = asuint(vicp[0][0]);") != std::string::npos);
         CHECK(hlsl.find("asuint(asfloat(") == std::string::npos);
       }
+
+      // 10. Regression tests for audit fixes: dmovc lane, ubfe/ibfe >=32,
+      // multi-lane hi-only umul, mismatched sincos masks, interface sysvals.
+      {
+        // 10a. double2 D_MOV_C reads cond.x for _dr0 and cond.y for _dr1.
+        dxbc::Instruction dmc;
+        dmc.opcode = dxbc::Opcode::D_MOV_C;
+        dmc.num_operands = 4;
+        dmc.operands[0] = make_temp(0, 0xFu);
+        dmc.operands[1] = make_cb(0, 0, 0, 1, 0, 0);
+        dmc.operands[2] = make_temp_swiz(2, 0, 1, 2, 3);
+        dmc.operands[3] = make_temp_swiz(3, 0, 1, 2, 3);
+        dxbc::Instruction dout;
+        dout.opcode = dxbc::Opcode::MOV;
+        dout.num_operands = 2;
+        dout.operands[0] = make_out_m(0, 0xFu);
+        dout.operands[1] = make_temp_swiz(0, 0, 1, 2, 3);
+        const auto h_dmc = run_ps({dmc, dout});
+        CHECK(h_dmc.find("double _dr0 = ((asuint(cb0[0].x) != 0u)") != std::string::npos);
+        CHECK(h_dmc.find("double _dr1 = ((asuint(cb0[0].y) != 0u)") != std::string::npos);
+
+        // 10b. dxbc_ubfe / dxbc_ibfe guard wm + om >= 32u.
+        dxbc::Instruction ub;
+        ub.opcode = dxbc::Opcode::U_BFE;
+        ub.num_operands = 4;
+        ub.operands[0] = make_temp(0, 1);
+        ub.operands[1] = make_imm(16u);
+        ub.operands[2] = make_imm(20u);
+        ub.operands[3] = make_cb(0, 0, 0, 0, 0, 0);
+        dxbc::Instruction ib = ub;
+        ib.opcode = dxbc::Opcode::I_BFE;
+        ib.operands[0] = make_temp(0, 2);
+        dxbc::Instruction uout;
+        uout.opcode = dxbc::Opcode::MOV;
+        uout.num_operands = 2;
+        uout.operands[0] = make_out_m(0, 3);
+        uout.operands[1] = make_temp_swiz(0, 0, 1, 0, 0);
+        const auto h_bfe = run_ps({ub, ib, uout});
+        const size_t p_u = h_bfe.find("uint dxbc_ubfe(");
+        const size_t p_i = h_bfe.find("int dxbc_ibfe(");
+        CHECK(p_u != std::string::npos && h_bfe.find("if (wm + om >= 32u) return src >> om;", p_u) != std::string::npos);
+        CHECK(p_i != std::string::npos && h_bfe.find("if (wm + om >= 32u) return src >> om;", p_i) != std::string::npos);
+
+        // 10c. Multi-lane hi-only U_MUL unpacks per lane.
+        dxbc::Instruction um;
+        um.opcode = dxbc::Opcode::U_MUL;
+        um.num_operands = 4;
+        um.operands[0] = make_temp(0, 3);
+        um.operands[1].type = dxbc::OperandType::Null;
+        um.operands[2] = make_cb(0, 0, 0, 1, 0, 1);
+        um.operands[3] = make_cb(0, 0, 2, 3, 2, 3);
+        const auto h_um = run_ps({um, uout});
+        CHECK(h_um.find("uint2(dxbc_umul_hi(_ma.x, _mb.x), dxbc_umul_hi(_ma.y, _mb.y))") != std::string::npos);
+
+        // 10d. SIN_COS with mismatched dest masks reads each dest's own source lanes.
+        dxbc::Instruction sc;
+        sc.opcode = dxbc::Opcode::SIN_COS;
+        sc.num_operands = 3;
+        sc.operands[0] = make_temp(0, 1);  // .x
+        sc.operands[1] = make_temp(0, 2);  // .y
+        sc.operands[2] = make_cb(0, 0, 0, 1, 2, 3);
+        const auto h_sc = run_ps({sc, uout});
+        CHECK(h_sc.find("_sc_s = sin(") != std::string::npos);
+        CHECK(h_sc.find(".x)") != std::string::npos);
+        CHECK(h_sc.find("_sc_c = cos(") != std::string::npos);
+        CHECK(h_sc.find(".y)") != std::string::npos);
+
+        // 10e. EmitInterfaceShader forwards SV_Coverage / SV_PrimitiveID params & copies.
+        dxbc::DecodedShader ifs;
+        ifs.stage = dxbc::ShaderStage::PIXEL;
+        ifs.major = 5;
+        ifs.minor = 0;
+        ifs.temp_count = 1;
+        dxbc::Phase iph;
+        iph.temp_count = 1;
+        dxbc::Declaration di;
+        di.opcode = dxbc::Opcode::DCL_INTERFACE;
+        di.interface_id = 0;
+        di.interface_table_length = 1;
+        di.interface_array_length = 1;
+        di.table_entries = {0};
+        iph.decls.push_back(di);
+        dxbc::Declaration dfb;
+        dfb.opcode = dxbc::Opcode::DCL_FUNCTION_BODY;
+        dfb.func_body_id = 0;
+        iph.decls.push_back(dfb);
+        dxbc::Declaration dft;
+        dft.opcode = dxbc::Opcode::DCL_FUNCTION_TABLE;
+        dft.func_table_id = 0;
+        dft.table_entries = {0};
+        iph.decls.push_back(dft);
+        dxbc::Declaration dcov;
+        dcov.opcode = dxbc::Opcode::DCL_INPUT_PS_SGV;
+        dcov.num_operands = 1;
+        dcov.operands[0].type = dxbc::OperandType::INPUT_COVERAGE_MASK;
+        dcov.operands[0].index_dims = 1;
+        iph.decls.push_back(dcov);
+        dxbc::Instruction icall;
+        icall.opcode = dxbc::Opcode::INTERFACE_CALL;
+        icall.num_operands = 1;
+        icall.operands[0].type = dxbc::OperandType::INTERFACE;
+        icall.operands[0].index_dims = 2;
+        icall.operands[0].indices[0].imm = 0;
+        icall.operands[0].indices[1].imm = 0;
+        iph.insts.push_back(icall);
+        dxbc::Instruction iret;
+        iret.opcode = dxbc::Opcode::RET;
+        iph.insts.push_back(iret);
+        dxbc::Instruction ilbl;
+        ilbl.opcode = dxbc::Opcode::LABEL;
+        ilbl.num_operands = 1;
+        ilbl.operands[0].type = dxbc::OperandType::FUNCTION_BODY;
+        ilbl.operands[0].index_dims = 1;
+        ilbl.operands[0].indices[0].imm = 0;
+        iph.insts.push_back(ilbl);
+        dxbc::Instruction imov;
+        imov.opcode = dxbc::Opcode::MOV;
+        imov.num_operands = 2;
+        imov.operands[0] = make_out_m(0, 1);
+        imov.operands[1].type = dxbc::OperandType::INPUT_COVERAGE_MASK;
+        imov.operands[1].num_components = 1;
+        imov.operands[1].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+        iph.insts.push_back(imov);
+        iph.insts.push_back(iret);
+        ifs.phases.push_back(iph);
+        dxbc::SignatureElement o0;
+        o0.semantic_name = "SV_Target";
+        o0.system_value = dxbc::SystemValue::TARGET;
+        o0.component_type = dxbc::RegisterComponentType::UINT32;
+        o0.reg = 0;
+        o0.mask = 0xFu;
+        dxbc::ReflectionInfo i_rdef;
+        const auto i_layout = analysis::BuildShaderLayout(ifs, i_rdef);
+        const auto i_sigs = analysis::BuildSignatureLayout(ifs, {}, {o0}, {}, Mode::READABLE, &i_layout);
+        const auto i_types = analysis::AnalyzeTypes(ifs, i_layout, i_sigs, Mode::READABLE);
+        dxbc::IfceInfo i_ifce;
+        dxbc::DebugInfo i_dbg;
+        Options i_opts;
+        i_opts.mode = Mode::READABLE;
+        std::string i_hlsl, i_err;
+        CHECK(emit::EmitHlsl(ifs, i_layout, i_sigs, i_types, i_ifce, i_dbg, i_opts, i_hlsl, i_err));
+        CHECK(i_hlsl.find("uint _in_vCoverage: SV_Coverage") != std::string::npos);
+        CHECK(i_hlsl.find("vCoverage = _in_vCoverage;") != std::string::npos);
+      }
     }
   }
 }

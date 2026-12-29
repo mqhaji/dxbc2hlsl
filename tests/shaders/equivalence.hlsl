@@ -1994,4 +1994,29 @@ void eq_cs_uav_resinfo(uint3 tid : SV_DispatchThreadID) {
     eqRiOutU[tid.x] = uint4(w1 + w2, h2 + w2a, h2a + e2a, w3 + h3 + d3);
     eqRiOutF[tid.x] = float4(fw1 + fw2, fh2 + fw2a, fh2a + fe2a, fw3 + fh3 + fd3);
 }
+
+#elif defined(EQ_CS_DOUBLE2_DMOVC)
+cbuffer EqD2Cb : register(b0) {
+    double2 d2a;
+    double2 d2b;
+    uint2 d2cond;
+    float2 d2f;
+    int2 d2si;
+    uint2 d2ui;
+};
+RWStructuredBuffer<double2> eqD2OutD : register(u0);
+RWStructuredBuffer<uint2> eqD2OutU : register(u1);
+[numthreads(4, 1, 1)]
+void eq_cs_double2_dmovc(uint3 tid : SV_DispatchThreadID) {
+    uint2 c0 = uint2(0u, 1u) ^ ((d2cond + tid.x) & 1u);
+    uint2 c1 = uint2(1u, 0u) ^ ((d2cond + tid.x) & 1u);
+    double2 r0 = (c0 != 0u) ? d2a : d2b;
+    double2 r1 = (c1 != 0u) ? d2a : d2b;
+    double2 fd = (double2)d2f;
+    double2 sd = (double2)d2si;
+    double2 ud = (double2)d2ui;
+    bool2 cmp = (r0 == r1);
+    eqD2OutD[tid.x] = r0 + r1 + fd + sd + ud;
+    eqD2OutU[tid.x] = uint2(cmp.x ? 1u : 0u, cmp.y ? 2u : 0u);
+}
 #endif

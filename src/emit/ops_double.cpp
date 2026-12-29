@@ -160,7 +160,7 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       uint8_t p = 0;
       for (uint8_t slot = 0; slot < 2; ++slot) {
         if ((slot == 0 && !do_lo) || (slot == 1 && !do_hi)) continue;
-        const uint8_t cond_lane = static_cast<uint8_t>(slot * 2u);
+        const uint8_t cond_lane = slot;
         const auto c = ReadOperandLane(inst.operands[1], cond_lane,
                                        ValueType::BOOL, inst_idx, 1, ctx);
         const std::string a = ReadDoublePair(inst.operands[2], slot, inst_idx, 2, ctx);

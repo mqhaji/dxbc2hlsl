@@ -496,6 +496,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       // single-lane Mov of a simple non-fused source to the exact same
       // (reg, lane, bank) within the same debug function scope.
       std::string init_expr;
+      size_t folded_init_idx = n;
       size_t prev_live = n;
       for (size_t k = lp; k-- > 0;) {
         if (pt.IsDefSkipped(static_cast<uint32_t>(k)) || ctx.skip_inst[k] != 0 || phase.insts[k].opcode == dxbc::Opcode::NOP) {
@@ -517,7 +518,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
             const auto rhs = ReadOperandLane(src_op, lane, vt, init_idx, 1, ctx);
             if (!rhs.code.empty() && rhs.code.size() <= 40 && rhs.code.find('\n') == std::string::npos) {
               init_expr = lhs + " = " + rhs.code;
-              ctx.skip_inst[init_idx] = 1;
+              folded_init_idx = init_idx;
             }
           }
         }
@@ -542,6 +543,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
           ctx.loop_for_header[static_cast<uint32_t>(lp)] =
               "for (" + init_expr + "; " + cond_expr + "; " + step_expr + ") {";
           ctx.skip_inst[step_idx] = 1;
+          if (folded_init_idx < n) ctx.skip_inst[folded_init_idx] = 1;
         }
       }
     }

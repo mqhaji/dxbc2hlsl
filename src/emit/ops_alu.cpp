@@ -846,24 +846,50 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     case Op::SIN_COS: {
       const auto& d0 = inst.operands[0];
       const auto& d1 = inst.operands[1];
-      const uint8_t m = d0.type != dxbc::OperandType::Null ? (d0.write_mask & 0xFu) : (d1.write_mask & 0xFu);
-      const uint8_t cnt = MaskLaneCount(m);
-      const auto x = ReadOperand(inst.operands[2], m, ValueType::FLOAT32, inst_idx, 2, ctx);
-      const std::string x_code = StripTopLevelNegParens(x.code, ctx.mode);
-      if (d0.type != dxbc::OperandType::Null && d1.type != dxbc::OperandType::Null) {
-        const std::string vt = VectorTypeName(ValueType::FLOAT32, cnt);
-        ctx.Line("{");
-        ctx.indent++;
-        ctx.Line(vt + " _sc_s, _sc_c;");
-        ctx.Line("sincos(" + x_code + ", _sc_s, _sc_c);");
-        WriteOperand(d0, {"_sc_s", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
-        WriteOperand(d1, {"_sc_c", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 1, inst.saturate, inst.precise_mask, ctx);
-        ctx.indent--;
-        ctx.Line("}");
-      } else if (d0.type != dxbc::OperandType::Null) {
-        WriteOperand(d0, {"sin(" + x_code + ")", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
-      } else if (d1.type != dxbc::OperandType::Null) {
-        WriteOperand(d1, {"cos(" + x_code + ")", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 1, inst.saturate, inst.precise_mask, ctx);
+      const bool has_s = (d0.type != dxbc::OperandType::Null);
+      const bool has_c = (d1.type != dxbc::OperandType::Null);
+      if (has_s && has_c) {
+        const uint8_t m0 = d0.write_mask & 0xFu;
+        const uint8_t m1 = d1.write_mask & 0xFu;
+        if (m0 == m1) {
+          const uint8_t cnt = MaskLaneCount(m0);
+          const auto x = ReadOperand(inst.operands[2], m0, ValueType::FLOAT32, inst_idx, 2, ctx);
+          const std::string x_code = StripTopLevelNegParens(x.code, ctx.mode);
+          const std::string vt = VectorTypeName(ValueType::FLOAT32, cnt);
+          ctx.Line("{");
+          ctx.indent++;
+          ctx.Line(vt + " _sc_s, _sc_c;");
+          ctx.Line("sincos(" + x_code + ", _sc_s, _sc_c);");
+          WriteOperand(d0, {"_sc_s", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+          WriteOperand(d1, {"_sc_c", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 1, inst.saturate, inst.precise_mask, ctx);
+          ctx.indent--;
+          ctx.Line("}");
+        } else {
+          const uint8_t cnt0 = MaskLaneCount(m0);
+          const uint8_t cnt1 = MaskLaneCount(m1);
+          const auto x0 = ReadOperand(inst.operands[2], m0, ValueType::FLOAT32, inst_idx, 2, ctx);
+          const auto x1 = ReadOperand(inst.operands[2], m1, ValueType::FLOAT32, inst_idx, 2, ctx);
+          const std::string vt0 = VectorTypeName(ValueType::FLOAT32, cnt0);
+          const std::string vt1 = VectorTypeName(ValueType::FLOAT32, cnt1);
+          ctx.Line("{");
+          ctx.indent++;
+          ctx.Line(vt0 + " _sc_s = sin(" + StripTopLevelNegParens(x0.code, ctx.mode) + ");");
+          ctx.Line(vt1 + " _sc_c = cos(" + StripTopLevelNegParens(x1.code, ctx.mode) + ");");
+          WriteOperand(d0, {"_sc_s", ValueType::FLOAT32, cnt0, true, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+          WriteOperand(d1, {"_sc_c", ValueType::FLOAT32, cnt1, true, false, {}}, inst_idx, 1, inst.saturate, inst.precise_mask, ctx);
+          ctx.indent--;
+          ctx.Line("}");
+        }
+      } else if (has_s) {
+        const uint8_t m0 = d0.write_mask & 0xFu;
+        const uint8_t cnt = MaskLaneCount(m0);
+        const auto x = ReadOperand(inst.operands[2], m0, ValueType::FLOAT32, inst_idx, 2, ctx);
+        WriteOperand(d0, {"sin(" + StripTopLevelNegParens(x.code, ctx.mode) + ")", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+      } else if (has_c) {
+        const uint8_t m1 = d1.write_mask & 0xFu;
+        const uint8_t cnt = MaskLaneCount(m1);
+        const auto x = ReadOperand(inst.operands[2], m1, ValueType::FLOAT32, inst_idx, 2, ctx);
+        WriteOperand(d1, {"cos(" + StripTopLevelNegParens(x.code, ctx.mode) + ")", ValueType::FLOAT32, cnt, true, false, {}}, inst_idx, 1, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
     }

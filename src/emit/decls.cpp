@@ -248,6 +248,7 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
         "  uint wm = w & 31u;\n"
         "  uint om = o & 31u;\n"
         "  if (wm == 0u) return 0u;\n"
+        "  if (wm + om >= 32u) return src >> om;\n"
         "  uint r = src << (32u - wm - om);\n"
         "  return r >> (32u - wm);\n"
         "}\n";
@@ -258,6 +259,7 @@ void EmitResourceDeclsOnly(EmitContext& ctx, std::string& out) {
         "  uint wm = w & 31u;\n"
         "  uint om = o & 31u;\n"
         "  if (wm == 0u) return 0;\n"
+        "  if (wm + om >= 32u) return src >> om;\n"
         "  int r = src << (32u - wm - om);\n"
         "  return r >> (32u - wm);\n"
         "}\n";

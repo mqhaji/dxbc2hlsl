@@ -148,6 +148,7 @@ $cases = @(
     @(4, "cs_4_0", "eq_cs_40_raw_tgsm", "hlsl"),
     @(4, "cs_4_1", "eq_cs_41_struct_tgsm", "hlsl"),
     @(4, "cs_5_0", "eq_cs_uav_resinfo", "hlsl"),
+    @(4, "cs_5_0", "eq_cs_double2_dmovc", "hlsl"),
     @(4, "cs_5_0", "asm_edge_ops", "fixture")
 )
 

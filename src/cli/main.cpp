@@ -538,8 +538,10 @@ int main(int argc, char** argv) {
     if (fs::is_directory(inp, ec)) {
       std::vector<InputItem> dir_files;
       if (recursive) {
-        for (const auto& entry : fs::recursive_directory_iterator(inp, ec)) {
-          if (entry.is_regular_file() && ToLower(entry.path().extension().string()) == ".cso") {
+        for (const auto& entry :
+             fs::recursive_directory_iterator(inp, fs::directory_options::skip_permission_denied, ec)) {
+          std::error_code file_ec;
+          if (entry.is_regular_file(file_ec) && !file_ec && ToLower(entry.path().extension().string()) == ".cso") {
             std::error_code rel_ec;
             fs::path rel = fs::relative(entry.path().parent_path(), inp, rel_ec);
             if (rel_ec || rel == ".") rel.clear();
@@ -547,8 +549,10 @@ int main(int argc, char** argv) {
           }
         }
       } else {
-        for (const auto& entry : fs::directory_iterator(inp, ec)) {
-          if (entry.is_regular_file() && ToLower(entry.path().extension().string()) == ".cso") {
+        for (const auto& entry :
+             fs::directory_iterator(inp, fs::directory_options::skip_permission_denied, ec)) {
+          std::error_code file_ec;
+          if (entry.is_regular_file(file_ec) && !file_ec && ToLower(entry.path().extension().string()) == ".cso") {
             dir_files.push_back({entry.path(), {}, true});
           }
         }

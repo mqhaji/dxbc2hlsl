@@ -180,7 +180,7 @@ bool ParseRdef(std::span<const uint8_t> chunk, ReflectionInfo& out,
             const uint32_t dwords = var.size / 4u;
             var.default_values.resize(dwords);
             for (uint32_t d = 0; d < dwords; ++d) {
-              var.default_values[d] = ReadU32(chunk, def_val_offset + d * 4u);
+              var.default_values[d] = ReadU32(chunk, static_cast<size_t>(def_val_offset) + static_cast<size_t>(d) * 4u);
             }
           }
         }

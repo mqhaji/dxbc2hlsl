@@ -128,21 +128,47 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
   // Assemble HLSL: resources, structs, static globals, interfaces, classes, subs, main.
   EmitResourceDeclsOnly(ctx, out_hlsl);
   const std::string out_struct = OutStructName(ctx.shader.stage);
+  const bool is_cs = (ctx.shader.stage == dxbc::ShaderStage::COMPUTE);
+  auto has_input_sv = [&](dxbc::SystemValue sv) {
+    for (const auto& f : ctx.sigs.inputs) {
+      if (f.sys_val == sv) return true;
+    }
+    return false;
+  };
+  const bool need_vprim =
+      !is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_PRIMITIVE_ID) && !has_input_sv(dxbc::SystemValue::PRIMITIVE_ID);
+  const bool need_vcov =
+      !is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_COVERAGE_MASK) && !has_input_sv(dxbc::SystemValue::COVERAGE);
+  const bool need_vinner =
+      !is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INNER_COVERAGE) && !has_input_sv(dxbc::SystemValue::INNER_COVERAGE);
+  const bool need_tid =
+      is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_ID);
+  const bool need_tgid =
+      is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_GROUP_ID);
+  const bool need_tidig =
+      is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP);
+  const bool need_tidigf =
+      is_cs && HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP_FLATTENED);
+
   if (ctx.returns_struct) {
     out_hlsl += "struct " + out_struct + " {\n";
     for (const auto& f : ctx.sigs.outputs) {
-      out_hlsl += "  " + SigTypeStr(f) + " " + f.field_name + (f.is_array1 ? "[1]" : "") + " : " + f.semantic + ";\n";
+      out_hlsl += std::string("  ") + (f.interp == dxbc::InterpolationMode::CONSTANT ? "nointerpolation " : "") + SigTypeStr(f) + " " + f.field_name + (f.is_array1 ? "[1]" : "") + " : " + f.semantic + ";\n";
     }
     out_hlsl += "};\n\nstatic " + out_struct + " o;\n";
   }
-  for (const auto& f : ctx.sigs.inputs) {
-    out_hlsl += "static " + SigTypeStr(f) + " " + f.field_name + (f.is_array1 ? "[1]" : "") + ";\n";
-  }
-  if (HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_PRIMITIVE_ID)) {
-    out_hlsl += "static uint vPrim;\n";
-  }
-  if (HasInputSysVal(ctx.shader, dxbc::OperandType::INPUT_COVERAGE_MASK)) {
-    out_hlsl += "static uint vCoverage;\n";
+  if (!is_cs) {
+    for (const auto& f : ctx.sigs.inputs) {
+      out_hlsl += "static " + SigTypeStr(f) + " " + f.field_name + (f.is_array1 ? "[1]" : "") + ";\n";
+    }
+    if (need_vprim) out_hlsl += "static uint vPrim;\n";
+    if (need_vcov) out_hlsl += "static uint vCoverage;\n";
+    if (need_vinner) out_hlsl += "static uint vInnerCoverage;\n";
+  } else {
+    if (need_tid) out_hlsl += "static uint3 vThreadID;\n";
+    if (need_tgid) out_hlsl += "static uint3 vThreadGroupID;\n";
+    if (need_tidig) out_hlsl += "static uint3 vThreadIDInGroup;\n";
+    if (need_tidigf) out_hlsl += "static uint vThreadIDInGroupFlattened;\n";
   }
   EmitTempDecls(ctx, out_hlsl, "static ", "");
   for (uint32_t lbl : regular_sub_labels) {
@@ -203,21 +229,59 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
   }
 
   // Entry point
+  if (is_cs) {
+    out_hlsl += "[numthreads(" + std::to_string(ctx.shader.thread_group_size[0]) + ", " + std::to_string(ctx.shader.thread_group_size[1]) + ", " + std::to_string(ctx.shader.thread_group_size[2]) + ")]\n";
+  }
+  if ((ctx.shader.global_flags & dxbc::global_flags::FORCE_EARLY_DEPTH_STENCIL) != 0) {
+    out_hlsl += "[earlydepthstencil]\n";
+  }
   const std::string sig_header =
       ctx.returns_struct ? (out_struct + " main(") : "void main(";
   out_hlsl += sig_header;
   const std::string param_cont = ",\n" + std::string(sig_header.size(), ' ');
   bool first = true;
   std::string copies;
-  for (const auto& f : ctx.sigs.inputs) {
+  auto add_param = [&](const std::string& p, const std::string& dst_global,
+                       const std::string& src_param) {
     if (!first) out_hlsl += param_cont;
     first = false;
-    if (ctx.shader.stage == dxbc::ShaderStage::PIXEL && !f.is_post_interp_sys_val) {
-      out_hlsl += analysis::InterpolationQualifier(f.interp);
+    out_hlsl += p;
+    copies += "  " + dst_global + " = " + src_param + ";\n";
+  };
+  if (!is_cs) {
+    for (const auto& f : ctx.sigs.inputs) {
+      std::string p;
+      if (ctx.shader.stage == dxbc::ShaderStage::PIXEL && !f.is_post_interp_sys_val) {
+        p += analysis::InterpolationQualifier(f.interp);
+      }
+      const std::string pn = "_in_" + f.field_name;
+      p += SigTypeStr(f) + " " + pn + (f.is_array1 ? "[1]" : "") + ": " + f.semantic;
+      add_param(p, f.is_array1 ? (f.field_name + "[0]") : f.field_name,
+                f.is_array1 ? (pn + "[0]") : pn);
     }
-    const std::string pn = "_in_" + f.field_name;
-    out_hlsl += SigTypeStr(f) + " " + pn + (f.is_array1 ? "[1]" : "") + ": " + f.semantic;
-    copies += "  " + f.field_name + (f.is_array1 ? "[0]" : "") + " = " + pn + (f.is_array1 ? "[0]" : "") + ";\n";
+    if (need_vprim) add_param("uint _in_vPrim: SV_PrimitiveID", "vPrim", "_in_vPrim");
+    if (need_vcov) add_param("uint _in_vCoverage: SV_Coverage", "vCoverage", "_in_vCoverage");
+    if (need_vinner) {
+      add_param("uint _in_vInnerCoverage: SV_InnerCoverage", "vInnerCoverage",
+                "_in_vInnerCoverage");
+    }
+  } else {
+    if (need_tid) {
+      add_param("uint3 _in_vThreadID: SV_DispatchThreadID", "vThreadID",
+                "_in_vThreadID");
+    }
+    if (need_tgid) {
+      add_param("uint3 _in_vThreadGroupID: SV_GroupID", "vThreadGroupID",
+                "_in_vThreadGroupID");
+    }
+    if (need_tidig) {
+      add_param("uint3 _in_vThreadIDInGroup: SV_GroupThreadID",
+                "vThreadIDInGroup", "_in_vThreadIDInGroup");
+    }
+    if (need_tidigf) {
+      add_param("uint _in_vThreadIDInGroupFlattened: SV_GroupIndex",
+                "vThreadIDInGroupFlattened", "_in_vThreadIDInGroupFlattened");
+    }
   }
   out_hlsl += ") {\n";
   if (ctx.returns_struct) out_hlsl += "  o = (" + out_struct + ")0;\n";

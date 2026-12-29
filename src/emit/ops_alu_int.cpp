@@ -277,8 +277,29 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           ctx.need_imul_hi = true;
         else
           ctx.need_umul_hi = true;
-        std::string hi_expr = std::string(is_signed ? "dxbc_imul_hi(" : "dxbc_umul_hi(") + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")";
-        WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+        if (cnt > 1) {
+          const std::string vt = VectorTypeName(t, cnt);
+          const char* fn = is_signed ? "dxbc_imul_hi" : "dxbc_umul_hi";
+          ctx.Line("{");
+          ctx.indent++;
+          ctx.Line(vt + " _ma = " + StripTopLevelNegParens(a.code, ctx.mode) + ";");
+          ctx.Line(vt + " _mb = " + StripTopLevelNegParens(b.code, ctx.mode) + ";");
+          std::string hi_expr = vt + "(";
+          uint8_t k = 0;
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((m & (1u << c)) == 0) continue;
+            if (k > 0) hi_expr += ", ";
+            hi_expr += std::string(fn) + "(_ma." + LaneChar(k) + ", _mb." + LaneChar(k) + ")";
+            ++k;
+          }
+          hi_expr += ")";
+          WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+          ctx.indent--;
+          ctx.Line("}");
+        } else {
+          std::string hi_expr = std::string(is_signed ? "dxbc_imul_hi(" : "dxbc_umul_hi(") + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")";
+          WriteOperand(d_hi, {hi_expr, t, cnt, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+        }
       }
       return true;
     }
