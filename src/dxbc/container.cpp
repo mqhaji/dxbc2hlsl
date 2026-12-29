@@ -18,6 +18,18 @@ std::string ReadCString(std::span<const uint8_t> chunk, uint32_t offset) {
 bool ParseContainer(std::span<const uint8_t> bytes, Container& out,
                     std::string& error) {
   out = {};
+  if (bytes.size() >= 4) {
+    const uint32_t magic = ReadU32(bytes, 0);
+    if (magic != FOURCC_DXBC) {
+      const uint16_t hi = static_cast<uint16_t>(magic >> 16);
+      const uint8_t major = static_cast<uint8_t>((magic >> 8) & 0xFFu);
+      const uint8_t minor = static_cast<uint8_t>(magic & 0xFFu);
+      if ((hi == 0xFFFEu || hi == 0xFFFFu) && major >= 1u && major <= 3u && minor <= 4u && (bytes.size() % 4u) == 0u) {
+        error = "Unsupported DX9 (Shader Model 1.x-3.0) shader; only DXBC (SM 4.0-5.1) is supported";
+        return false;
+      }
+    }
+  }
   if (bytes.size() < 32) {
     error = "DXBC container smaller than 32-byte header";
     return false;

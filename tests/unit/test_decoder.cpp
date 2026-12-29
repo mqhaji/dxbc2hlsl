@@ -48,6 +48,17 @@ void TestInvalidInputs() {
   const auto dxil_res = dxbc2hlsl::Decompile(dxil);
   CHECK(!dxil_res.ok);
   CHECK(dxil_res.error.find("Unsupported DXIL (Shader Model 6.0+)") != std::string::npos);
+
+  // Minimal DX9 ps_3_0 (0xFFFF0300) and vs_2_0 (0xFFFE0200) bytecode + end token
+  const std::array<uint8_t, 8> dx9_ps3 = {0x00, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00};
+  const auto dx9_ps_res = dxbc2hlsl::Decompile(dx9_ps3);
+  CHECK(!dx9_ps_res.ok);
+  CHECK(dx9_ps_res.error.find("Unsupported DX9 (Shader Model 1.x-3.0)") != std::string::npos);
+
+  const std::array<uint8_t, 8> dx9_vs2 = {0x00, 0x02, 0xFE, 0xFF, 0xFF, 0xFF, 0x00, 0x00};
+  const auto dx9_vs_res = dxbc2hlsl::Decompile(dx9_vs2);
+  CHECK(!dx9_vs_res.ok);
+  CHECK(dx9_vs_res.error.find("Unsupported DX9 (Shader Model 1.x-3.0)") != std::string::npos);
 }
 
 void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef) {

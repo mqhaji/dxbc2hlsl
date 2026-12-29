@@ -193,7 +193,7 @@ jobs:
 
           ### Supported Shaders
           - **DXBC Shader Model 4.0–5.1** (D3D10/D3D11/D3D12 legacy bytecode).
-          - **SM 6.0+ DXIL** shaders are out of scope and are skipped automatically when processing mixed dump folders.
+          - **DX9 (SM 1.x–3.0)** and **DXIL (SM 6.0+)** shaders are out of scope and are skipped automatically when processing mixed dump folders.
           '@
           $notes.Replace('__SHA__', $sha) | Set-Content -Path build\release_notes.md -Encoding UTF8
           git tag -f latest ${{ github.sha }}
