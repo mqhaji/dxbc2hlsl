@@ -48,26 +48,43 @@ void ExerciseAllApis(const std::vector<uint8_t>& buf) {
   dxbc2hlsl_inspect_info_t cinfo{};
   (void)dxbc2hlsl_inspect(buf.data(), buf.size(), &cinfo);
   dxbc2hlsl_free_inspect_info(&cinfo);
+
+  size_t src_len = 0;
+  char* src_name = nullptr;
+  char* src_text = dxbc2hlsl_extract_source(buf.data(), buf.size(), &src_len, &src_name);
+  dxbc2hlsl_free_string(src_text);
+  dxbc2hlsl_free_string(src_name);
+}
+
+constexpr uint32_t Fcc(char a, char b, char c, char d) {
+  return static_cast<uint32_t>(static_cast<uint8_t>(a)) | (static_cast<uint32_t>(static_cast<uint8_t>(b)) << 8) | (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 16) | (static_cast<uint32_t>(static_cast<uint8_t>(d)) << 24);
 }
 
 std::vector<uint8_t> MakeMinimalDxbc(uint32_t fourcc,
                                      const std::vector<uint8_t>& payload) {
-  const uint32_t header_size = 32u + 4u;  // 32B DXBC header + 1 chunk offset
+  const uint32_t header_size = 32u + 8u;  // 32B DXBC header + 2 chunk offsets (payload + minimal SHEX)
+  const uint32_t shex_size = 8u + 8u;
   const uint32_t chunk_size = 8u + static_cast<uint32_t>(payload.size());
-  std::vector<uint8_t> out(header_size + chunk_size, 0);
+  std::vector<uint8_t> out(header_size + chunk_size + shex_size, 0);
   out[0] = 'D';
   out[1] = 'X';
   out[2] = 'B';
   out[3] = 'C';
   WriteU32(out, 20, 1u);  // version
   WriteU32(out, 24, static_cast<uint32_t>(out.size()));
-  WriteU32(out, 28, 1u);  // chunkCount
+  WriteU32(out, 28, 2u);  // chunkCount
   WriteU32(out, 32, header_size);
+  WriteU32(out, 36, header_size + chunk_size);
   WriteU32(out, header_size, fourcc);
   WriteU32(out, header_size + 4u, static_cast<uint32_t>(payload.size()));
   if (!payload.empty()) {
     std::memcpy(out.data() + header_size + 8u, payload.data(), payload.size());
   }
+  const size_t shex_off = header_size + chunk_size;
+  WriteU32(out, shex_off, Fcc('S', 'H', 'E', 'X'));
+  WriteU32(out, shex_off + 4u, 8u);
+  WriteU32(out, shex_off + 8u, 0x00050050u);  // cs_5_0
+  WriteU32(out, shex_off + 12u, 2u);          // 2 dwords
   return out;
 }
 
@@ -142,6 +159,69 @@ void TestFuzzDecoderAndCAbi() {
     WriteU32(sdbg, 6u * 4u, 0u);
     WriteU32(sdbg, 20u * 4u, 16u);
     ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SDBG, sdbg));
+  }
+
+  // Crafted IFCE with huge counts & OOB offsets.
+  {
+    std::vector<uint8_t> ifce(64, 0);
+    WriteU32(ifce, 0, 0x7FFFFFFFu);   // classInstanceCount
+    WriteU32(ifce, 4, 0x7FFFFFFFu);   // classTypeCount
+    WriteU32(ifce, 8, 28u);           // instanceDataSize
+    WriteU32(ifce, 16, 0xFFFFFFF0u);  // typeOffset
+    WriteU32(ifce, 20, 0xFFFFFFF0u);  // instanceOffset
+    ExerciseAllApis(MakeMinimalDxbc(Fcc('I', 'F', 'C', 'E'), ifce));
+  }
+
+  // Crafted ISGN / OSGN with huge elementCount and OOB nameOffset.
+  {
+    std::vector<uint8_t> sgn(64, 0);
+    WriteU32(sgn, 0, 0x7FFFFFFFu);
+    WriteU32(sgn, 4, 8u);
+    ExerciseAllApis(MakeMinimalDxbc(Fcc('I', 'S', 'G', 'N'), sgn));
+    ExerciseAllApis(MakeMinimalDxbc(Fcc('O', 'S', 'G', 'N'), sgn));
+
+    std::vector<uint8_t> sgn2(40, 0);
+    WriteU32(sgn2, 0, 1u);
+    WriteU32(sgn2, 4, 8u);
+    WriteU32(sgn2, 8, 0xFFFFFFF0u);  // OOB nameOffset
+    ExerciseAllApis(MakeMinimalDxbc(Fcc('I', 'S', 'G', 'N'), sgn2));
+    ExerciseAllApis(MakeMinimalDxbc(Fcc('O', 'S', 'G', 'N'), sgn2));
+  }
+
+  // Large 100 KB SPDB chunk with a .hlsl path past 64 KB (exercises ParseSpdb under ASan/UBSan).
+  {
+    std::vector<uint8_t> spdb(100000u, 0x20u);
+    const std::string p = R"(C:\fuzz\large_spdb.hlsl)";
+    std::copy(p.begin(), p.end(), spdb.begin() + 90000);
+    spdb[90000 + p.size()] = 0;
+    ExerciseAllApis(MakeMinimalDxbc(dxbc::FOURCC_SPDB, spdb));
+  }
+
+  // Valid synthetic SDBG + SHEX container exercising non-empty dxbc2hlsl_extract_source + free.
+  {
+    const std::string fname = R"(C:\fuzz\ok.hlsl)";
+    const std::string body = "float4 main() : SV_Target { return 1.0; }\n";
+    const uint32_t hdr = 84u;
+    const uint32_t table = 16u;
+    std::vector<uint8_t> sdbg(hdr + table + fname.size() + body.size(), 0);
+    WriteU32(sdbg, 0, hdr);
+    WriteU32(sdbg, 5u * 4u, 1u);
+    WriteU32(sdbg, 6u * 4u, 0u);
+    WriteU32(sdbg, 20u * 4u, table);
+    WriteU32(sdbg, hdr + 0u, 0u);
+    WriteU32(sdbg, hdr + 4u, static_cast<uint32_t>(fname.size()));
+    WriteU32(sdbg, hdr + 8u, static_cast<uint32_t>(fname.size()));
+    WriteU32(sdbg, hdr + 12u, static_cast<uint32_t>(body.size()));
+    std::copy(fname.begin(), fname.end(), sdbg.begin() + hdr + table);
+    std::copy(body.begin(), body.end(), sdbg.begin() + hdr + table + static_cast<std::ptrdiff_t>(fname.size()));
+    const auto dxbc_sdbg = MakeMinimalDxbc(dxbc::FOURCC_SDBG, sdbg);
+    size_t slen = 0;
+    char* sname = nullptr;
+    char* stext = dxbc2hlsl_extract_source(dxbc_sdbg.data(), dxbc_sdbg.size(), &slen, &sname);
+    CHECK(stext != nullptr && slen == body.size());
+    CHECK(sname != nullptr && std::string(sname) == fname);
+    dxbc2hlsl_free_string(stext);
+    dxbc2hlsl_free_string(sname);
   }
 
   // Malformed SHEX with huge tempCount / indexable temp / invalid opcodes.

@@ -48,7 +48,7 @@ struct EmitContext {
   const analysis::ShaderTypeAnalysis& types;
   size_t phase_idx = 0;
 
-  std::string body;
+  std::string body = {};
   int indent = 1;
 
   // Conditional helper flags (emitted at top only if actually used!)
@@ -78,17 +78,17 @@ struct EmitContext {
   bool emit_comments = false;
   const dxbc::DebugInfo* debug_info = nullptr;
   uint32_t last_emitted_fn_id = 0xFFFFFFFFu;
-  std::vector<uint8_t> is_else_if_head;                                 // 1 = skip Else, 2 = emit "} else if (...) {"
-  std::vector<uint8_t> skip_end_if;                                     // 1 = skip inner EndIf collapsed into outer
-  std::vector<int32_t> loop_header_break;                               // for Op::Loop -> BreakC instIdx (or -1)
-  std::vector<uint8_t> skip_inst;                                       // 1 = skip BreakC / merged inner If
-  std::unordered_map<uint32_t, std::vector<uint32_t>> merged_if_conds;  // outer If -> inner If indices
-  std::unordered_map<uint32_t, std::string> loop_for_header;            // loopIdx -> "[loop] for (...; ...; ...) {"
-  std::vector<ValueType> input_reg_types;
-  std::vector<ValueType> output_reg_types;
-  std::vector<ValueType> patch_reg_types;
+  std::vector<uint8_t> is_else_if_head = {};                                 // 1 = skip Else, 2 = emit "} else if (...) {"
+  std::vector<uint8_t> skip_end_if = {};                                     // 1 = skip inner EndIf collapsed into outer
+  std::vector<int32_t> loop_header_break = {};                               // for Op::Loop -> BreakC instIdx (or -1)
+  std::vector<uint8_t> skip_inst = {};                                       // 1 = skip BreakC / merged inner If
+  std::unordered_map<uint32_t, std::vector<uint32_t>> merged_if_conds = {};  // outer If -> inner If indices
+  std::unordered_map<uint32_t, std::string> loop_for_header = {};            // loopIdx -> "[loop] for (...; ...; ...) {"
+  std::vector<ValueType> input_reg_types = {};
+  std::vector<ValueType> output_reg_types = {};
+  std::vector<ValueType> patch_reg_types = {};
   const dxbc::IfceInfo* ifce = nullptr;
-  std::unordered_map<uint32_t, uint32_t> iface_array_sizes;
+  std::unordered_map<uint32_t, uint32_t> iface_array_sizes = {};
 
   std::string Indent() const;
   void Line(std::string_view text);

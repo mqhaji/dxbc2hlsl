@@ -76,6 +76,7 @@ jobs:
           -DCMAKE_CONFIGURATION_TYPES=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DDXBC2HLSL_WARNINGS_AS_ERRORS=ON
 
       - name: Build Release
         run: |
@@ -181,6 +182,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -DoubleRoundtrip -Jobs 4 -WarpJobs 1 -SkipOrigCompile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -DecompileMode exact -DoubleRoundtrip -Jobs 4 -WarpJobs 1 -SkipOrigCompile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package win64 artifact
         shell: pwsh
@@ -266,7 +269,7 @@ jobs:
 
       - name: Configure and build Release
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDXBC2HLSL_WARNINGS_AS_ERRORS=ON
           cmake --build build
 
       - name: Check src/ with clang-tidy (bugprone, performance, clang-analyzer)
@@ -330,6 +333,7 @@ jobs:
         run: |
           cmake -S . -B build-asan -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DDXBC2HLSL_WARNINGS_AS_ERRORS=ON \
             -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/build-asan/bin" \
             -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$PWD/build-asan/bin" \
             -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY="$PWD/build-asan/lib" \
