@@ -62,7 +62,7 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
   const uint32_t header_size = ReadU32(chunk, 0);
   if (header_size < 84 || header_size >= chunk.size()) return false;
 
-  const uint32_t ascii_rel = ReadU32(chunk, 20u * 4u);
+  const uint32_t ascii_rel = ReadU32(chunk, size_t{20} * 4u);
   if (ascii_rel >= chunk.size() - header_size) return false;
   const size_t ascii_base = static_cast<size_t>(header_size) + ascii_rel;
   const size_t ascii_len = chunk.size() - ascii_base;
@@ -97,7 +97,7 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
 
   // Fallback: check file info offset at w[2] relative to headerSize if sourceFile empty.
   if (out.source_file.empty()) {
-    const uint32_t file_info_rel = ReadU32(chunk, 2u * 4u);
+    const uint32_t file_info_rel = ReadU32(chunk, size_t{2} * 4u);
     if (file_info_rel < chunk.size() - header_size) {
       const size_t fi_base = static_cast<size_t>(header_size) + file_info_rel;
       if (chunk.size() - fi_base >= 8) {
@@ -115,11 +115,11 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
     }
   }
 
-  const std::string comp = read_ascii_at(ReadU32(chunk, 1u * 4u));
+  const std::string comp = read_ascii_at(ReadU32(chunk, size_t{1} * 4u));
   if (!comp.empty() && comp.find("Compiler") != std::string::npos) {
     out.compiler_info = comp;
   }
-  const std::string entry = read_ascii_at(ReadU32(chunk, 2u * 4u));
+  const std::string entry = read_ascii_at(ReadU32(chunk, size_t{2} * 4u));
   if (!entry.empty() && entry.size() <= 128 && (std::isalpha(static_cast<unsigned char>(entry[0])) || entry[0] == '_')) {
     bool ident = true;
     for (unsigned char c : entry) {
@@ -130,17 +130,17 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
     }
     if (ident) out.entry_point = entry;
   }
-  const std::string prof = read_ascii_at(ReadU32(chunk, 3u * 4u));
+  const std::string prof = read_ascii_at(ReadU32(chunk, size_t{3} * 4u));
   if (!prof.empty() && prof.size() <= 16 && prof.find('_') != std::string::npos) {
     out.profile = prof;
   }
 
   if (parse_inst_scopes) {
-    const uint32_t n_insts = ReadU32(chunk, 7u * 4u);
-    const uint32_t insts_rel = ReadU32(chunk, 8u * 4u);
-    const uint32_t n_scopes = ReadU32(chunk, 15u * 4u);
-    const uint32_t scopes_rel = ReadU32(chunk, 16u * 4u);
-    const uint32_t ints_rel = ReadU32(chunk, 19u * 4u);
+    const uint32_t n_insts = ReadU32(chunk, size_t{7} * 4u);
+    const uint32_t insts_rel = ReadU32(chunk, size_t{8} * 4u);
+    const uint32_t n_scopes = ReadU32(chunk, size_t{15} * 4u);
+    const uint32_t scopes_rel = ReadU32(chunk, size_t{16} * 4u);
+    const uint32_t ints_rel = ReadU32(chunk, size_t{19} * 4u);
     const size_t data_len = chunk.size() - header_size;
     if (n_insts > 0 && n_insts <= 65536u && n_scopes > 0 && n_scopes <= 65536u && insts_rel <= data_len && scopes_rel <= data_len && ints_rel <= data_len) {
       const size_t insts_off = static_cast<size_t>(header_size) + insts_rel;
@@ -188,8 +188,8 @@ bool ParseSdbg(std::span<const uint8_t> chunk, DebugInfo& out,
           out.inst_function_ids.assign(n_insts, 0xFFFFFFFFu);
           for (uint32_t k = 0; k < n_insts; ++k) {
             const size_t io = insts_off + static_cast<size_t>(k) * INST_STRIDE;
-            const uint32_t num_scopes = ReadU32(chunk, io + 95u * 4u);
-            const uint32_t scope_list_off = ReadU32(chunk, io + 96u * 4u);
+            const uint32_t num_scopes = ReadU32(chunk, io + size_t{95} * 4u);
+            const uint32_t scope_list_off = ReadU32(chunk, io + size_t{96} * 4u);
             if (num_scopes == 0 || num_scopes > 64u || scope_list_off > ints_len || static_cast<size_t>(num_scopes) * 4u > ints_len - scope_list_off) {
               continue;
             }
@@ -273,9 +273,9 @@ bool ExtractSdbgSources(std::span<const uint8_t> chunk, uint32_t fourcc,
   const uint32_t header_size = ReadU32(chunk, 0);
   if (header_size < 84 || header_size >= chunk.size()) return false;
 
-  const uint32_t num_files = ReadU32(chunk, 5u * 4u);
-  const uint32_t files_rel = ReadU32(chunk, 6u * 4u);
-  const uint32_t ascii_rel = ReadU32(chunk, 20u * 4u);
+  const uint32_t num_files = ReadU32(chunk, size_t{5} * 4u);
+  const uint32_t files_rel = ReadU32(chunk, size_t{6} * 4u);
+  const uint32_t ascii_rel = ReadU32(chunk, size_t{20} * 4u);
   if (num_files == 0 || num_files > 1024u) return false;
   if (files_rel >= chunk.size() - header_size) return false;
   if (ascii_rel >= chunk.size() - header_size) return false;

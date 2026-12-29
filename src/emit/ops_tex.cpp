@@ -470,81 +470,138 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       const auto& dst = inst.operands[0];
       const auto& mip_op = inst.operands[1];
       const auto& res_op = inst.operands[2];
-      const auto* srv = ctx.layout.FindSrv(res_op.Reg());
-      const dxbc::ResourceDim dim =
-          srv ? srv->dim : dxbc::ResourceDim::TEXTURE2_D;
+      const bool is_uav =
+          (res_op.type == dxbc::OperandType::UNORDERED_ACCESS_VIEW);
       const bool is_uint = (inst.res_info_return == dxbc::ResInfoReturnType::UINT);
       const bool is_rcp =
           (inst.res_info_return == dxbc::ResInfoReturnType::RCP_FLOAT);
       const ValueType rt = is_uint ? ValueType::UINT32 : ValueType::FLOAT32;
       const std::string st = is_uint ? "uint" : "float";
       const std::string zero = is_uint ? "0u" : "0.0";
-      const std::string name = ResExpr(res_op, srv, inst_idx, 2, ctx);
-      const auto mip =
-          ReadOperandLane(mip_op, 0, ValueType::UINT32, inst_idx, 1, ctx);
       std::string v[4] = {zero, zero, zero, zero};
 
-      ctx.Line("{");
-      ctx.indent++;
-      switch (dim) {
-        case dxbc::ResourceDim::TEXTURE1_D:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[3] = "_ri3";
-          break;
-        case dxbc::ResourceDim::TEXTURE1_D_ARRAY:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[1] = "_ri1";
-          v[3] = "_ri3";
-          break;
-        case dxbc::ResourceDim::TEXTURE2_D:
-        case dxbc::ResourceDim::TEXTURE_CUBE:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
-          v[3] = "_ri3";
-          break;
-        case dxbc::ResourceDim::TEXTURE2_D_ARRAY:
-        case dxbc::ResourceDim::TEXTURE_CUBE_ARRAY:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri2, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
-          v[2] = "_ri2";
-          v[3] = "_ri3";
-          break;
-        case dxbc::ResourceDim::TEXTURE3_D:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri2, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
-          v[2] = is_rcp ? "(1.0 / _ri2)" : "_ri2";
-          v[3] = "_ri3";
-          break;
-        case dxbc::ResourceDim::TEXTURE2_DMS:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
-          v[3] = zero;
-          break;
-        case dxbc::ResourceDim::TEXTURE2_DMS_ARRAY:
-          ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri2, _ri3);");
-          v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
-          v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
-          v[2] = "_ri2";
-          v[3] = zero;
-          break;
-        default:
-          ctx.Line(st + " _ri0 = " + zero + ";");
-          ctx.Line(name + ".GetDimensions(_ri0);");
-          v[0] = "_ri0";
-          break;
+      if (is_uav) {
+        const auto* uav = ctx.layout.FindUav(res_op.Reg());
+        const dxbc::ResourceDim dim =
+            uav ? uav->dim
+                : (inst.ext_res_dim != dxbc::ResourceDim::UNKNOWN
+                       ? inst.ext_res_dim
+                       : dxbc::ResourceDim::TEXTURE2_D);
+        const std::string name = UavExpr(res_op, uav, inst_idx, 2, ctx);
+        const std::string one = is_uint ? "1u" : "1.0";
+
+        ctx.Line("{");
+        ctx.indent++;
+        switch (dim) {
+          case dxbc::ResourceDim::TEXTURE1_D:
+            ctx.Line(st + " _ri0 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[3] = one;
+            break;
+          case dxbc::ResourceDim::TEXTURE1_D_ARRAY:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0, _ri1);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = "_ri1";
+            v[3] = one;
+            break;
+          case dxbc::ResourceDim::TEXTURE2_D:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0, _ri1);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[3] = one;
+            break;
+          case dxbc::ResourceDim::TEXTURE2_D_ARRAY:
+          case dxbc::ResourceDim::TEXTURE3_D:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri2);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[2] = is_rcp ? "(1.0 / _ri2)" : "_ri2";
+            v[3] = one;
+            break;
+          default:
+            ctx.Line(st + " _ri0 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[3] = one;
+            break;
+        }
+      } else {
+        const auto* srv = ctx.layout.FindSrv(res_op.Reg());
+        const dxbc::ResourceDim dim =
+            srv ? srv->dim
+                : (inst.ext_res_dim != dxbc::ResourceDim::UNKNOWN
+                       ? inst.ext_res_dim
+                       : dxbc::ResourceDim::TEXTURE2_D);
+        const std::string name = ResExpr(res_op, srv, inst_idx, 2, ctx);
+        const auto mip =
+            ReadOperandLane(mip_op, 0, ValueType::UINT32, inst_idx, 1, ctx);
+
+        ctx.Line("{");
+        ctx.indent++;
+        switch (dim) {
+          case dxbc::ResourceDim::TEXTURE1_D:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[3] = "_ri3";
+            break;
+          case dxbc::ResourceDim::TEXTURE1_D_ARRAY:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = "_ri1";
+            v[3] = "_ri3";
+            break;
+          case dxbc::ResourceDim::TEXTURE2_D:
+          case dxbc::ResourceDim::TEXTURE_CUBE:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[3] = "_ri3";
+            break;
+          case dxbc::ResourceDim::TEXTURE2_D_ARRAY:
+          case dxbc::ResourceDim::TEXTURE_CUBE_ARRAY:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri2, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[2] = "_ri2";
+            v[3] = "_ri3";
+            break;
+          case dxbc::ResourceDim::TEXTURE3_D:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(" + mip.code + ", _ri0, _ri1, _ri2, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[2] = is_rcp ? "(1.0 / _ri2)" : "_ri2";
+            v[3] = "_ri3";
+            break;
+          case dxbc::ResourceDim::TEXTURE2_DMS:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[3] = zero;
+            break;
+          case dxbc::ResourceDim::TEXTURE2_DMS_ARRAY:
+            ctx.Line(st + " _ri0 = " + zero + ", _ri1 = " + zero + ", _ri2 = " + zero + ", _ri3 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0, _ri1, _ri2, _ri3);");
+            v[0] = is_rcp ? "(1.0 / _ri0)" : "_ri0";
+            v[1] = is_rcp ? "(1.0 / _ri1)" : "_ri1";
+            v[2] = "_ri2";
+            v[3] = zero;
+            break;
+          default:
+            ctx.Line(st + " _ri0 = " + zero + ";");
+            ctx.Line(name + ".GetDimensions(_ri0);");
+            v[0] = "_ri0";
+            break;
+        }
       }
       const uint8_t dst_mask = dst.write_mask & 0xFu;
       const uint8_t count = MaskLaneCount(dst_mask);

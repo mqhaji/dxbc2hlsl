@@ -2704,6 +2704,70 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
         CHECK(h_dep_only.find("depth = ") != std::string::npos);
         CHECK(h_dep_only.find("return depth;") != std::string::npos);
       }
+
+      // 7. RES_INFO on typed UAV emits u0.GetDimensions(...) without mip arg.
+      {
+        dxbc::DecodedShader cs;
+        cs.stage = dxbc::ShaderStage::COMPUTE;
+        cs.major = 5;
+        cs.minor = 0;
+        cs.temp_count = 1;
+        cs.thread_group_size[0] = cs.thread_group_size[1] = cs.thread_group_size[2] = 1;
+        dxbc::Phase ph;
+        ph.temp_count = 1;
+        dxbc::Declaration du;
+        du.opcode = dxbc::Opcode::DCL_UAV_TYPED;
+        du.resource_dim = dxbc::ResourceDim::TEXTURE2_D;
+        du.num_operands = 1;
+        du.operands[0].type = dxbc::OperandType::UNORDERED_ACCESS_VIEW;
+        du.operands[0].index_dims = 1;
+        du.operands[0].indices[0].imm = 0;
+        ph.decls.push_back(du);
+
+        dxbc::Instruction ri;
+        ri.opcode = dxbc::Opcode::RES_INFO;
+        ri.res_info_return = dxbc::ResInfoReturnType::UINT;
+        ri.num_operands = 3;
+        ri.operands[0] = make_temp(0, 3);
+        ri.operands[1] = make_imm(0u);
+        ri.operands[2].type = dxbc::OperandType::UNORDERED_ACCESS_VIEW;
+        ri.operands[2].num_components = 4;
+        ri.operands[2].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+        ri.operands[2].swizzle[0] = 0;
+        ri.operands[2].swizzle[1] = 1;
+        ri.operands[2].swizzle[2] = 2;
+        ri.operands[2].swizzle[3] = 3;
+        ri.operands[2].index_dims = 1;
+        ri.operands[2].indices[0].imm = 0;
+        ph.insts.push_back(ri);
+
+        dxbc::Instruction st;
+        st.opcode = dxbc::Opcode::STORE_UAV_TYPED;
+        st.num_operands = 3;
+        st.operands[0] = du.operands[0];
+        st.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+        st.operands[0].write_mask = 0xFu;
+        st.operands[1] = make_imm(0u);
+        st.operands[2] = make_temp_swiz(0, 0, 1, 0, 1);
+        ph.insts.push_back(st);
+
+        cs.phases.push_back(ph);
+        dxbc::ReflectionInfo rdef;
+        const auto layout = analysis::BuildShaderLayout(cs, rdef);
+        analysis::SignatureLayout sigs;
+        dxbc::IfceInfo ifce;
+        dxbc::DebugInfo dbg;
+        for (Mode m : {Mode::READABLE, Mode::EXACT}) {
+          const auto types = analysis::AnalyzeTypes(cs, layout, sigs, m);
+          Options opts;
+          opts.mode = m;
+          std::string hlsl, err;
+          CHECK(emit::EmitHlsl(cs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+          CHECK(hlsl.find("u0.GetDimensions(_ri0, _ri1);") != std::string::npos);
+          CHECK(hlsl.find("t0.GetDimensions") == std::string::npos);
+          CHECK(hlsl.find("GetDimensions(0u") == std::string::npos);
+        }
+      }
     }
   }
 }

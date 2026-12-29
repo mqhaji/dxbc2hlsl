@@ -31,7 +31,7 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
     }
     out.class_types.resize(class_type_count);
     for (uint32_t i = 0; i < class_type_count; ++i) {
-      const size_t p = static_cast<size_t>(class_type_offset) + i * 12u;
+      const size_t p = static_cast<size_t>(class_type_offset) + static_cast<size_t>(i) * 12u;
       auto& ct = out.class_types[i];
       ct.name = ReadCString(chunk, ReadU32(chunk, p));
       ct.id = static_cast<uint16_t>(i);
@@ -49,7 +49,7 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
     }
     out.class_instances.resize(class_inst_count);
     for (uint32_t i = 0; i < class_inst_count; ++i) {
-      const size_t p = static_cast<size_t>(class_inst_offset) + i * 16u;
+      const size_t p = static_cast<size_t>(class_inst_offset) + static_cast<size_t>(i) * 16u;
       auto& ci = out.class_instances[i];
       ci.name = ReadCString(chunk, ReadU32(chunk, p));
       ci.id = ReadU16(chunk, p + 4);
@@ -67,7 +67,7 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
       return false;
     }
     for (uint32_t i = 0; i < slot_record_count; ++i) {
-      const size_t p = static_cast<size_t>(slot_offset) + i * 16u;
+      const size_t p = static_cast<size_t>(slot_offset) + static_cast<size_t>(i) * 16u;
       const uint32_t count = ReadU32(chunk, p + 4);
       const uint32_t type_ids_off = ReadU32(chunk, p + 8);
       const uint32_t table_ids_off = ReadU32(chunk, p + 12);
@@ -75,8 +75,8 @@ bool ParseIfce(std::span<const uint8_t> chunk, IfceInfo& out,
         continue;
       }
       for (uint32_t k = 0; k < count; ++k) {
-        const uint16_t type_id = ReadU16(chunk, type_ids_off + k * 2u);
-        const uint32_t table_id = ReadU32(chunk, table_ids_off + k * 4u);
+        const uint16_t type_id = ReadU16(chunk, static_cast<size_t>(type_ids_off) + static_cast<size_t>(k) * 2u);
+        const uint32_t table_id = ReadU32(chunk, static_cast<size_t>(table_ids_off) + static_cast<size_t>(k) * 4u);
         out.table_id_to_type_id[table_id] = type_id;
       }
     }

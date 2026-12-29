@@ -123,7 +123,7 @@ bool DecodeOperandToken(const uint32_t* tokens, size_t max_tokens, size_t& pos,
   } else if (op.type == OperandType::IMMEDIATE64) {
     const uint32_t count = op.num_components == 0 ? 1u : (op.num_components / 2u);
     const uint32_t pairs = count == 0 ? 1u : count;
-    if (pos + pairs * 2u > max_tokens) {
+    if (pos > max_tokens || static_cast<size_t>(pairs) * 2u > max_tokens - pos) {
       error = "Immediate64 operand out of bounds";
       return false;
     }

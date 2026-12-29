@@ -767,4 +767,59 @@ void TestMixedBankMovUsesUintCarrier() {
     CHECK(hlsl.find("uint2 _w") != std::string::npos);
     CHECK(hlsl.find("asfloatbits(_w.y)") != std::string::npos);
   }
+
+  // Loop-only def read after END_LOOP keeps `= 0` for FXC X4000 safety;
+  // pre-loop def remains uninitialized.
+  {
+    dxbc::DecodedShader ls;
+    ls.stage = dxbc::ShaderStage::COMPUTE;
+    ls.major = 5;
+    ls.minor = 0;
+    ls.temp_count = 2;
+    dxbc::Phase lp;
+    lp.temp_count = 2;
+    // 0: mov r1.x, l(1u)
+    dxbc::Instruction pre;
+    pre.opcode = dxbc::Opcode::MOV;
+    pre.num_operands = 2;
+    pre.operands[0] = make_temp_mask(1, 1);
+    pre.operands[1] = make_imm_u(1u);
+    lp.insts.push_back(pre);
+    // 1: loop
+    dxbc::Instruction loop_i;
+    loop_i.opcode = dxbc::Opcode::LOOP;
+    lp.insts.push_back(loop_i);
+    // 2: mov r0.x, l(2u)
+    dxbc::Instruction in_def;
+    in_def.opcode = dxbc::Opcode::MOV;
+    in_def.num_operands = 2;
+    in_def.operands[0] = make_temp_mask(0, 1);
+    in_def.operands[1] = make_imm_u(2u);
+    lp.insts.push_back(in_def);
+    // 3: break
+    dxbc::Instruction brk;
+    brk.opcode = dxbc::Opcode::BREAK;
+    lp.insts.push_back(brk);
+    // 4: endloop
+    dxbc::Instruction end_lp;
+    end_lp.opcode = dxbc::Opcode::END_LOOP;
+    lp.insts.push_back(end_lp);
+    // 5: ult r0.y, r0.x, r1.x (forces UINT32 bank for r0.x and r1.x)
+    dxbc::Instruction post;
+    post.opcode = dxbc::Opcode::U_LT;
+    post.num_operands = 3;
+    post.operands[0] = make_temp_mask(0, 2);
+    post.operands[1] = make_temp_lane(0, 0);
+    post.operands[2] = make_temp_lane(1, 0);
+    lp.insts.push_back(post);
+    ls.phases.push_back(lp);
+
+    dxbc::ReflectionInfo l_rdef;
+    const auto l_layout = analysis::BuildShaderLayout(ls, l_rdef);
+    analysis::SignatureLayout l_sigs;
+    const auto types = analysis::AnalyzeTypes(ls, l_layout, l_sigs, Mode::READABLE);
+    const auto& pt = types.phases[0];
+    CHECK(pt.IsTempBankNeedsInit(0, analysis::StorageBank::UINT32));
+    CHECK(!pt.IsTempBankNeedsInit(1, analysis::StorageBank::UINT32));
+  }
 }

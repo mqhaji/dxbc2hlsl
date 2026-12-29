@@ -327,6 +327,7 @@ void ComputeDefiniteInit(
       uint32_t else_idx;
     };
     std::vector<IfEntry> if_stack;
+    std::vector<uint32_t> loop_stack;
     for (uint32_t i = 0; i < n; ++i) {
       const auto op = phase.insts[i].opcode;
       if (op == dxbc::Opcode::IF) {
@@ -349,6 +350,18 @@ void ComputeDefiniteInit(
             if (!flows_to(then_tail) || !flows_to(else_tail)) {
               fxc_extra_preds[after_blk].push_back(if_blk);
             }
+          }
+        }
+      } else if (op == dxbc::Opcode::LOOP) {
+        loop_stack.push_back(i);
+      } else if (op == dxbc::Opcode::END_LOOP && !loop_stack.empty()) {
+        const uint32_t lp = loop_stack.back();
+        loop_stack.pop_back();
+        if (i + 1 < n) {
+          const uint32_t loop_blk = cfg.inst_to_block[lp];
+          const uint32_t after_blk = cfg.inst_to_block[i + 1];
+          if (loop_blk < num_blocks && after_blk < num_blocks) {
+            fxc_extra_preds[after_blk].push_back(loop_blk);
           }
         }
       }

@@ -1971,4 +1971,27 @@ void eq_cs_41_struct_tgsm(uint3 tid : SV_DispatchThreadID, uint gi : SV_GroupInd
     res.k = eq41Shared[gi].k ^ nb.k;
     eq41SbOut[tid.x] = res;
 }
+
+#elif defined(EQ_CS_UAV_RESINFO)
+RWTexture1D<float4> eqRiTex1D : register(u0);
+RWTexture2D<float4> eqRiTex2D : register(u1);
+RWTexture2DArray<float4> eqRiTex2DArr : register(u2);
+RWTexture3D<float4> eqRiTex3D : register(u3);
+RWStructuredBuffer<uint4> eqRiOutU : register(u4);
+RWStructuredBuffer<float4> eqRiOutF : register(u5);
+[numthreads(4, 1, 1)]
+void eq_cs_uav_resinfo(uint3 tid : SV_DispatchThreadID) {
+    uint w1 = 0u, w2 = 0u, h2 = 0u, w2a = 0u, h2a = 0u, e2a = 0u, w3 = 0u, h3 = 0u, d3 = 0u;
+    eqRiTex1D.GetDimensions(w1);
+    eqRiTex2D.GetDimensions(w2, h2);
+    eqRiTex2DArr.GetDimensions(w2a, h2a, e2a);
+    eqRiTex3D.GetDimensions(w3, h3, d3);
+    float fw1 = 0.0, fw2 = 0.0, fh2 = 0.0, fw2a = 0.0, fh2a = 0.0, fe2a = 0.0, fw3 = 0.0, fh3 = 0.0, fd3 = 0.0;
+    eqRiTex1D.GetDimensions(fw1);
+    eqRiTex2D.GetDimensions(fw2, fh2);
+    eqRiTex2DArr.GetDimensions(fw2a, fh2a, fe2a);
+    eqRiTex3D.GetDimensions(fw3, fh3, fd3);
+    eqRiOutU[tid.x] = uint4(w1 + w2, h2 + w2a, h2a + e2a, w3 + h3 + d3);
+    eqRiOutF[tid.x] = float4(fw1 + fw2, fh2 + fw2a, fh2a + fe2a, fw3 + fh3 + fd3);
+}
 #endif

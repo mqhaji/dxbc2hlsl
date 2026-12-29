@@ -169,13 +169,13 @@ void dxbc2hlsl_free_inspect_info(dxbc2hlsl_inspect_info_t* info) {  // NOLINT(re
     for (size_t i = 0; i < info->input_semantic_count; ++i) {
       std::free(info->input_semantics[i]);
     }
-    std::free(info->input_semantics);
+    std::free(static_cast<void*>(info->input_semantics));
   }
   if (info->output_semantics) {
     for (size_t i = 0; i < info->output_semantic_count; ++i) {
       std::free(info->output_semantics[i]);
     }
-    std::free(info->output_semantics);
+    std::free(static_cast<void*>(info->output_semantics));
   }
   if (info->resources) {
     for (size_t i = 0; i < info->resource_count; ++i) {
