@@ -162,7 +162,7 @@ jobs:
           Write-Host "Using FXC: $fxc"
           New-Item -ItemType Directory -Force build\verify | Out-Null
           Set-Content -Path build\verify\dxbc2hlsl_exact.cmd -Value '@"%~dp0..\..\bin\Release\dxbc2hlsl.exe" --mode exact %*' -Encoding ASCII
-          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4 -WarpJobs 1 | Tee-Object -Variable verifyOut
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4 -WarpJobs 1 *>&1 | Tee-Object -Variable verifyOut
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $summaryLine = $verifyOut | Select-String -Pattern 'SUMMARY: total=(\d+) EXACT=(\d+)' | Select-Object -Last 1
           if (-not $summaryLine) { Write-Error "Could not parse verified count from verify.ps1 output"; exit 1 }
