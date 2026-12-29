@@ -597,7 +597,10 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
             reg < tbl.size() ? tbl[reg] : ValueType::FLOAT32;
         const bool safe_bits = (target_type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
         const auto val = Coerce(rhs, target_type, ctx, safe_bits);
-        ctx.Line(std::string(arr_name) + "[" + idx_code + "]." + MaskSuffix(dst.write_mask) + " = " + val.code + ";");
+        const std::string lhs = (ctx.mode == Mode::READABLE && (dst.write_mask & 0xFu) == 0xFu)
+                                    ? (std::string(arr_name) + "[" + idx_code + "]")
+                                    : (std::string(arr_name) + "[" + idx_code + "]." + MaskSuffix(dst.write_mask));
+        ctx.Line(lhs + " = " + val.code + ";");
         return;
       }
       const uint8_t mask = dst.write_mask & 0xFu;

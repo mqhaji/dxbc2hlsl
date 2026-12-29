@@ -414,6 +414,9 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     case Op::ABORT:
       ctx.Line("/* abort */");
       return true;
+    case Op::DEBUG_BREAK:
+      ctx.Line("/* debugbreak */");
+      return true;
     default:
       return false;
   }

@@ -2768,6 +2768,166 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
           CHECK(hlsl.find("GetDimensions(0u") == std::string::npos);
         }
       }
+
+      // 8. Op::DEBUG_BREAK emits /* debugbreak */ in both modes.
+      {
+        dxbc::DecodedShader ds;
+        ds.stage = dxbc::ShaderStage::COMPUTE;
+        ds.major = 5;
+        ds.minor = 0;
+        ds.thread_group_size[0] = ds.thread_group_size[1] = ds.thread_group_size[2] = 1;
+        dxbc::Phase ph;
+        dxbc::Instruction db;
+        db.opcode = dxbc::Opcode::DEBUG_BREAK;
+        ph.insts.push_back(db);
+        dxbc::Instruction ret;
+        ret.opcode = dxbc::Opcode::RET;
+        ph.insts.push_back(ret);
+        ds.phases.push_back(ph);
+        dxbc::ReflectionInfo rdef;
+        const auto layout = analysis::BuildShaderLayout(ds, rdef);
+        analysis::SignatureLayout sigs;
+        dxbc::IfceInfo ifce;
+        dxbc::DebugInfo dbg;
+        for (Mode m : {Mode::READABLE, Mode::EXACT}) {
+          const auto types = analysis::AnalyzeTypes(ds, layout, sigs, m);
+          Options opts;
+          opts.mode = m;
+          std::string hlsl, err;
+          CHECK(emit::EmitHlsl(ds, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+          CHECK(hlsl.find("/* debugbreak */") != std::string::npos);
+        }
+      }
+
+      // 9. GS raw arrays read vicp[0][0] as a vector and avoid asuint(asfloat(...)) on uint4 oRaw writes.
+      {
+        dxbc::DecodedShader gs;
+        gs.stage = dxbc::ShaderStage::GEOMETRY;
+        gs.major = 5;
+        gs.minor = 0;
+        dxbc::Phase ph;
+        dxbc::Declaration dip;
+        dip.opcode = dxbc::Opcode::DCL_GS_INPUT_PRIMITIVE;
+        dip.gs_input_prim = dxbc::GsPrimitive::POINT;
+        ph.decls.push_back(dip);
+        dxbc::Declaration dmax;
+        dmax.opcode = dxbc::Opcode::DCL_MAX_OUTPUT_VERTEX_COUNT;
+        dmax.gs_max_vertex_count = 2;
+        ph.decls.push_back(dmax);
+        dxbc::Declaration din;
+        din.opcode = dxbc::Opcode::DCL_INPUT_SIV;
+        din.num_operands = 1;
+        din.operands[0].type = dxbc::OperandType::INPUT;
+        din.operands[0].index_dims = 2;
+        din.operands[0].indices[0].imm = 1;
+        din.operands[0].indices[1].imm = 0;
+        din.operands[0].write_mask = 0xFu;
+        ph.decls.push_back(din);
+        dxbc::Declaration dstr;
+        dstr.opcode = dxbc::Opcode::DCL_STREAM;
+        dstr.num_operands = 1;
+        dstr.operands[0].type = dxbc::OperandType::STREAM;
+        dstr.operands[0].index_dims = 1;
+        dstr.operands[0].indices[0].imm = 0;
+        ph.decls.push_back(dstr);
+        dxbc::Declaration dtopo;
+        dtopo.opcode = dxbc::Opcode::DCL_GS_OUTPUT_PRIMITIVE_TOPOLOGY;
+        dtopo.gs_output_topo = dxbc::GsPrimitiveTopology::POINT_LIST;
+        ph.decls.push_back(dtopo);
+        dxbc::Declaration dout0;
+        dout0.opcode = dxbc::Opcode::DCL_OUTPUT_SIV;
+        dout0.num_operands = 1;
+        dout0.operands[0].type = dxbc::OperandType::OUTPUT;
+        dout0.operands[0].index_dims = 1;
+        dout0.operands[0].indices[0].imm = 0;
+        dout0.operands[0].write_mask = 0xFu;
+        ph.decls.push_back(dout0);
+        dxbc::Declaration dout1;
+        dout1.opcode = dxbc::Opcode::DCL_OUTPUT;
+        dout1.num_operands = 1;
+        dout1.operands[0].type = dxbc::OperandType::OUTPUT;
+        dout1.operands[0].index_dims = 1;
+        dout1.operands[0].indices[0].imm = 1;
+        dout1.operands[0].write_mask = 0x1u;
+        ph.decls.push_back(dout1);
+
+        // mov o0.xyzw, v[0][0].xyzw
+        dxbc::Instruction mv0;
+        mv0.opcode = dxbc::Opcode::MOV;
+        mv0.num_operands = 2;
+        mv0.operands[0].type = dxbc::OperandType::OUTPUT;
+        mv0.operands[0].num_components = 4;
+        mv0.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+        mv0.operands[0].write_mask = 0xFu;
+        mv0.operands[0].index_dims = 1;
+        mv0.operands[0].indices[0].imm = 0;
+        mv0.operands[1].type = dxbc::OperandType::INPUT;
+        mv0.operands[1].num_components = 4;
+        mv0.operands[1].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+        mv0.operands[1].swizzle[0] = 0;
+        mv0.operands[1].swizzle[1] = 1;
+        mv0.operands[1].swizzle[2] = 2;
+        mv0.operands[1].swizzle[3] = 3;
+        mv0.operands[1].index_dims = 2;
+        mv0.operands[1].indices[0].imm = 0;
+        mv0.operands[1].indices[1].imm = 0;
+        ph.insts.push_back(mv0);
+
+        // xor o1.x, l(19u), v[0][0].x
+        dxbc::Instruction xr;
+        xr.opcode = dxbc::Opcode::XOR;
+        xr.num_operands = 3;
+        xr.operands[0].type = dxbc::OperandType::OUTPUT;
+        xr.operands[0].num_components = 4;
+        xr.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+        xr.operands[0].write_mask = 0x1u;
+        xr.operands[0].index_dims = 1;
+        xr.operands[0].indices[0].imm = 1;
+        xr.operands[1] = make_imm(19u);
+        xr.operands[2].type = dxbc::OperandType::INPUT;
+        xr.operands[2].num_components = 4;
+        xr.operands[2].sel_mode = dxbc::OperandSelectionMode::SELECT1;
+        xr.operands[2].swizzle[0] = 0;
+        xr.operands[2].index_dims = 2;
+        xr.operands[2].indices[0].imm = 0;
+        xr.operands[2].indices[1].imm = 0;
+        ph.insts.push_back(xr);
+
+        dxbc::Instruction em;
+        em.opcode = dxbc::Opcode::EMIT_STREAM;
+        em.num_operands = 1;
+        em.operands[0].type = dxbc::OperandType::STREAM;
+        em.operands[0].index_dims = 1;
+        em.operands[0].indices[0].imm = 0;
+        ph.insts.push_back(em);
+        gs.phases.push_back(ph);
+
+        dxbc::SignatureElement ipos;
+        ipos.semantic_name = "SV_Position";
+        ipos.system_value = dxbc::SystemValue::POSITION;
+        ipos.component_type = dxbc::RegisterComponentType::FLOAT32;
+        ipos.reg = 0;
+        ipos.mask = 0xFu;
+        dxbc::SignatureElement opos = ipos;
+        dxbc::SignatureElement oidx;
+        oidx.semantic_name = "TEXCOORD";
+        oidx.semantic_index = 0;
+        oidx.component_type = dxbc::RegisterComponentType::UINT32;
+        oidx.reg = 1;
+        oidx.mask = 0x1u;
+        dxbc::ReflectionInfo rdef;
+        const auto layout = analysis::BuildShaderLayout(gs, rdef);
+        const auto sigs = analysis::BuildSignatureLayout(gs, {ipos}, {opos, oidx}, {}, Mode::READABLE, &layout);
+        const auto types = analysis::AnalyzeTypes(gs, layout, sigs, Mode::READABLE);
+        dxbc::IfceInfo ifce;
+        dxbc::DebugInfo dbg;
+        Options opts;
+        opts.mode = Mode::READABLE;
+        std::string hlsl, err;
+        CHECK(emit::EmitHlsl(gs, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+        CHECK(hlsl.find("oRaw[0] = asuint(vicp[0][0]);") != std::string::npos);
+        CHECK(hlsl.find("asuint(asfloat(") == std::string::npos);
+      }
     }
   }
 }

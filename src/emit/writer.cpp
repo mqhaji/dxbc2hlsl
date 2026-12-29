@@ -876,6 +876,66 @@ TypedExpr ReadOperand(const dxbc::Operand& op, uint8_t dst_mask,
     return res;
   }
 
+  // Fast path for raw GS/HS/DS register array multi-lane swizzles.
+  if ((op.type == dxbc::OperandType::INPUT && ctx.use_raw_reg_arrays && op.index_dims == 2) || op.type == dxbc::OperandType::INPUT_CONTROL_POINT || op.type == dxbc::OperandType::OUTPUT_CONTROL_POINT || op.type == dxbc::OperandType::INPUT_PATCH_CONSTANT || (op.type == dxbc::OperandType::OUTPUT && ctx.use_raw_reg_arrays)) {
+    std::string base;
+    ValueType base_type = ValueType::FLOAT32;
+    if ((op.type == dxbc::OperandType::INPUT && ctx.use_raw_reg_arrays && op.index_dims == 2) || op.type == dxbc::OperandType::INPUT_CONTROL_POINT) {
+      const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+      const std::string i1 = ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx);
+      const uint32_t reg_imm =
+          op.indices[1].rep == dxbc::IndexRep::IMM32
+              ? static_cast<uint32_t>(op.indices[1].imm)
+              : 0u;
+      base_type = reg_imm < ctx.input_reg_types.size() ? ctx.input_reg_types[reg_imm]
+                                                       : ValueType::FLOAT32;
+      base = "vicp[" + i0 + "][" + i1 + "]";
+    } else if (op.type == dxbc::OperandType::OUTPUT_CONTROL_POINT) {
+      const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+      const std::string i1 = ReadCBufferIndex(op, 1u, inst_idx, op_idx, ctx);
+      const uint32_t reg_imm =
+          op.indices[1].rep == dxbc::IndexRep::IMM32
+              ? static_cast<uint32_t>(op.indices[1].imm)
+              : 0u;
+      base_type = reg_imm < ctx.output_reg_types.size() ? ctx.output_reg_types[reg_imm]
+                                                        : ValueType::FLOAT32;
+      base = "vocp[" + i0 + "][" + i1 + "]";
+    } else if (op.type == dxbc::OperandType::INPUT_PATCH_CONSTANT) {
+      const std::string i0 = ReadCBufferIndex(op, 0u, inst_idx, op_idx, ctx);
+      const uint32_t reg_imm =
+          op.indices[0].rep == dxbc::IndexRep::IMM32
+              ? static_cast<uint32_t>(op.indices[0].imm)
+              : 0u;
+      base_type = reg_imm < ctx.patch_reg_types.size() ? ctx.patch_reg_types[reg_imm]
+                                                       : ValueType::FLOAT32;
+      const char* arr_name = ctx.in_hull_patch_func ? "oPC" : "vpc";
+      base = std::string(arr_name) + "[" + i0 + "]";
+    } else {
+      const uint32_t reg = op.Reg();
+      const char* arr_name = ctx.in_hull_patch_func ? "oPC" : "oRaw";
+      const auto& tbl =
+          ctx.in_hull_patch_func ? ctx.patch_reg_types : ctx.output_reg_types;
+      base_type = reg < tbl.size() ? tbl[reg] : ValueType::FLOAT32;
+      base = std::string(arr_name) + "[" + std::to_string(reg) + "]";
+    }
+    std::string swiz;
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((dst_mask & (1u << c)) != 0) swiz.push_back(LaneChar(op.SourceLane(c)));
+    }
+    const bool omit_swiz = (ctx.mode == Mode::READABLE && swiz == "xyzw");
+    TypedExpr res;
+    res.type = base_type;
+    res.lanes = count;
+    res.is_atomic = true;
+    res.code = omit_swiz ? base : (base + "." + swiz);
+    res = Coerce(res, expected, ctx);
+    if (op.modifier != dxbc::OperandModifier::NONE) {
+      res.code = ApplyModifier(res.code, op.modifier, res.type, res.is_atomic);
+      res.is_atomic = (op.modifier == dxbc::OperandModifier::ABS);
+    }
+    return res;
+  }
+
   // General path: assemble vector constructor from individual lanes.
   const ValueType out_type =
       expected == ValueType::UNKNOWN ? ValueType::FLOAT32 : expected;

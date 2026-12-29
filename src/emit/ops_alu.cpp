@@ -506,21 +506,31 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           }
         }
       } else if (dst.type == dxbc::OperandType::OUTPUT) {
-        bool first_out = true;
-        bool mixed_out_types = false;
-        for (uint8_t c = 0; c < 4; ++c) {
-          if ((mask & (1u << c)) == 0) continue;
-          if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) {
-            if (first_out) {
-              read_type = f->type;
-              first_out = false;
-            } else if (f->type != read_type) {
-              mixed_out_types = true;
+        if (ctx.use_raw_reg_arrays && !inst.saturate && inst.operands[1].modifier == dxbc::OperandModifier::NONE) {
+          const uint32_t reg =
+              (dst.index_dims > 0 && dst.indices[0].rep == dxbc::IndexRep::IMM32)
+                  ? static_cast<uint32_t>(dst.indices[0].imm)
+                  : 0u;
+          const auto& tbl =
+              ctx.in_hull_patch_func ? ctx.patch_reg_types : ctx.output_reg_types;
+          read_type = reg < tbl.size() ? tbl[reg] : ValueType::FLOAT32;
+        } else {
+          bool first_out = true;
+          bool mixed_out_types = false;
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) == 0) continue;
+            if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) {
+              if (first_out) {
+                read_type = f->type;
+                first_out = false;
+              } else if (f->type != read_type) {
+                mixed_out_types = true;
+              }
             }
           }
-        }
-        if (mixed_out_types && !inst.saturate && inst.operands[1].modifier == dxbc::OperandModifier::NONE) {
-          read_type = ValueType::UINT32;
+          if (mixed_out_types && !inst.saturate && inst.operands[1].modifier == dxbc::OperandModifier::NONE) {
+            read_type = ValueType::UINT32;
+          }
         }
       } else if (dst.type == dxbc::OperandType::OUTPUT_DEPTH || dst.type == dxbc::OperandType::OUTPUT_DEPTH_GREATER_EQUAL || dst.type == dxbc::OperandType::OUTPUT_DEPTH_LESS_EQUAL) {
         read_type = ValueType::FLOAT32;
@@ -574,14 +584,24 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
               mixed_dst_types = true;
           }
         } else if (dst.type == dxbc::OperandType::OUTPUT) {
-          for (uint8_t c = 0; c < 4; ++c) {
-            if ((mask & (1u << c)) == 0) continue;
-            if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) {
-              if (first) {
-                data_type = f->type;
-                first = false;
-              } else if (f->type != data_type)
-                mixed_dst_types = true;
+          if (ctx.use_raw_reg_arrays && !inst.saturate && inst.operands[2].modifier == dxbc::OperandModifier::NONE && inst.operands[3].modifier == dxbc::OperandModifier::NONE) {
+            const uint32_t reg =
+                (dst.index_dims > 0 && dst.indices[0].rep == dxbc::IndexRep::IMM32)
+                    ? static_cast<uint32_t>(dst.indices[0].imm)
+                    : 0u;
+            const auto& tbl =
+                ctx.in_hull_patch_func ? ctx.patch_reg_types : ctx.output_reg_types;
+            data_type = reg < tbl.size() ? tbl[reg] : ValueType::FLOAT32;
+          } else {
+            for (uint8_t c = 0; c < 4; ++c) {
+              if ((mask & (1u << c)) == 0) continue;
+              if (const auto* f = ctx.sigs.FindOutput(dst.Reg(), c)) {
+                if (first) {
+                  data_type = f->type;
+                  first = false;
+                } else if (f->type != data_type)
+                  mixed_dst_types = true;
+              }
             }
           }
         }
