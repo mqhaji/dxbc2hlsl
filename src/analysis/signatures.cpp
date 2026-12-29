@@ -495,32 +495,44 @@ SignatureLayout BuildSignatureLayout(
         f.interp = dxbc::InterpolationMode::CONSTANT;
       }
       f.is_scalar_sys_val = IsScalarSysVal(el.system_value) || IEquals(el.semantic_name, "SV_Depth") || IEquals(el.semantic_name, "SV_DepthGreaterEqual") || IEquals(el.semantic_name, "SV_DepthLessEqual") || IEquals(el.semantic_name, "SV_Coverage") || IEquals(el.semantic_name, "SV_StencilRef");
+      auto assign_special_out_name = [&](const char* readable_name,
+                                         const char* exact_name) {
+        if (mode != Mode::READABLE) return std::string(exact_name);
+        auto& used = single_local_out ? used_field_names : used_out_struct_names;
+        std::string cand = readable_name;
+        int suffix = 1;
+        while (used.count(cand) > 0) {
+          cand = std::string(readable_name) + "_" + std::to_string(suffix++);
+        }
+        used.insert(cand);
+        return cand;
+      };
       if (IEquals(el.semantic_name, "SV_Depth")) {
         f.sys_val = dxbc::SystemValue::DEPTH;
-        f.field_name = "oDepth";
+        f.field_name = assign_special_out_name("depth", "oDepth");
         f.type = ValueType::FLOAT32;
         layout.has_output_depth = true;
         layout.output_depth_type = dxbc::OperandType::OUTPUT_DEPTH;
       } else if (IEquals(el.semantic_name, "SV_DepthGreaterEqual")) {
         f.sys_val = dxbc::SystemValue::DEPTH_GREATER_EQUAL;
-        f.field_name = "oDepthGE";
+        f.field_name = assign_special_out_name("depthGE", "oDepthGE");
         f.type = ValueType::FLOAT32;
         layout.has_output_depth = true;
         layout.output_depth_type = dxbc::OperandType::OUTPUT_DEPTH_GREATER_EQUAL;
       } else if (IEquals(el.semantic_name, "SV_DepthLessEqual")) {
         f.sys_val = dxbc::SystemValue::DEPTH_LESS_EQUAL;
-        f.field_name = "oDepthLE";
+        f.field_name = assign_special_out_name("depthLE", "oDepthLE");
         f.type = ValueType::FLOAT32;
         layout.has_output_depth = true;
         layout.output_depth_type = dxbc::OperandType::OUTPUT_DEPTH_LESS_EQUAL;
       } else if (IEquals(el.semantic_name, "SV_Coverage")) {
         f.sys_val = dxbc::SystemValue::COVERAGE;
-        f.field_name = "oMask";
+        f.field_name = assign_special_out_name("coverage", "oMask");
         f.type = ValueType::UINT32;
         layout.has_output_coverage = true;
       } else if (IEquals(el.semantic_name, "SV_StencilRef")) {
         f.sys_val = dxbc::SystemValue::STENCIL_REF;
-        f.field_name = "oStencilRef";
+        f.field_name = assign_special_out_name("stencilRef", "oStencilRef");
         f.type = ValueType::UINT32;
         layout.has_output_stencil_ref = true;
       } else if (single_local_out) {

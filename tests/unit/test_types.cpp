@@ -317,6 +317,64 @@ void TestCaseInsensitiveSemantics() {
   CHECK(sigs.outputs[0].semantic == "SV_TARGET0");
   CHECK(sigs.outputs[1].semantic == "SV_TARGET1");
   CHECK(sigs.has_output_depth && sigs.outputs[2].field_name == "oDepth");
+
+  // Readable mode drops the leading 'o' prefix on special PS outputs.
+  {
+    std::vector<dxbc::SignatureElement> special_osgn = {rt0};
+    auto make_sv_out = [](const char* sem, dxbc::SystemValue sv,
+                          dxbc::RegisterComponentType ct) {
+      dxbc::SignatureElement e;
+      e.semantic_name = sem;
+      e.semantic_index = 0;
+      e.system_value = sv;
+      e.component_type = ct;
+      e.reg = 0xFFFFFFFFu;
+      e.mask = 1;
+      return e;
+    };
+    special_osgn.push_back(make_sv_out("SV_Depth", dxbc::SystemValue::DEPTH,
+                                       dxbc::RegisterComponentType::FLOAT32));
+    special_osgn.push_back(make_sv_out("SV_DepthGreaterEqual",
+                                       dxbc::SystemValue::DEPTH_GREATER_EQUAL,
+                                       dxbc::RegisterComponentType::FLOAT32));
+    special_osgn.push_back(make_sv_out("SV_DepthLessEqual",
+                                       dxbc::SystemValue::DEPTH_LESS_EQUAL,
+                                       dxbc::RegisterComponentType::FLOAT32));
+    special_osgn.push_back(make_sv_out("SV_Coverage",
+                                       dxbc::SystemValue::COVERAGE,
+                                       dxbc::RegisterComponentType::UINT32));
+    special_osgn.push_back(make_sv_out("SV_StencilRef",
+                                       dxbc::SystemValue::STENCIL_REF,
+                                       dxbc::RegisterComponentType::UINT32));
+    const auto r_sigs = analysis::BuildSignatureLayout(
+        shader, isgn, special_osgn, {}, Mode::READABLE);
+    CHECK(r_sigs.outputs.size() == 6);
+    CHECK(r_sigs.outputs[1].field_name == "depth");
+    CHECK(r_sigs.outputs[2].field_name == "depthGE");
+    CHECK(r_sigs.outputs[3].field_name == "depthLE");
+    CHECK(r_sigs.outputs[4].field_name == "coverage");
+    CHECK(r_sigs.outputs[5].field_name == "stencilRef");
+
+    const auto e_sigs = analysis::BuildSignatureLayout(
+        shader, isgn, special_osgn, {}, Mode::EXACT);
+    CHECK(e_sigs.outputs[1].field_name == "oDepth");
+    CHECK(e_sigs.outputs[2].field_name == "oDepthGE");
+    CHECK(e_sigs.outputs[3].field_name == "oDepthLE");
+    CHECK(e_sigs.outputs[4].field_name == "oMask");
+    CHECK(e_sigs.outputs[5].field_name == "oStencilRef");
+
+    // Single-output depth-only PS deduplicates against existing resource names.
+    analysis::ShaderLayout res;
+    analysis::CBufferLayout cb;
+    analysis::NamedCBufferVar nv;
+    nv.name = "depth";
+    cb.named_vars.push_back(nv);
+    res.cbuffers.push_back(cb);
+    const auto d_sigs = analysis::BuildSignatureLayout(
+        shader, isgn, {dep}, {}, Mode::READABLE, &res);
+    CHECK(d_sigs.outputs.size() == 1);
+    CHECK(d_sigs.outputs[0].field_name == "depth_1");
+  }
 }
 
 void TestBitsetReachingDefsLoop() {

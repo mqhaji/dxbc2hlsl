@@ -474,21 +474,39 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
     rhs.is_atomic = true;
   }
 
+  auto write_special_out = [&](dxbc::SystemValue sv,
+                               const char* readable_fallback,
+                               const char* exact_fallback,
+                               ValueType target_type) {
+    const auto* f = ctx.sigs.FindOutputBySysVal(sv);
+    const std::string name =
+        f ? f->field_name
+          : std::string(ctx.mode == Mode::READABLE ? readable_fallback
+                                                   : exact_fallback);
+    const std::string lhs = ctx.returns_struct ? ("o." + name) : name;
+    ctx.Line(lhs + " = " + Coerce(rhs, target_type, ctx).code + ";");
+  };
+
   switch (dst.type) {
     case dxbc::OperandType::OUTPUT_DEPTH:
-      ctx.Line(std::string(ctx.returns_struct ? "o.oDepth = " : "oDepth = ") + Coerce(rhs, ValueType::FLOAT32, ctx).code + ";");
+      write_special_out(dxbc::SystemValue::DEPTH, "depth", "oDepth",
+                        ValueType::FLOAT32);
       return;
     case dxbc::OperandType::OUTPUT_DEPTH_GREATER_EQUAL:
-      ctx.Line(std::string(ctx.returns_struct ? "o.oDepthGE = " : "oDepthGE = ") + Coerce(rhs, ValueType::FLOAT32, ctx).code + ";");
+      write_special_out(dxbc::SystemValue::DEPTH_GREATER_EQUAL, "depthGE",
+                        "oDepthGE", ValueType::FLOAT32);
       return;
     case dxbc::OperandType::OUTPUT_DEPTH_LESS_EQUAL:
-      ctx.Line(std::string(ctx.returns_struct ? "o.oDepthLE = " : "oDepthLE = ") + Coerce(rhs, ValueType::FLOAT32, ctx).code + ";");
+      write_special_out(dxbc::SystemValue::DEPTH_LESS_EQUAL, "depthLE",
+                        "oDepthLE", ValueType::FLOAT32);
       return;
     case dxbc::OperandType::OUTPUT_COVERAGE_MASK:
-      ctx.Line(std::string(ctx.returns_struct ? "o.oMask = " : "oMask = ") + Coerce(rhs, ValueType::UINT32, ctx).code + ";");
+      write_special_out(dxbc::SystemValue::COVERAGE, "coverage", "oMask",
+                        ValueType::UINT32);
       return;
     case dxbc::OperandType::OUTPUT_STENCIL_REF:
-      ctx.Line(std::string(ctx.returns_struct ? "o.oStencilRef = " : "oStencilRef = ") + Coerce(rhs, ValueType::UINT32, ctx).code + ";");
+      write_special_out(dxbc::SystemValue::STENCIL_REF, "stencilRef",
+                        "oStencilRef", ValueType::UINT32);
       return;
     case dxbc::OperandType::TEMP: {
       const auto& pt = ctx.PhaseTypes();

@@ -2617,6 +2617,93 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
       const auto h_ldr = run_ps({ldr, fmul}, {raw_srv});
       CHECK(h_ldr.find("asfloatbits(") == std::string::npos);
       CHECK(h_ldr.find("asfloat(") != std::string::npos);
+
+      // 6. Special PS outputs drop leading 'o' in READABLE mode and keep it in EXACT mode.
+      {
+        auto emit_special_ps = [&](const std::vector<dxbc::SignatureElement>& osgn,
+                                   const std::vector<dxbc::Instruction>& insts,
+                                   Mode m) {
+          dxbc::DecodedShader ps;
+          ps.stage = dxbc::ShaderStage::PIXEL;
+          ps.major = 5;
+          ps.minor = 0;
+          dxbc::Phase ph;
+          ph.insts = insts;
+          ps.phases.push_back(ph);
+          dxbc::ReflectionInfo rdef;
+          const auto layout = analysis::BuildShaderLayout(ps, rdef);
+          const auto sigs = analysis::BuildSignatureLayout(ps, {}, osgn, {}, m, &layout);
+          const auto types = analysis::AnalyzeTypes(ps, layout, sigs, m);
+          dxbc::IfceInfo ifce;
+          dxbc::DebugInfo dbg;
+          Options opts;
+          opts.mode = m;
+          std::string hlsl, err;
+          CHECK(emit::EmitHlsl(ps, layout, sigs, types, ifce, dbg, opts, hlsl, err));
+          return hlsl;
+        };
+        dxbc::SignatureElement rt;
+        rt.semantic_name = "SV_Target";
+        rt.semantic_index = 0;
+        rt.system_value = dxbc::SystemValue::TARGET;
+        rt.component_type = dxbc::RegisterComponentType::FLOAT32;
+        rt.reg = 0;
+        rt.mask = 0xF;
+        dxbc::SignatureElement dep;
+        dep.semantic_name = "SV_Depth";
+        dep.system_value = dxbc::SystemValue::DEPTH;
+        dep.component_type = dxbc::RegisterComponentType::FLOAT32;
+        dep.reg = 0xFFFFFFFFu;
+        dep.mask = 1;
+        dxbc::SignatureElement cov;
+        cov.semantic_name = "SV_Coverage";
+        cov.system_value = dxbc::SystemValue::COVERAGE;
+        cov.component_type = dxbc::RegisterComponentType::UINT32;
+        cov.reg = 0xFFFFFFFFu;
+        cov.mask = 1;
+
+        dxbc::Instruction m_rt;
+        m_rt.opcode = dxbc::Opcode::MOV;
+        m_rt.num_operands = 2;
+        m_rt.operands[0] = make_out_m(0, 0xFu);
+        m_rt.operands[1] = make_imm(0x3F800000u);
+        dxbc::Instruction m_dep;
+        m_dep.opcode = dxbc::Opcode::MOV;
+        m_dep.num_operands = 2;
+        m_dep.operands[0].type = dxbc::OperandType::OUTPUT_DEPTH;
+        m_dep.operands[0].num_components = 1;
+        m_dep.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+        m_dep.operands[1] = make_imm(0x3F000000u);
+        dxbc::Instruction m_cov;
+        m_cov.opcode = dxbc::Opcode::MOV;
+        m_cov.num_operands = 2;
+        m_cov.operands[0].type = dxbc::OperandType::OUTPUT_COVERAGE_MASK;
+        m_cov.operands[0].num_components = 1;
+        m_cov.operands[0].sel_mode = dxbc::OperandSelectionMode::MASK;
+        m_cov.operands[1] = make_imm(1u);
+
+        dxbc::Instruction ret;
+        ret.opcode = dxbc::Opcode::RET;
+
+        const auto h_mrt_r = emit_special_ps({rt, dep, cov}, {m_rt, m_dep, m_cov, ret}, Mode::READABLE);
+        CHECK(h_mrt_r.find("float depth : SV_Depth;") != std::string::npos);
+        CHECK(h_mrt_r.find("uint coverage : SV_Coverage;") != std::string::npos);
+        CHECK(h_mrt_r.find("o.depth = ") != std::string::npos);
+        CHECK(h_mrt_r.find("o.coverage = ") != std::string::npos);
+        CHECK(h_mrt_r.find("oDepth") == std::string::npos);
+        CHECK(h_mrt_r.find("oMask") == std::string::npos);
+
+        const auto h_mrt_e = emit_special_ps({rt, dep, cov}, {m_rt, m_dep, m_cov, ret}, Mode::EXACT);
+        CHECK(h_mrt_e.find("float oDepth : SV_Depth;") != std::string::npos);
+        CHECK(h_mrt_e.find("uint oMask : SV_Coverage;") != std::string::npos);
+        CHECK(h_mrt_e.find("o.oDepth = ") != std::string::npos);
+        CHECK(h_mrt_e.find("o.oMask = ") != std::string::npos);
+
+        const auto h_dep_only = emit_special_ps({dep}, {m_dep, ret}, Mode::READABLE);
+        CHECK(h_dep_only.find("float main() : SV_Depth {") != std::string::npos);
+        CHECK(h_dep_only.find("depth = ") != std::string::npos);
+        CHECK(h_dep_only.find("return depth;") != std::string::npos);
+      }
     }
   }
 }
