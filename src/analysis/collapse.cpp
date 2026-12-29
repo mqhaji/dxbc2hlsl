@@ -466,6 +466,7 @@ void RunCollapsePass(const dxbc::DecodedShader& shader,
     if (TryMatchMaskSelectZero(ctx, idx, mask)) continue;
     if (TryMatchAnyAllCmp(ctx, idx, mask)) continue;
     if (TryMatchBoolMaskOp(ctx, idx, mask)) continue;
+    if (TryMatchFirstBitHigh(ctx, idx, mask)) continue;
     TryMatchSaturateClamp(ctx, idx, mask);
   }
 }

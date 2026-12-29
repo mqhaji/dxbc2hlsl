@@ -105,6 +105,7 @@ bool TryMatchStep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchAnyAllCmp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchBoolMaskOp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
+bool TryMatchFirstBitHigh(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 bool TryMatchSaturateClamp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask);
 
 }  // namespace dxbc2hlsl::analysis

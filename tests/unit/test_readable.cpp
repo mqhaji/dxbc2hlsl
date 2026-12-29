@@ -621,9 +621,9 @@ void TestMadPreciseAndWhileLoop() {
   std::string hlsl, err;
   CHECK(emit::EmitHlsl(shader, layout, sigs, types, ifce, dbg, opts, hlsl, err));
   CHECK(hlsl.find("v_pos.xy - 0.5") != std::string::npos);
-  CHECK(hlsl.find("float dxbc_mad(float a, float b, float c) {") != std::string::npos);
-  CHECK(hlsl.find("dxbc_mad(") != std::string::npos);
-  CHECK(hlsl.find("precise float _m = mad(") == std::string::npos);
+  CHECK(hlsl.find("dxbc_mad") == std::string::npos);
+  CHECK(hlsl.find("precise float _m0 = mad(") != std::string::npos);
+  CHECK(hlsl.find("{\n  precise float") == std::string::npos);
   CHECK(hlsl.find("[loop]\n  for (r3_i.x = 0; r3_i.x < 10; r3_i.x++) {") != std::string::npos);
   CHECK(hlsl.find("[loop]\n  while (!(r1.x < 1.0))") != std::string::npos);
   CHECK(hlsl.find("while (true)") == std::string::npos);
@@ -2948,7 +2948,7 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
         CHECK(h_dmc.find("double _dr0 = ((asuint(cb0[0].x) != 0u)") != std::string::npos);
         CHECK(h_dmc.find("double _dr1 = ((asuint(cb0[0].y) != 0u)") != std::string::npos);
 
-        // 10b. dxbc_ubfe / dxbc_ibfe guard wm + om >= 32u.
+        // 10b. Constant U_BFE / I_BFE inline; dynamic U_BFE / I_BFE emit helpers guarding wm + om >= 32u.
         dxbc::Instruction ub;
         ub.opcode = dxbc::Opcode::U_BFE;
         ub.num_operands = 4;
@@ -2964,11 +2964,140 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
         uout.num_operands = 2;
         uout.operands[0] = make_out_m(0, 3);
         uout.operands[1] = make_temp_swiz(0, 0, 1, 0, 0);
-        const auto h_bfe = run_ps({ub, ib, uout});
+        const auto h_bfe_const = run_ps({ub, ib, uout});
+        CHECK(h_bfe_const.find("dxbc_ubfe") == std::string::npos);
+        CHECK(h_bfe_const.find("dxbc_ibfe") == std::string::npos);
+        CHECK(h_bfe_const.find(">> 20u") != std::string::npos);
+
+        dxbc::Instruction ubd = ub;
+        ubd.operands[1] = make_cb(0, 0, 1, 1, 1, 1);
+        ubd.operands[2] = make_cb(0, 0, 2, 2, 2, 2);
+        dxbc::Instruction ibd = ubd;
+        ibd.opcode = dxbc::Opcode::I_BFE;
+        ibd.operands[0] = make_temp(0, 2);
+        const auto h_bfe = run_ps({ubd, ibd, uout});
         const size_t p_u = h_bfe.find("uint dxbc_ubfe(");
         const size_t p_i = h_bfe.find("int dxbc_ibfe(");
         CHECK(p_u != std::string::npos && h_bfe.find("if (wm + om >= 32u) return src >> om;", p_u) != std::string::npos);
         CHECK(p_i != std::string::npos && h_bfe.find("if (wm + om >= 32u) return src >> om;", p_i) != std::string::npos);
+
+        // 10b2. Constant BFI / U_BFE / I_BFE inline forms (om==0, middle bits, wm==0, wm+om>=32).
+        auto make_bfi = [&](uint8_t dst_mask, uint32_t w, uint32_t o) {
+          dxbc::Instruction bi;
+          bi.opcode = dxbc::Opcode::BFI;
+          bi.num_operands = 5;
+          bi.operands[0] = make_temp(0, dst_mask);
+          bi.operands[1] = make_imm(w);
+          bi.operands[2] = make_imm(o);
+          bi.operands[3] = make_cb(0, 0, 0, 0, 0, 0);
+          bi.operands[4] = make_cb(0, 0, 1, 1, 1, 1);
+          return bi;
+        };
+        auto make_out4 = make_out_m(0, 0xFu);
+        dxbc::Instruction out4_mov;
+        out4_mov.opcode = dxbc::Opcode::MOV;
+        out4_mov.num_operands = 2;
+        out4_mov.operands[0] = make_out4;
+        out4_mov.operands[1] = make_temp_swiz(0, 0, 1, 2, 3);
+        const auto h_bfi_c = run_ps({make_bfi(1, 8u, 0u), make_bfi(2, 8u, 8u), make_bfi(4, 8u, 24u), make_bfi(8, 0u, 4u), out4_mov});
+        CHECK(h_bfi_c.find("dxbc_bfi") == std::string::npos);
+        CHECK(h_bfi_c.find("& 0xffu") != std::string::npos);
+        CHECK(h_bfi_c.find("<< 8u") != std::string::npos);
+        CHECK(h_bfi_c.find("<< 24u") != std::string::npos);
+
+        dxbc::Instruction ub0 = ub;
+        ub0.operands[0] = make_temp(0, 1);
+        ub0.operands[1] = make_imm(8u);
+        ub0.operands[2] = make_imm(0u);
+        dxbc::Instruction ubm = ub;
+        ubm.operands[0] = make_temp(0, 2);
+        ubm.operands[1] = make_imm(8u);
+        ubm.operands[2] = make_imm(4u);
+        dxbc::Instruction ubz = ub;
+        ubz.operands[0] = make_temp(0, 4);
+        ubz.operands[1] = make_imm(0u);
+        ubz.operands[2] = make_imm(4u);
+        dxbc::Instruction ibm = ib;
+        ibm.operands[0] = make_temp(0, 8);
+        ibm.operands[1] = make_imm(8u);
+        ibm.operands[2] = make_imm(4u);
+        const auto h_bfe_m = run_ps({ub0, ubm, ubz, ibm, out4_mov});
+        CHECK(h_bfe_m.find("dxbc_ubfe") == std::string::npos);
+        CHECK(h_bfe_m.find("dxbc_ibfe") == std::string::npos);
+        CHECK(h_bfe_m.find("& 0xffu") != std::string::npos);
+        CHECK(h_bfe_m.find(">> 4u) & 0xffu") != std::string::npos);
+        CHECK(h_bfe_m.find("<< 20u) >> 24u") != std::string::npos);
+
+        // 10b3. FIRST_BIT_HIGH collapse (3-op unsigned & 4-op signed) and standalone atomic inline.
+        {
+          dxbc::Instruction fbh;
+          fbh.opcode = dxbc::Opcode::FIRST_BIT_HI;
+          fbh.num_operands = 2;
+          fbh.operands[0] = make_temp(1, 1);
+          fbh.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          dxbc::Instruction iadd;
+          iadd.opcode = dxbc::Opcode::I_ADD;
+          iadd.num_operands = 3;
+          iadd.operands[0] = make_temp(1, 2);
+          iadd.operands[1] = make_temp_swiz(1, 0, 0, 0, 0);
+          iadd.operands[1].modifier = dxbc::OperandModifier::NEG;
+          iadd.operands[2] = make_imm(31u);
+          dxbc::Instruction mc;
+          mc.opcode = dxbc::Opcode::MOV_C;
+          mc.num_operands = 4;
+          mc.operands[0] = make_out_m(0, 1);
+          mc.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          mc.operands[2] = make_temp_swiz(1, 1, 1, 1, 1);
+          mc.operands[3] = make_imm(0xFFFFFFFFu);
+          const auto h_fbh3 = run_ps({fbh, iadd, mc});
+          CHECK(h_fbh3.find("dxbc_firstbit_hi") == std::string::npos);
+          CHECK(h_fbh3.find("firstbithigh(") != std::string::npos);
+        }
+        {
+          dxbc::Instruction fbsh;
+          fbsh.opcode = dxbc::Opcode::FIRST_BIT_S_HI;
+          fbsh.num_operands = 2;
+          fbsh.operands[0] = make_temp(1, 1);
+          fbsh.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          dxbc::Instruction ieq_inst;
+          ieq_inst.opcode = dxbc::Opcode::I_EQ;
+          ieq_inst.num_operands = 3;
+          ieq_inst.operands[0] = make_temp(1, 2);
+          ieq_inst.operands[1] = make_temp_swiz(1, 0, 0, 0, 0);
+          ieq_inst.operands[2] = make_imm(0xFFFFFFFFu);
+          dxbc::Instruction iadd;
+          iadd.opcode = dxbc::Opcode::I_ADD;
+          iadd.num_operands = 3;
+          iadd.operands[0] = make_temp(1, 4);
+          iadd.operands[1] = make_temp_swiz(1, 0, 0, 0, 0);
+          iadd.operands[1].modifier = dxbc::OperandModifier::NEG;
+          iadd.operands[2] = make_imm(31u);
+          dxbc::Instruction mc;
+          mc.opcode = dxbc::Opcode::MOV_C;
+          mc.num_operands = 4;
+          mc.operands[0] = make_out_m(0, 1);
+          mc.operands[1] = make_temp_swiz(1, 1, 1, 1, 1);
+          mc.operands[2] = make_imm(0xFFFFFFFFu);
+          mc.operands[3] = make_temp_swiz(1, 2, 2, 2, 2);
+          const auto h_fbh4 = run_ps({fbsh, ieq_inst, iadd, mc});
+          CHECK(h_fbh4.find("dxbc_firstbit_shi") == std::string::npos);
+          CHECK(h_fbh4.find("firstbithigh(") != std::string::npos);
+        }
+        {
+          dxbc::Instruction fbh;
+          fbh.opcode = dxbc::Opcode::FIRST_BIT_HI;
+          fbh.num_operands = 2;
+          fbh.operands[0] = make_temp(0, 1);
+          fbh.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+          dxbc::Instruction fbsh = fbh;
+          fbsh.opcode = dxbc::Opcode::FIRST_BIT_S_HI;
+          fbsh.operands[0] = make_temp(0, 2);
+          const auto h_fb_raw = run_ps({fbh, fbsh, uout});
+          CHECK(h_fb_raw.find("dxbc_firstbit_hi") == std::string::npos);
+          CHECK(h_fb_raw.find("dxbc_firstbit_shi") == std::string::npos);
+          CHECK(h_fb_raw.find("== 0u ? -1 : 31 - firstbithigh(") != std::string::npos);
+          CHECK(h_fb_raw.find("== 0 || ") != std::string::npos);
+        }
 
         // 10c. Multi-lane hi-only U_MUL unpacks per lane.
         dxbc::Instruction um;

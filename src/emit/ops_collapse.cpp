@@ -187,6 +187,18 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
     case CK::FACEFORWARD:
       code = "faceforward(" + read_arg(0) + ", " + read_arg(1) + ", " + read_arg(2) + ")";
       break;
+    case CK::FIRST_BIT_HIGH: {
+      const auto& ref = cop.args[0];
+      const ValueType arg_vt =
+          (static_cast<dxbc::Opcode>(cop.val_opcode) == dxbc::Opcode::FIRST_BIT_S_HI)
+              ? ValueType::SINT32
+              : ValueType::UINT32;
+      const auto arg = ReadOperand(phase.insts[ref.inst_idx].operands[ref.op_idx],
+                                   ref.read_mask, arg_vt, ref.inst_idx,
+                                   ref.op_idx, ctx, false);
+      code = "firstbithigh(" + StripTopLevelNegParens(arg.code, ctx.mode) + ")";
+      break;
+    }
     case CK::ANY_CMP:
     case CK::ALL_CMP:
     case CK::BOOL_AND:

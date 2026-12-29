@@ -60,7 +60,7 @@ struct EmitContext {
   bool need_imul_hi = false;
   bool need_first_bit_hi = false;
   bool need_first_bit_s_hi = false;
-  bool need_mad_p[4] = {};
+  uint32_t precise_mad_counter = 0;
   bool returns_struct = false;
   bool single_return_output = false;
   bool is_main_entry = true;

@@ -30,6 +30,7 @@ enum class CollapseKind : uint8_t {
   ALL_CMP,      // and across all lanes of a vector cmp
   BOOL_AND,     // (cmp1 & cmp2) [& 0x3f800000u]
   BOOL_OR,      // (cmp1 | cmp2) [& 0x3f800000u]
+  FIRST_BIT_HIGH,  // firstbit_hi/shi + 31 - r + movc -> firstbithigh(x)
 };
 
 struct CollapsedOperandRef {

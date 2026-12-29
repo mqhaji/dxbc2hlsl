@@ -306,6 +306,7 @@ bool EmitGeometryShader(EmitContext& ctx, std::string& out_hlsl,
 
   // Emit body first so conditional helpers (e.g. asfloatbits) are discovered!
   ctx.body.clear();
+  ctx.precise_mad_counter = 0;
   ctx.indent = 1;
   const auto& pt = ctx.PhaseTypes();
   for (uint32_t i = 0; i < phase.insts.size(); ++i) {
@@ -396,6 +397,7 @@ bool EmitDomainShader(EmitContext& ctx, std::string& out_hlsl,
   ctx.phase_idx = 0;
 
   ctx.body.clear();
+  ctx.precise_mad_counter = 0;
   ctx.indent = 1;
   const auto& pt = ctx.PhaseTypes();
   for (uint32_t i = 0; i < phase.insts.size(); ++i) {
@@ -531,6 +533,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
     ctx.hull_phase_break_on_ret = true;
 
     ctx.body.clear();
+    ctx.precise_mad_counter = 0;
     ctx.indent = 2;
     const auto& pt = ctx.PhaseTypes();
     for (uint32_t i = 0; i < ph.insts.size(); ++i) {
@@ -574,6 +577,7 @@ bool EmitHullShader(EmitContext& ctx, std::string& out_hlsl,
     ctx.phase_idx = ctrl_phase_idx;
     ctx.returns_struct = true;
     ctx.body.clear();
+    ctx.precise_mad_counter = 0;
     ctx.indent = 1;
     const auto& pt = ctx.PhaseTypes();
     for (uint32_t i = 0; i < ph.insts.size(); ++i) {

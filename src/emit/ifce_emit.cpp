@@ -89,6 +89,7 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
     const bool is_body = (lbl_op.type == dxbc::OperandType::FUNCTION_BODY) || is_func_body_label.count(lbl_id) > 0;
     ctx.in_interface_body = is_body;
     ctx.body.clear();
+    ctx.precise_mad_counter = 0;
     ctx.indent = is_body ? 2 : 1;
     ++idx;
     uint32_t max_row = 0;
@@ -117,6 +118,7 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
   ctx.in_subroutine = false;
   ctx.in_interface_body = false;
   ctx.body.clear();
+  ctx.precise_mad_counter = 0;
   ctx.indent = 1;
   for (size_t k = 0; k < first_label; ++k) {
     if (!EmitSingleInstAll(phase.insts[k], static_cast<uint32_t>(k), ctx, error)) {

@@ -791,23 +791,25 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       const std::string call =
           "mad(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ", " + StripTopLevelNegParens(c.code, ctx.mode) + ")";
       if (f_type == ValueType::FLOAT32 && dst.type != dxbc::OperandType::Null && ctx.PhaseTypes().MadNeedsPrecise(inst_idx)) {
-        if (ctx.mode == Mode::READABLE && count >= 1 && count <= 4) {
-          ctx.need_mad_p[count - 1] = true;
-          const std::string fn =
-              "dxbc_mad" + (count == 1 ? std::string() : std::to_string(count));
-          const std::string pcall =
-              fn + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ", " + StripTopLevelNegParens(c.code, ctx.mode) + ")";
-          WriteOperand(dst, {pcall, f_type, count, true, false, {}},
+        bool dst_is_precise_float_temp =
+            (dst.type == dxbc::OperandType::TEMP && mask != 0 && ctx.PhaseTypes().IsTempBankPrecise(dst.Reg(), StorageBank::FLOAT32));
+        if (dst_is_precise_float_temp) {
+          for (uint8_t lane = 0; lane < 4; ++lane) {
+            if ((mask & (1u << lane)) != 0 && ctx.PhaseTypes().GetDefBank(inst_idx, 0, lane) != StorageBank::FLOAT32) {
+              dst_is_precise_float_temp = false;
+              break;
+            }
+          }
+        }
+        if (dst_is_precise_float_temp) {
+          WriteOperand(dst, {call, f_type, count, true, false, {}},
                        inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
         } else {
           const std::string vt = VectorTypeName(f_type, count);
-          ctx.Line("{");
-          ctx.indent++;
-          ctx.Line("precise " + vt + " _m = " + call + ";");
-          WriteOperand(dst, {"_m", f_type, count, true, false, {}},
+          const std::string tmp = "_m" + std::to_string(ctx.precise_mad_counter++);
+          ctx.Line("precise " + vt + " " + tmp + " = " + call + ";");
+          WriteOperand(dst, {tmp, f_type, count, true, false, {}},
                        inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
-          ctx.indent--;
-          ctx.Line("}");
         }
       } else {
         WriteOperand(dst, {call, f_type, count, true, false, {}},

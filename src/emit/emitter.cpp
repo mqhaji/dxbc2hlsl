@@ -591,6 +591,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
     }
     const uint32_t lbl = phase.insts[i].operands[0].Reg();
     ctx.body.clear();
+    ctx.precise_mad_counter = 0;
     ctx.indent = 1;
     ++i;
     while (i < phase.insts.size() && phase.insts[i].opcode != dxbc::Opcode::LABEL) {
@@ -605,6 +606,7 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
   // Emit main() instructions before firstLabel.
   ctx.in_subroutine = false;
   ctx.body.clear();
+  ctx.precise_mad_counter = 0;
   ctx.indent = 1;
   for (size_t k = 0; k < first_label; ++k) {
     if (pt.IsDefSkipped(static_cast<uint32_t>(k))) continue;

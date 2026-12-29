@@ -858,7 +858,9 @@ void TestExtraCollapsesIfAndRdefComments() {
       md.operands[3] = make_temp(0, 0, true);
       const auto h = emit_ps({ml, md});
       CHECK(h.find("cb0[0].x * cb0[1].xyz") != std::string::npos);
-      CHECK(h.find("dxbc_mad3(cb0[2].y, cb0[3].xyz, r0.xyz)") != std::string::npos);
+      CHECK(h.find("precise float3 _m0 = mad(cb0[2].y, cb0[3].xyz, r0.xyz);") != std::string::npos);
+      CHECK(h.find("o0.xyz = _m0;") != std::string::npos);
+      CHECK(h.find("dxbc_mad") == std::string::npos);
     }
 
     // #3: lt + sqrt + and -> SelectZero with Float32 web promotion

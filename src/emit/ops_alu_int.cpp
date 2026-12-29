@@ -5,6 +5,100 @@
 
 namespace dxbc2hlsl::emit {
 
+namespace {
+
+bool IsConstImm(const dxbc::Operand& op) {
+  return op.type == dxbc::OperandType::IMMEDIATE32 && op.modifier == dxbc::OperandModifier::NONE;
+}
+
+std::string FormatBitMask(uint32_t m) {
+  return m <= 15u ? (std::to_string(m) + "u") : HexU32(m);
+}
+
+bool HasUniformConstWidthOffset(const dxbc::Operand& w_op,
+                                const dxbc::Operand& o_op,
+                                uint8_t mask, uint32_t& out_wm,
+                                uint32_t& out_om) {
+  bool first = true;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint32_t wm = w_op.imm32[w_op.SourceLane(c)] & 31u;
+    const uint32_t om = o_op.imm32[o_op.SourceLane(c)] & 31u;
+    if (first) {
+      out_wm = wm;
+      out_om = om;
+      first = false;
+    } else if (wm != out_wm || om != out_om) {
+      return false;
+    }
+  }
+  return !first;
+}
+
+bool IsAllZeroImm(const TypedExpr& e) {
+  if (!e.is_immediate) return false;
+  for (uint8_t i = 0; i < e.lanes; ++i) {
+    if (e.imm_bits[i] != 0u) return false;
+  }
+  return true;
+}
+
+std::string FormatConstUbfe(uint32_t wm, uint32_t om, const TypedExpr& s,
+                            bool& out_is_atomic) {
+  if (wm == 0u) {
+    out_is_atomic = true;
+    return "0u";
+  }
+  out_is_atomic = false;
+  if (wm + om >= 32u) {
+    return WrapParens(s) + " >> " + std::to_string(om) + "u";
+  }
+  const std::string bmask = FormatBitMask((1u << wm) - 1u);
+  if (om == 0u) {
+    return WrapParens(s) + " & " + bmask;
+  }
+  return "(" + WrapParens(s) + " >> " + std::to_string(om) + "u) & " + bmask;
+}
+
+std::string FormatConstIbfe(uint32_t wm, uint32_t om, const TypedExpr& s,
+                            bool& out_is_atomic) {
+  if (wm == 0u) {
+    out_is_atomic = true;
+    return "0";
+  }
+  out_is_atomic = false;
+  if (wm + om >= 32u) {
+    return WrapParens(s) + " >> " + std::to_string(om) + "u";
+  }
+  return "(" + WrapParens(s) + " << " + std::to_string(32u - wm - om) + "u) >> " + std::to_string(32u - wm) + "u";
+}
+
+std::string FormatConstBfi(uint32_t wm, uint32_t om, const TypedExpr& s,
+                           const TypedExpr& d, Mode mode,
+                           bool& out_is_atomic) {
+  if (wm == 0u) {
+    out_is_atomic = d.is_atomic;
+    return d.code;
+  }
+  const uint32_t bitmask = (0xFFFFFFFFu >> (32u - wm)) << om;
+  const bool zero_dst = IsAllZeroImm(d);
+  std::string ins;
+  if (om == 0u) {
+    ins = WrapParens(s) + " & " + FormatBitMask(bitmask);
+  } else if (wm + om >= 32u) {
+    ins = WrapParens(s) + " << " + std::to_string(om) + "u";
+  } else {
+    ins = "(" + WrapParens(s) + " << " + std::to_string(om) + "u) & " + FormatBitMask(bitmask);
+  }
+  out_is_atomic = false;
+  if (zero_dst) {
+    return StripOuterBalancedParens(ins, mode);
+  }
+  return "(" + ins + ") | (" + WrapParens(d) + " & " + FormatBitMask(~bitmask) + ")";
+}
+
+}  // namespace
+
 bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                     EmitContext& ctx) {
   using Op = dxbc::Opcode;
@@ -365,51 +459,110 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     case Op::BF_REV:
       return EmitAluCall1(inst, inst_idx, "reversebits", ValueType::UINT32, ValueType::UINT32, ctx);
     case Op::FIRST_BIT_HI: {
-      ctx.need_first_bit_hi = true;
       std::string expr;
+      bool is_atomic = true;
       if (count == 1) {
         const auto a = ReadOperand(inst.operands[1], mask, ValueType::UINT32, inst_idx, 1, ctx);
-        expr = "dxbc_firstbit_hi(" + a.code + ")";
+        if (ctx.mode == Mode::READABLE && a.is_atomic) {
+          expr = a.code + " == 0u ? -1 : 31 - firstbithigh(" + a.code + ")";
+          is_atomic = false;
+        } else {
+          ctx.need_first_bit_hi = true;
+          expr = "dxbc_firstbit_hi(" + a.code + ")";
+        }
       } else {
-        expr = VectorTypeName(ValueType::SINT32, count) + "(";
-        bool first = true;
+        std::vector<TypedExpr> args;
+        bool all_atomic = (ctx.mode == Mode::READABLE);
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
-          if (!first) expr += ", ";
-          first = false;
           const auto a = ReadOperandLane(inst.operands[1], c, ValueType::UINT32, inst_idx, 1, ctx);
-          expr += "dxbc_firstbit_hi(" + a.code + ")";
+          if (!a.is_atomic) all_atomic = false;
+          args.push_back(a);
+        }
+        if (!all_atomic) ctx.need_first_bit_hi = true;
+        expr = VectorTypeName(ValueType::SINT32, count) + "(";
+        for (size_t i = 0; i < args.size(); ++i) {
+          if (i > 0) expr += ", ";
+          if (all_atomic) {
+            expr += args[i].code + " == 0u ? -1 : 31 - firstbithigh(" + args[i].code + ")";
+          } else {
+            expr += "dxbc_firstbit_hi(" + args[i].code + ")";
+          }
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::SINT32, count, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+      WriteOperand(dst, {expr, ValueType::SINT32, count, is_atomic, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
     case Op::FIRST_BIT_S_HI: {
-      ctx.need_first_bit_s_hi = true;
       std::string expr;
+      bool is_atomic = true;
       if (count == 1) {
         const auto a = ReadOperand(inst.operands[1], mask, ValueType::SINT32, inst_idx, 1, ctx);
-        expr = "dxbc_firstbit_shi(" + StripTopLevelNegParens(a.code, ctx.mode) + ")";
+        const std::string ac = StripTopLevelNegParens(a.code, ctx.mode);
+        if (ctx.mode == Mode::READABLE && a.is_atomic) {
+          expr = "(" + ac + " == 0 || " + ac + " == -1) ? -1 : 31 - firstbithigh(" + ac + ")";
+          is_atomic = false;
+        } else {
+          ctx.need_first_bit_s_hi = true;
+          expr = "dxbc_firstbit_shi(" + ac + ")";
+        }
       } else {
-        expr = VectorTypeName(ValueType::SINT32, count) + "(";
-        bool first = true;
+        std::vector<TypedExpr> args;
+        bool all_atomic = (ctx.mode == Mode::READABLE);
         for (uint8_t c = 0; c < 4; ++c) {
           if ((mask & (1u << c)) == 0) continue;
-          if (!first) expr += ", ";
-          first = false;
           const auto a = ReadOperandLane(inst.operands[1], c, ValueType::SINT32, inst_idx, 1, ctx);
-          expr += "dxbc_firstbit_shi(" + StripTopLevelNegParens(a.code, ctx.mode) + ")";
+          if (!a.is_atomic) all_atomic = false;
+          args.push_back(a);
+        }
+        if (!all_atomic) ctx.need_first_bit_s_hi = true;
+        expr = VectorTypeName(ValueType::SINT32, count) + "(";
+        for (size_t i = 0; i < args.size(); ++i) {
+          if (i > 0) expr += ", ";
+          const std::string ac = StripTopLevelNegParens(args[i].code, ctx.mode);
+          if (all_atomic) {
+            expr += "(" + ac + " == 0 || " + ac + " == -1) ? -1 : 31 - firstbithigh(" + ac + ")";
+          } else {
+            expr += "dxbc_firstbit_shi(" + ac + ")";
+          }
         }
         expr.push_back(')');
       }
-      WriteOperand(dst, {expr, ValueType::SINT32, count, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+      WriteOperand(dst, {expr, ValueType::SINT32, count, is_atomic, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
     }
     case Op::FIRST_BIT_LO:
       return EmitAluCall1(inst, inst_idx, "firstbitlow", ValueType::UINT32, ValueType::SINT32, ctx);
 
     case Op::BFI: {
+      if (ctx.mode == Mode::READABLE && IsConstImm(inst.operands[1]) && IsConstImm(inst.operands[2])) {
+        uint32_t wm = 0, om = 0;
+        if (HasUniformConstWidthOffset(inst.operands[1], inst.operands[2], mask, wm, om)) {
+          const auto s = ReadOperand(inst.operands[3], mask, ValueType::UINT32, inst_idx, 3, ctx);
+          const auto d = ReadOperand(inst.operands[4], mask, ValueType::UINT32, inst_idx, 4, ctx);
+          bool is_atomic = false;
+          const std::string expr = FormatConstBfi(wm, om, s, d, ctx.mode, is_atomic);
+          WriteOperand(dst, {expr, ValueType::UINT32, count, is_atomic, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+        std::string expr = VectorTypeName(ValueType::UINT32, count) + "(";
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (!first) expr += ", ";
+          first = false;
+          const uint32_t lw = inst.operands[1].imm32[inst.operands[1].SourceLane(c)] & 31u;
+          const uint32_t lo = inst.operands[2].imm32[inst.operands[2].SourceLane(c)] & 31u;
+          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::UINT32, inst_idx, 3, ctx);
+          const auto d = ReadOperandLane(inst.operands[4], c, ValueType::UINT32, inst_idx, 4, ctx);
+          bool lane_atomic = false;
+          expr += FormatConstBfi(lw, lo, s, d, ctx.mode, lane_atomic);
+        }
+        expr.push_back(')');
+        WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+        return true;
+      }
       ctx.need_bfi = true;
       std::string expr;
       if (count == 1) {
@@ -437,6 +590,31 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
     case Op::U_BFE: {
+      if (ctx.mode == Mode::READABLE && IsConstImm(inst.operands[1]) && IsConstImm(inst.operands[2])) {
+        uint32_t wm = 0, om = 0;
+        if (HasUniformConstWidthOffset(inst.operands[1], inst.operands[2], mask, wm, om)) {
+          const auto s = ReadOperand(inst.operands[3], mask, ValueType::UINT32, inst_idx, 3, ctx);
+          bool is_atomic = false;
+          const std::string expr = FormatConstUbfe(wm, om, s, is_atomic);
+          WriteOperand(dst, {expr, ValueType::UINT32, count, is_atomic, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+        std::string expr = VectorTypeName(ValueType::UINT32, count) + "(";
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (!first) expr += ", ";
+          first = false;
+          const uint32_t lw = inst.operands[1].imm32[inst.operands[1].SourceLane(c)] & 31u;
+          const uint32_t lo = inst.operands[2].imm32[inst.operands[2].SourceLane(c)] & 31u;
+          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::UINT32, inst_idx, 3, ctx);
+          bool lane_atomic = false;
+          expr += FormatConstUbfe(lw, lo, s, lane_atomic);
+        }
+        expr.push_back(')');
+        WriteOperand(dst, {expr, ValueType::UINT32, count, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+        return true;
+      }
       ctx.need_ubfe = true;
       std::string expr;
       if (count == 1) {
@@ -462,6 +640,31 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
     case Op::I_BFE: {
+      if (ctx.mode == Mode::READABLE && IsConstImm(inst.operands[1]) && IsConstImm(inst.operands[2])) {
+        uint32_t wm = 0, om = 0;
+        if (HasUniformConstWidthOffset(inst.operands[1], inst.operands[2], mask, wm, om)) {
+          const auto s = ReadOperand(inst.operands[3], mask, ValueType::SINT32, inst_idx, 3, ctx);
+          bool is_atomic = false;
+          const std::string expr = FormatConstIbfe(wm, om, s, is_atomic);
+          WriteOperand(dst, {expr, ValueType::SINT32, count, is_atomic, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+          return true;
+        }
+        std::string expr = VectorTypeName(ValueType::SINT32, count) + "(";
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (!first) expr += ", ";
+          first = false;
+          const uint32_t lw = inst.operands[1].imm32[inst.operands[1].SourceLane(c)] & 31u;
+          const uint32_t lo = inst.operands[2].imm32[inst.operands[2].SourceLane(c)] & 31u;
+          const auto s = ReadOperandLane(inst.operands[3], c, ValueType::SINT32, inst_idx, 3, ctx);
+          bool lane_atomic = false;
+          expr += FormatConstIbfe(lw, lo, s, lane_atomic);
+        }
+        expr.push_back(')');
+        WriteOperand(dst, {expr, ValueType::SINT32, count, true, false, {}}, inst_idx, 0, false, inst.precise_mask, ctx);
+        return true;
+      }
       ctx.need_ibfe = true;
       std::string expr;
       if (count == 1) {

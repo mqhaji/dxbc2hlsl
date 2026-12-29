@@ -571,4 +571,176 @@ bool TryMatchBoolMaskOp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   return false;
 }
 
+namespace {
+
+bool MatchSubFrom31(const dxbc::Instruction& add_inst, uint8_t add_mask,
+                    uint8_t& out_neg_op) {
+  if (add_inst.opcode != dxbc::Opcode::I_ADD || !IsDefaultPrec(add_inst) || add_inst.num_operands < 3) {
+    return false;
+  }
+  if (IsImmScalarBits(add_inst.operands[1], add_mask, 31u) && add_inst.operands[2].modifier == dxbc::OperandModifier::NEG) {
+    out_neg_op = 2;
+    return true;
+  }
+  if (IsImmScalarBits(add_inst.operands[2], add_mask, 31u) && add_inst.operands[1].modifier == dxbc::OperandModifier::NEG) {
+    out_neg_op = 1;
+    return true;
+  }
+  return false;
+}
+
+bool SameBaseMapped(const dxbc::Operand& a, const dxbc::Operand& b,
+                    uint8_t a_mask, uint8_t b_mask,
+                    const std::vector<dxbc::Operand>* rel_ops) {
+  uint8_t a_lane = 0;
+  uint8_t b_lane = 0;
+  if (SingleMaskLane(a_mask, a_lane) == 1 && SingleMaskLane(b_mask, b_lane) == 1) {
+    if (a.type != b.type || a.index_dims != b.index_dims || a.non_uniform != b.non_uniform || a.min_precision != b.min_precision) {
+      return false;
+    }
+    if (a.type == dxbc::OperandType::IMMEDIATE32 || a.type == dxbc::OperandType::Null || a.type == dxbc::OperandType::IMMEDIATE_CONSTANT_BUFFER) {
+      return false;
+    }
+    if (a.modifier != b.modifier) return false;
+    for (uint8_t d = 0; d < a.index_dims && d < 3; ++d) {
+      if (a.indices[d].rep != b.indices[d].rep || a.indices[d].imm != b.indices[d].imm) {
+        return false;
+      }
+      if (a.indices[d].rep != dxbc::IndexRep::IMM32 && a.indices[d].rep != dxbc::IndexRep::IMM64) {
+        if (!rel_ops || a.indices[d].rel_operand_idx < 0 || b.indices[d].rel_operand_idx < 0 || static_cast<size_t>(a.indices[d].rel_operand_idx) >= rel_ops->size() || static_cast<size_t>(b.indices[d].rel_operand_idx) >= rel_ops->size()) {
+          return false;
+        }
+        const auto& ra = (*rel_ops)[a.indices[d].rel_operand_idx];
+        const auto& rb = (*rel_ops)[b.indices[d].rel_operand_idx];
+        if (ra.type != dxbc::OperandType::TEMP || rb.type != dxbc::OperandType::TEMP || ra.Reg() != rb.Reg() || ra.SourceLane(0) != rb.SourceLane(0)) {
+          return false;
+        }
+      }
+    }
+    return a.SourceLane(a_lane) == b.SourceLane(b_lane);
+  }
+  return a_mask == b_mask && OperandsEqual(a, b, a_mask, rel_ops);
+}
+
+bool DstOverlapsSrc(const dxbc::Instruction& inst, uint8_t src_op_idx,
+                    uint8_t mask) {
+  const auto& dst = inst.operands[0];
+  const auto& src = inst.operands[src_op_idx];
+  if (dst.type != dxbc::OperandType::TEMP || src.type != dxbc::OperandType::TEMP || dst.Reg() != src.Reg()) {
+    return false;
+  }
+  const uint8_t dmask = MaskForOperandWrite(dst);
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) != 0 && (dmask & (1u << src.SourceLane(c))) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+// Collapse FXC's firstbithigh lowering back to firstbithigh(x):
+//   Pattern A (unsigned, 3-op):
+//     firstbit_hi h, x; iadd a, -h, 31; movc dst, x, a, -1
+//   Pattern B (unsigned/signed, 4-op):
+//     firstbit_[s]hi h, x; ieq e, h, -1; iadd a, -h, 31; movc dst, e, -1, a
+//     (or ine e, h, -1 with swapped movc arms)
+bool TryMatchFirstBitHigh(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
+  using Op = dxbc::Opcode;
+  const auto& inst = ctx.phase.insts[idx];
+  if (inst.opcode != Op::MOV_C || inst.saturate || !IsDefaultPrec(inst) || inst.num_operands < 4) {
+    return false;
+  }
+
+  // Pattern A: 3-op unsigned firstbithigh(u)
+  if (inst.operands[1].modifier == dxbc::OperandModifier::NONE && IsImmScalarBits(inst.operands[3], mask, 0xFFFFFFFFu)) {
+    uint32_t add_idx = 0;
+    uint8_t add_mask = 0;
+    uint8_t neg_op = 0;
+    uint32_t h_idx = 0;
+    uint8_t h_mask = 0;
+    if (FindProducerMatch(ctx, idx, 2, mask, 1, false, add_idx, add_mask) && MatchSubFrom31(ctx.phase.insts[add_idx], add_mask, neg_op) && FindProducerMatch(ctx, add_idx, neg_op, add_mask, 1, true, h_idx, h_mask)) {
+      const auto& h_inst = ctx.phase.insts[h_idx];
+      const uint32_t skip[2] = {h_idx, add_idx};
+      if (h_inst.opcode == Op::FIRST_BIT_HI && IsDefaultPrec(h_inst) && h_inst.num_operands >= 2 && h_inst.operands[1].modifier == dxbc::OperandModifier::NONE && !DstOverlapsSrc(h_inst, 1, h_mask) && SameBaseMapped(inst.operands[1], h_inst.operands[1], mask, h_mask, &ctx.shader.relative_operands) && !HasClobberBetween(ctx.phase, h_idx, idx, h_inst, 1, skip, 2, &ctx.shader.relative_operands)) {
+        CollapsedOp cop;
+        cop.kind = CollapseKind::FIRST_BIT_HIGH;
+        cop.value_type = static_cast<uint8_t>(ValueType::SINT32);
+        cop.val_opcode = static_cast<uint16_t>(Op::FIRST_BIT_HI);
+        cop.arg_count = 1;
+        cop.args[0] = {h_idx, 1, h_mask, false, false};
+        cop.consumed_insts[0] = h_idx;
+        cop.consumed_insts[1] = add_idx;
+        cop.consumed_count = 2;
+        ctx.Commit(idx, cop);
+        return true;
+      }
+    }
+  }
+
+  // Pattern B: 4-op unsigned/signed firstbithigh(x)
+  Op expected_cmp = Op::NOP;
+  uint8_t add_src_op = 0;
+  if (IsImmScalarBits(inst.operands[2], mask, 0xFFFFFFFFu)) {
+    expected_cmp = Op::I_EQ;
+    add_src_op = 3;
+  } else if (IsImmScalarBits(inst.operands[3], mask, 0xFFFFFFFFu)) {
+    expected_cmp = Op::I_NE;
+    add_src_op = 2;
+  } else {
+    return false;
+  }
+
+  uint32_t eq_idx = 0;
+  uint8_t eq_mask = 0;
+  uint32_t add_idx = 0;
+  uint8_t add_mask = 0;
+  if (!FindProducerMatch(ctx, idx, 1, mask, 1, false, eq_idx, eq_mask) || !FindProducerMatch(ctx, idx, add_src_op, mask, 1, false, add_idx, add_mask) || eq_idx == add_idx) {
+    return false;
+  }
+  const auto& eq_inst = ctx.phase.insts[eq_idx];
+  if (eq_inst.opcode != expected_cmp || !IsDefaultPrec(eq_inst) || eq_inst.num_operands < 3) {
+    return false;
+  }
+  uint8_t eq_h_op = 0;
+  if (IsImmScalarBits(eq_inst.operands[1], eq_mask, 0xFFFFFFFFu) && eq_inst.operands[2].modifier == dxbc::OperandModifier::NONE) {
+    eq_h_op = 2;
+  } else if (IsImmScalarBits(eq_inst.operands[2], eq_mask, 0xFFFFFFFFu) && eq_inst.operands[1].modifier == dxbc::OperandModifier::NONE) {
+    eq_h_op = 1;
+  } else {
+    return false;
+  }
+
+  uint8_t neg_op = 0;
+  if (!MatchSubFrom31(ctx.phase.insts[add_idx], add_mask, neg_op)) {
+    return false;
+  }
+  uint32_t h_idx1 = 0, h_idx2 = 0;
+  uint8_t h_mask1 = 0, h_mask2 = 0;
+  if (!FindProducerMatch(ctx, eq_idx, eq_h_op, eq_mask, 2, false, h_idx1, h_mask1) || !FindProducerMatch(ctx, add_idx, neg_op, add_mask, 2, true, h_idx2, h_mask2) || h_idx1 != h_idx2 || h_mask1 != h_mask2) {
+    return false;
+  }
+  const auto& h_inst = ctx.phase.insts[h_idx1];
+  if ((h_inst.opcode != Op::FIRST_BIT_HI && h_inst.opcode != Op::FIRST_BIT_S_HI) || !IsDefaultPrec(h_inst) || h_inst.num_operands < 2 || h_inst.operands[1].modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  const uint32_t skip[3] = {h_idx1, eq_idx, add_idx};
+  if (HasClobberBetween(ctx.phase, h_idx1, idx, h_inst, 1, skip, 3, &ctx.shader.relative_operands)) {
+    return false;
+  }
+  CollapsedOp cop;
+  cop.kind = CollapseKind::FIRST_BIT_HIGH;
+  cop.value_type = static_cast<uint8_t>(ValueType::SINT32);
+  cop.val_opcode = static_cast<uint16_t>(h_inst.opcode);
+  cop.arg_count = 1;
+  cop.args[0] = {h_idx1, 1, h_mask1, false, false};
+  cop.consumed_insts[0] = h_idx1;
+  cop.consumed_insts[1] = eq_idx;
+  cop.consumed_insts[2] = add_idx;
+  cop.consumed_count = 3;
+  ctx.Commit(idx, cop);
+  return true;
+}
+
 }  // namespace dxbc2hlsl::analysis
