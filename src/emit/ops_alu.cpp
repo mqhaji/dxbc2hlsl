@@ -111,6 +111,12 @@ std::string EmitAluBinaryOp(const dxbc::Instruction& inst, uint32_t inst_idx,
     if (ctx.mode == Mode::READABLE && b.is_immediate && b.code.size() > 1 && b.code[0] == '-' && b.code[1] != '(' && b.code != "-0.0" && b.code != "-2147483648" && b.code.find(',') == std::string::npos) {
       return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + b.code.substr(1);
     }
+    if (type == ValueType::FLOAT32) {
+      std::string pos_vec;
+      if (TryFormatNegatedFloatImmVec(inst.operands[2], mask, ctx, pos_vec)) {
+        return WrapForPrec(a, ExprPrec::MUL_DIV, ctx.mode) + " - " + pos_vec;
+      }
+    }
   }
   std::string a_str = WrapForPrec(a, op_min, ctx.mode);
   if (is_mul_div && ctx.mode == Mode::READABLE) {
@@ -230,6 +236,13 @@ bool TryEmitAluCompoundBinary(const dxbc::Instruction& inst, uint32_t inst_idx,
       ctx.Line(lhs + " -= " + b.code.substr(1) + ";");
       return true;
     }
+    if (type == ValueType::FLOAT32) {
+      std::string pos_vec;
+      if (TryFormatNegatedFloatImmVec(inst.operands[other_slot], mask, ctx, pos_vec)) {
+        ctx.Line(lhs + " -= " + pos_vec + ";");
+        return true;
+      }
+    }
   }
   ctx.Line(lhs + " " + compound_op + " " + StripOuterBalancedParens(StripTopLevelNegParens(b_code, ctx.mode), ctx.mode) + ";");
   return true;
@@ -250,6 +263,58 @@ bool EmitAluCall1(const dxbc::Instruction& inst, uint32_t inst_idx,
   return true;
 }
 
+std::string FormatMinMaxExpr(const char* fn, const TypedExpr& a,
+                             const TypedExpr& b, ValueType type, Mode mode,
+                             bool& out_is_atomic) {
+  out_is_atomic = true;
+  const std::string a_s = StripTopLevelNegParens(a.code, mode);
+  const std::string b_s = StripTopLevelNegParens(b.code, mode);
+  const std::string fn_s(fn);
+  if (mode == Mode::READABLE) {
+    if (a_s == b_s) {
+      out_is_atomic = a.is_atomic;
+      return a.code;
+    }
+    if (fn_s == "max" && type == ValueType::FLOAT32) {
+      std::string inner;
+      if ((UnwrapNegParen(b.code, inner) && StripOuterBalancedParens(inner, mode) == a_s) || (b_s.size() > 1 && b_s[0] == '-' && StripOuterBalancedParens(b_s.substr(1), mode) == a_s)) {
+        return "abs(" + a_s + ")";
+      }
+      if ((UnwrapNegParen(a.code, inner) && StripOuterBalancedParens(inner, mode) == b_s) || (a_s.size() > 1 && a_s[0] == '-' && StripOuterBalancedParens(a_s.substr(1), mode) == b_s)) {
+        return "abs(" + b_s + ")";
+      }
+    }
+    auto contains_arg = [&](const std::string& call, const std::string& needle) -> bool {
+      const std::string pfx = fn_s + "(";
+      if (call.size() <= pfx.size() + 2 || !call.starts_with(pfx) || call.back() != ')') {
+        return false;
+      }
+      const std::string body = call.substr(pfx.size(), call.size() - pfx.size() - 1);
+      int depth = 0;
+      size_t comma = std::string::npos;
+      for (size_t i = 0; i < body.size(); ++i) {
+        if (body[i] == '(')
+          ++depth;
+        else if (body[i] == ')')
+          --depth;
+        else if (body[i] == ',' && depth == 0) {
+          comma = i;
+          break;
+        }
+      }
+      if (comma == std::string::npos) return false;
+      const std::string l = body.substr(0, comma);
+      size_t rs = comma + 1;
+      while (rs < body.size() && body[rs] == ' ') ++rs;
+      const std::string r = body.substr(rs);
+      return l == needle || r == needle;
+    };
+    if (contains_arg(b_s, a_s)) return b_s;
+    if (contains_arg(a_s, b_s)) return a_s;
+  }
+  return fn_s + "(" + a_s + ", " + b_s + ")";
+}
+
 bool EmitAluCall2(const dxbc::Instruction& inst, uint32_t inst_idx,
                   const char* fn, ValueType type, EmitContext& ctx) {
   const auto& dst = inst.operands[0];
@@ -259,8 +324,13 @@ bool EmitAluCall2(const dxbc::Instruction& inst, uint32_t inst_idx,
   TypedExpr res;
   res.type = type;
   res.lanes = MaskLaneCount(mask);
-  res.is_atomic = true;
-  res.code = std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")";
+  const std::string_view fn_sv(fn);
+  if (fn_sv == "min" || fn_sv == "max") {
+    res.code = FormatMinMaxExpr(fn, a, b, type, ctx.mode, res.is_atomic);
+  } else {
+    res.is_atomic = true;
+    res.code = std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")";
+  }
   WriteOperand(dst, res, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
   return true;
 }
@@ -336,10 +406,11 @@ bool EmitMinCall(const dxbc::Instruction& inst, uint32_t inst_idx,
       return true;
     }
   }
-  TypedExpr res{"min(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")",
+  bool is_atomic = true;
+  TypedExpr res{FormatMinMaxExpr("min", a, b, type, ctx.mode, is_atomic),
                 type,
                 MaskLaneCount(mask),
-                true,
+                is_atomic,
                 false,
                 {}};
   WriteOperand(dst, res, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
@@ -601,11 +672,37 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       }
       return true;
     case Op::MUL:
+      if (ctx.mode == Mode::READABLE && f_type == ValueType::FLOAT32 && inst.precise_mask == 0) {
+        const uint32_t other =
+            IsUniformImmBits(inst.operands[2], mask, 0x3F800000u)   ? 1u
+            : IsUniformImmBits(inst.operands[1], mask, 0x3F800000u) ? 2u
+                                                                    : 0u;
+        if (other != 0u) {
+          const auto x = ReadOperand(inst.operands[other], mask, f_type, inst_idx, other, ctx);
+          if (x.code.find("asfloat") == std::string::npos) {
+            if (!inst.saturate && IsNoOpSelfCopy(inst, inst_idx, other, ctx.PhaseTypes())) {
+              return true;
+            }
+            WriteOperand(dst, x, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+            return true;
+          }
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "*=", "*", f_type, ctx, false, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "*", f_type, ctx), f_type, count, false, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
       return true;
     case Op::DIV:
+      if (ctx.mode == Mode::READABLE && f_type == ValueType::FLOAT32 && inst.precise_mask == 0 && IsUniformImmBits(inst.operands[2], mask, 0x3F800000u)) {
+        const auto x = ReadOperand(inst.operands[1], mask, f_type, inst_idx, 1, ctx);
+        if (x.code.find("asfloat") == std::string::npos) {
+          if (!inst.saturate && IsNoOpSelfCopy(inst, inst_idx, 1, ctx.PhaseTypes())) {
+            return true;
+          }
+          WriteOperand(dst, x, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+          return true;
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "/=", "/", f_type, ctx)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "/", f_type, ctx), f_type, count, false, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
@@ -748,6 +845,9 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                               ? inst.operands[1].min_precision
                               : inst.operands[2].min_precision;
       cmp_type = MinPrecToValueType(cmp_mp, cmp_type);
+      if (ShouldUseUnsignedIntCompare(inst, inst_idx, 1, 2, mask, ctx)) {
+        cmp_type = ValueType::UINT32;
+      }
       const auto a = ReadOperand(inst.operands[1], mask, cmp_type, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, cmp_type, inst_idx, 2, ctx);
       TypedExpr res{FormatComparisonPair(inst.operands[1], inst.operands[2], a, b, op_str, cmp_type, mask, ctx),

@@ -2247,5 +2247,222 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
       const auto h = run_ps({init_r0, if_c, set_r1, el_c, ret_c, ei_c, out_c});
       CHECK(h.find("r0, r1 = 0;") != std::string::npos);
     }
+
+    // Audit batch: unsigned I_EQ/I_NE, unsigned I_ADD sub, I_MAD +=, abs(),
+    // idempotent min/max, -0.0 vector ADD, * 1.0 / / 1.0, and non-imm for init.
+    {
+      // 1. I_EQ with uint temp + 1 -> r0_u.x == 1u; negative -1 stays signed.
+      dxbc::Instruction u_src;
+      u_src.opcode = dxbc::Opcode::FTO_U;
+      u_src.num_operands = 2;
+      u_src.operands[0] = make_temp(0, 1);
+      u_src.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      dxbc::Instruction eq_pos;
+      eq_pos.opcode = dxbc::Opcode::I_EQ;
+      eq_pos.num_operands = 3;
+      eq_pos.operands[0] = make_temp(1, 1);
+      eq_pos.operands[1] = make_temp(0, 0, true, 0);
+      eq_pos.operands[2] = make_imm(1u);
+      dxbc::Instruction eq_neg;
+      eq_neg.opcode = dxbc::Opcode::I_EQ;
+      eq_neg.num_operands = 3;
+      eq_neg.operands[0] = make_temp(1, 2);
+      eq_neg.operands[1] = make_temp(0, 0, true, 0);
+      eq_neg.operands[2] = make_imm(0xFFFFFFFFu);
+      dxbc::Instruction mv_out;
+      mv_out.opcode = dxbc::Opcode::MOV_C;
+      mv_out.num_operands = 4;
+      mv_out.operands[0] = make_out_m(0, 1);
+      mv_out.operands[1] = make_temp(1, 0, true, 0);
+      mv_out.operands[2] = make_imm(0x3F800000u);
+      mv_out.operands[3] = make_imm(0u);
+      dxbc::Instruction mv_out2 = mv_out;
+      mv_out2.operands[0] = make_out_m(0, 2);
+      mv_out2.operands[1] = make_temp(1, 0, true, 1);
+      const auto h_cmp = run_ps({u_src, eq_pos, eq_neg, mv_out, mv_out2});
+      CHECK(h_cmp.find("r0_u.x == 1u") != std::string::npos);
+      CHECK(h_cmp.find("asint(r0_u.x) == -1") != std::string::npos);
+
+      // 2. Unsigned I_ADD with NEG -> r0_u.x - r1_u.x (no asuint(asint(...))).
+      dxbc::Instruction u_a = u_src;
+      dxbc::Instruction u_b = u_src;
+      u_b.operands[0] = make_temp(1, 1);
+      u_b.operands[1] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction isub;
+      isub.opcode = dxbc::Opcode::I_ADD;
+      isub.num_operands = 3;
+      isub.operands[0] = make_temp(2, 1);
+      isub.operands[1] = make_temp(0, 0, true, 0);
+      isub.operands[2] = make_temp(1, 0, true, 0);
+      isub.operands[2].modifier = dxbc::OperandModifier::NEG;
+      dxbc::Instruction iout;
+      iout.opcode = dxbc::Opcode::UTO_F;
+      iout.num_operands = 2;
+      iout.operands[0] = make_out_m(0, 1);
+      iout.operands[1] = make_temp(2, 0, true, 0);
+      const auto h_sub = run_ps({u_a, u_b, isub, iout});
+      CHECK(h_sub.find("asuint(asint(") == std::string::npos);
+      CHECK(h_sub.find(" - ") != std::string::npos);
+
+      // 3. I_MAD compound += (use non-fusable op so r0_u.x is live before imad).
+      dxbc::Instruction u_a_div;
+      u_a_div.opcode = dxbc::Opcode::U_DIV;
+      u_a_div.num_operands = 4;
+      u_a_div.operands[0] = make_temp(0, 1);
+      u_a_div.operands[1].type = dxbc::OperandType::Null;
+      u_a_div.operands[2] = make_cb(0, 0, 0, 0, 0, 0);
+      u_a_div.operands[3] = make_imm(3u);
+      dxbc::Instruction imad;
+      imad.opcode = dxbc::Opcode::I_MAD;
+      imad.num_operands = 4;
+      imad.operands[0] = make_temp(0, 1);
+      imad.operands[1] = make_temp(1, 0, true, 0);
+      imad.operands[2] = make_imm(3u);
+      imad.operands[3] = make_temp(0, 0, true, 0);
+      dxbc::Instruction imad_out = iout;
+      imad_out.operands[1] = make_temp(0, 0, true, 0);
+      const auto h_imad = run_ps({u_a_div, u_b, imad, imad_out});
+      CHECK(h_imad.find("r0_u.x += ") != std::string::npos);
+
+      // 4. max(x, -x) -> abs(x), min(x, x) -> x, min(x, min(x, y)) -> min(x, y).
+      dxbc::Instruction mx_abs;
+      mx_abs.opcode = dxbc::Opcode::MAX;
+      mx_abs.num_operands = 3;
+      mx_abs.operands[0] = make_out_m(0, 1);
+      mx_abs.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      mx_abs.operands[2] = make_cb(0, 0, 0, 0, 0, 0);
+      mx_abs.operands[2].modifier = dxbc::OperandModifier::NEG;
+      dxbc::Instruction mn_self;
+      mn_self.opcode = dxbc::Opcode::MIN;
+      mn_self.num_operands = 3;
+      mn_self.operands[0] = make_out_m(0, 2);
+      mn_self.operands[1] = make_cb(0, 0, 1, 1, 1, 1);
+      mn_self.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction mn_inner;
+      mn_inner.opcode = dxbc::Opcode::MIN;
+      mn_inner.num_operands = 3;
+      mn_inner.operands[0] = make_temp(0, 1);
+      mn_inner.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      mn_inner.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction mn_outer;
+      mn_outer.opcode = dxbc::Opcode::MIN;
+      mn_outer.num_operands = 3;
+      mn_outer.operands[0] = make_out_m(0, 4);
+      mn_outer.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      mn_outer.operands[2] = make_temp(0, 0, true, 0);
+      const auto h_mm = run_ps({mx_abs, mn_self, mn_inner, mn_outer});
+      CHECK(h_mm.find("abs(cb0[0].x)") != std::string::npos);
+      CHECK(h_mm.find("min(cb0[0].y, cb0[0].y)") == std::string::npos);
+      CHECK(h_mm.find("min(cb0[0].x, min(") == std::string::npos);
+
+      // 5. r0.xyz += float3(-0.0, -0.0, -1.0) -> r0.xyz -= float3(0.0, 0.0, 1.0).
+      dxbc::Instruction mv_v;
+      mv_v.opcode = dxbc::Opcode::MOV;
+      mv_v.num_operands = 2;
+      mv_v.operands[0] = make_temp(0, 7);
+      mv_v.operands[1] = make_cb(0, 0, 0, 1, 2, 3);
+      dxbc::Instruction add_nz;
+      add_nz.opcode = dxbc::Opcode::ADD;
+      add_nz.num_operands = 3;
+      add_nz.operands[0] = make_temp(0, 7);
+      add_nz.operands[1] = make_temp_swiz(0, 0, 1, 2, 3);
+      add_nz.operands[2] = make_imm(0x80000000u);
+      add_nz.operands[2].imm32[2] = 0xBF800000u;
+      dxbc::Instruction out_v;
+      out_v.opcode = dxbc::Opcode::MOV;
+      out_v.num_operands = 2;
+      out_v.operands[0] = make_out_m(0, 7);
+      out_v.operands[1] = make_temp_swiz(0, 0, 1, 2, 3);
+      const auto h_nz = run_ps({mv_v, add_nz, out_v});
+      CHECK(h_nz.find("- float3(0.0, 0.0, 1.0)") != std::string::npos);
+      CHECK(h_nz.find("-0.0") == std::string::npos);
+
+      // 6. mul x, 1.0 / div x, 1.0 -> x; mul_sat x, 1.0 -> saturate(x).
+      dxbc::Instruction m1;
+      m1.opcode = dxbc::Opcode::MUL;
+      m1.num_operands = 3;
+      m1.operands[0] = make_out_m(0, 1);
+      m1.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      m1.operands[2] = make_imm(0x3F800000u);
+      dxbc::Instruction d1 = m1;
+      d1.opcode = dxbc::Opcode::DIV;
+      d1.operands[0] = make_out_m(0, 2);
+      d1.operands[1] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction ms = m1;
+      ms.saturate = true;
+      ms.operands[0] = make_out_m(0, 4);
+      ms.operands[1] = make_cb(0, 0, 2, 2, 2, 2);
+      const auto h_id = run_ps({m1, d1, ms});
+      CHECK(h_id.find("* 1.0") == std::string::npos);
+      CHECK(h_id.find("/ 1.0") == std::string::npos);
+      CHECK(h_id.find("saturate(cb0[0].z)") != std::string::npos);
+
+      // 7. Non-immediate MOV init folded into `for (r0_u.x = cb0[0].x; ...)`.
+      dxbc::Instruction init_ni;
+      init_ni.opcode = dxbc::Opcode::MOV;
+      init_ni.num_operands = 2;
+      init_ni.operands[0] = make_temp(0, 1);
+      init_ni.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      dxbc::Instruction lp;
+      lp.opcode = dxbc::Opcode::LOOP;
+      dxbc::Instruction bc_ge;
+      bc_ge.opcode = dxbc::Opcode::U_GE;
+      bc_ge.num_operands = 3;
+      bc_ge.operands[0] = make_temp(1, 1);
+      bc_ge.operands[1] = make_temp(0, 0, true, 0);
+      bc_ge.operands[2] = make_imm(8u);
+      dxbc::Instruction brk;
+      brk.opcode = dxbc::Opcode::BREAK_C;
+      brk.test_non_zero = true;
+      brk.num_operands = 1;
+      brk.operands[0] = make_temp(1, 0, true, 0);
+      dxbc::Instruction acc;
+      acc.opcode = dxbc::Opcode::ADD;
+      acc.num_operands = 3;
+      acc.operands[0] = make_temp(2, 1);
+      acc.operands[1] = make_temp(2, 0, true, 0);
+      acc.operands[2] = make_imm(0x3F800000u);
+      dxbc::Instruction step;
+      step.opcode = dxbc::Opcode::I_ADD;
+      step.num_operands = 3;
+      step.operands[0] = make_temp(0, 1);
+      step.operands[1] = make_temp(0, 0, true, 0);
+      step.operands[2] = make_imm(1u);
+      dxbc::Instruction elp;
+      elp.opcode = dxbc::Opcode::END_LOOP;
+      dxbc::Instruction init_acc;
+      init_acc.opcode = dxbc::Opcode::MOV;
+      init_acc.num_operands = 2;
+      init_acc.operands[0] = make_temp(2, 1);
+      init_acc.operands[1] = make_imm(0u);
+      dxbc::Instruction lout;
+      lout.opcode = dxbc::Opcode::MOV;
+      lout.num_operands = 2;
+      lout.operands[0] = make_out_m(0, 1);
+      lout.operands[1] = make_temp(2, 0, true, 0);
+      const auto h_for = run_ps({init_acc, init_ni, lp, bc_ge, brk, acc, step, elp, lout});
+      CHECK(h_for.find("for (r0_u.x = asuint(cb0[0].x);") != std::string::npos);
+
+      // 8. SameSingleLaneProd with non-.x mask (.yzw) + swizzled scalar broadcast (.xwww).
+      dxbc::Instruction dp3_w;
+      dp3_w.opcode = dxbc::Opcode::DP3;
+      dp3_w.num_operands = 3;
+      dp3_w.operands[0] = make_temp(0, 8);  // r0.w
+      dp3_w.operands[1] = make_cb(0, 0, 0, 1, 2, 3);
+      dp3_w.operands[2] = make_cb(0, 0, 0, 1, 2, 3);
+      dxbc::Instruction rsq_w;
+      rsq_w.opcode = dxbc::Opcode::RSQ;
+      rsq_w.num_operands = 2;
+      rsq_w.operands[0] = make_temp(0, 8);  // r0.w
+      rsq_w.operands[1] = make_temp(0, 0, true, 3);
+      dxbc::Instruction mul_yzw;
+      mul_yzw.opcode = dxbc::Opcode::MUL;
+      mul_yzw.num_operands = 3;
+      mul_yzw.operands[0] = make_out_m(0, 0xEu);  // .yzw
+      mul_yzw.operands[1] = make_temp_swiz(0, 0, 3, 3, 3);
+      mul_yzw.operands[2] = make_cb(0, 0, 0, 0, 1, 2);
+      const auto h_norm = run_ps({dp3_w, rsq_w, mul_yzw});
+      CHECK(h_norm.find("normalize(cb0[0].xyz)") != std::string::npos);
+    }
   }
 }

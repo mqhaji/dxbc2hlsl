@@ -142,7 +142,7 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
     // or binary mul/div/add when !feeds_precise.
     uint32_t val_prod_idx = 0;
     const bool found_val_prod =
-        is_scalar ? SameSingleLaneProd(ctx, idx, val_op, 1, false, val_prod_idx)
+        is_scalar ? SameSingleLaneProd(ctx, idx, val_op, mask, 1, false, val_prod_idx)
                   : FindSingleProducer(ctx, idx, val_op, mask, 1, false, false,
                                        val_prod_idx);
     if (found_val_prod) {
@@ -264,7 +264,7 @@ bool TryMatchMaskSelectZero(const CollapseCtx& ctx, uint32_t idx,
     const uint8_t val_op = swap == 0 ? 2 : 1;
     uint32_t cmp_idx = 0;
     const bool found_cmp =
-        is_scalar ? SameSingleLaneProd(ctx, idx, cmp_op, 1, false, cmp_idx)
+        is_scalar ? SameSingleLaneProd(ctx, idx, cmp_op, mask, 1, false, cmp_idx)
                   : FindSingleProducer(ctx, idx, cmp_op, mask, 1, false, false,
                                        cmp_idx);
     if (found_cmp) {
@@ -308,7 +308,7 @@ bool TryMatchAnyAllCmp(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
     }
     if (inner_op != 0) {
       uint32_t prod = 0;
-      if (!SameSingleLaneProd(ctx, idx, inner_op, 1, false, prod)) return false;
+      if (!SameSingleLaneProd(ctx, idx, inner_op, mask, 1, false, prod)) return false;
       root_idx = prod;
       consumed[consumed_count++] = root_idx;
     }

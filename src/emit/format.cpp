@@ -586,18 +586,26 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
   }
 
   // Require >=1 Uint32 operand and NO Sint32 (or negative immediate) operand,
-  // except small negative immediate offsets on I_ADD / I_MAD's addend.
+  // except small negative immediate offsets on I_ADD / I_MAD's addend, and
+  // at most one NEG modifier on I_ADD (unsigned mod-2^32 subtraction).
   bool saw_uint = false;
+  uint32_t neg_count = 0;
   const uint32_t ops[3] = {src_a_idx, src_b_idx, src_c_idx};
   const uint32_t op_count = (src_c_idx != 0xFFFFFFFFu) ? 3u : 2u;
   for (uint32_t k = 0; k < op_count; ++k) {
     const uint32_t oi = ops[k];
     if (oi >= inst.num_operands) return false;
     const auto& op = inst.operands[oi];
-    if (op.modifier != dxbc::OperandModifier::NONE) return false;
+    if (op.modifier != dxbc::OperandModifier::NONE) {
+      if (inst.opcode == dxbc::Opcode::I_ADD && op.modifier == dxbc::OperandModifier::NEG && neg_count == 0) {
+        ++neg_count;
+      } else {
+        return false;
+      }
+    }
     uint32_t dummy_neg = 0;
     const bool allow_small_neg =
-        (inst.opcode == dxbc::Opcode::I_ADD || (inst.opcode == dxbc::Opcode::I_MAD && k == 2)) && IsSmallNegIntImm(op, mask, dummy_neg);
+        op.modifier == dxbc::OperandModifier::NONE && (inst.opcode == dxbc::Opcode::I_ADD || (inst.opcode == dxbc::Opcode::I_MAD && k == 2)) && IsSmallNegIntImm(op, mask, dummy_neg);
     if (allow_small_neg) continue;
     for (uint8_t c = 0; c < 4; ++c) {
       if ((mask & (1u << c)) == 0) continue;
@@ -607,6 +615,57 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
     }
   }
   return saw_uint;
+}
+
+bool ShouldUseUnsignedIntCompare(const dxbc::Instruction& inst,
+                                 uint32_t inst_idx, uint32_t src_a_idx,
+                                 uint32_t src_b_idx, uint8_t mask,
+                                 EmitContext& ctx) {
+  if (ctx.mode != Mode::READABLE) return false;
+  if (inst.opcode != dxbc::Opcode::I_EQ && inst.opcode != dxbc::Opcode::I_NE) {
+    return false;
+  }
+  if (src_a_idx >= inst.num_operands || src_b_idx >= inst.num_operands) {
+    return false;
+  }
+  const auto& a = inst.operands[src_a_idx];
+  const auto& b = inst.operands[src_b_idx];
+  if (a.min_precision != dxbc::MinPrecision::DEFAULT || b.min_precision != dxbc::MinPrecision::DEFAULT || a.modifier != dxbc::OperandModifier::NONE || b.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  bool saw_uint = false;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const ValueType na = OperandNaturalIntType(a, inst_idx, src_a_idx, c, ctx);
+    const ValueType nb = OperandNaturalIntType(b, inst_idx, src_b_idx, c, ctx);
+    if (na == ValueType::SINT32 || nb == ValueType::SINT32) return false;
+    if (na == ValueType::UINT32 || nb == ValueType::UINT32) saw_uint = true;
+  }
+  return saw_uint;
+}
+
+bool TryFormatNegatedFloatImmVec(const dxbc::Operand& op, uint8_t mask,
+                                 EmitContext& ctx, std::string& out_pos) {
+  if (ctx.mode != Mode::READABLE || op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+    return false;
+  }
+  uint32_t pos_bits[4] = {};
+  uint8_t count = 0;
+  bool any_nonzero = false;
+  bool all_same = true;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint32_t bits = op.imm32[op.SourceLane(c)];
+    if ((bits & 0x80000000u) == 0u) return false;
+    const uint32_t mag = bits & 0x7FFFFFFFu;
+    if (mag > 0x7F800000u) return false;  // reject NaN
+    if (mag != 0u) any_nonzero = true;
+    if (count > 0 && mag != pos_bits[0]) all_same = false;
+    pos_bits[count++] = mag;
+  }
+  if (count == 0 || !any_nonzero) return false;
+  out_pos = FormatImmediateVec(pos_bits, all_same ? 1u : count, ValueType::FLOAT32, ctx);
+  return true;
 }
 
 namespace {

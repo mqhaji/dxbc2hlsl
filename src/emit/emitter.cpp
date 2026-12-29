@@ -493,7 +493,8 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       }
 
       // Optional safe init fold: immediately preceding live instruction is a
-      // single-lane immediate Mov to the exact same (reg, lane, bank).
+      // single-lane Mov of a simple non-fused source to the exact same
+      // (reg, lane, bank) within the same debug function scope.
       std::string init_expr;
       size_t prev_live = n;
       for (size_t k = lp; k-- > 0;) {
@@ -506,11 +507,19 @@ bool EmitHlsl(const dxbc::DecodedShader& shader,
       if (prev_live < lp) {
         const auto& init_i = phase.insts[prev_live];
         const uint32_t init_idx = static_cast<uint32_t>(prev_live);
-        if (init_i.opcode == dxbc::Opcode::MOV && !init_i.saturate && init_i.num_operands >= 2 && !(init_idx < pt.has_collapse.size() && pt.has_collapse[init_idx]) && init_i.operands[0].type == dxbc::OperandType::TEMP && init_i.operands[0].Reg() == s_dst.Reg() && (init_i.operands[0].write_mask & 0xFu) == wm && init_i.operands[1].type == dxbc::OperandType::IMMEDIATE32 && init_i.operands[1].modifier == dxbc::OperandModifier::NONE && pt.GetDefBank(init_idx, 0, lane) == db) {
-          const uint32_t init_bits =
-              init_i.operands[1].imm32[init_i.operands[1].SourceLane(lane)];
-          init_expr = lhs + " = " + (vt == ValueType::SINT32 ? FormatSint32(init_bits) : FormatUint32(init_bits));
-          ctx.skip_inst[init_idx] = 1;
+        const bool same_debug_fn =
+            !ctx.debug_info || ctx.debug_info->inst_function_ids.size() != n || ctx.debug_info->inst_function_ids[init_idx] == ctx.debug_info->inst_function_ids[lp];
+        if (same_debug_fn && init_i.opcode == dxbc::Opcode::MOV && !init_i.saturate && init_i.precise_mask == 0 && init_i.num_operands >= 2 && !(init_idx < pt.has_collapse.size() && pt.has_collapse[init_idx]) && init_i.operands[0].type == dxbc::OperandType::TEMP && init_i.operands[0].Reg() == s_dst.Reg() && (init_i.operands[0].write_mask & 0xFu) == wm && init_i.operands[1].modifier == dxbc::OperandModifier::NONE && init_i.operands[1].min_precision == dxbc::MinPrecision::DEFAULT && pt.GetDefBank(init_idx, 0, lane) == db) {
+          const auto& src_op = init_i.operands[1];
+          const bool allowed_src =
+              src_op.type == dxbc::OperandType::IMMEDIATE32 || src_op.type == dxbc::OperandType::INPUT || src_op.type == dxbc::OperandType::INPUT_THREAD_ID || src_op.type == dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP || src_op.type == dxbc::OperandType::INPUT_THREAD_ID_IN_GROUP_FLATTENED || src_op.type == dxbc::OperandType::INPUT_THREAD_GROUP_ID || src_op.type == dxbc::OperandType::CONSTANT_BUFFER || (src_op.type == dxbc::OperandType::TEMP && pt.GetFusedDefInst(init_idx, 1, src_op.SourceLane(lane)) < 0);
+          if (allowed_src) {
+            const auto rhs = ReadOperandLane(src_op, lane, vt, init_idx, 1, ctx);
+            if (!rhs.code.empty() && rhs.code.size() <= 40 && rhs.code.find('\n') == std::string::npos) {
+              init_expr = lhs + " = " + rhs.code;
+              ctx.skip_inst[init_idx] = 1;
+            }
+          }
         }
       }
 

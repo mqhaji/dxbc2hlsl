@@ -85,8 +85,8 @@ bool FindSingleProducer(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_id
                         bool allow_broadcast, bool allow_neg_mod,
                         uint32_t& out_prod_idx);
 bool SameSingleLaneProd(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
-                        uint32_t expected_use_count, bool allow_neg_mod,
-                        uint32_t& out_prod_idx);
+                        uint8_t active_mask, uint32_t expected_use_count,
+                        bool allow_neg_mod, uint32_t& out_prod_idx);
 bool FindProducerMatch(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
                        uint8_t read_mask, uint32_t expected_use_count,
                        bool allow_neg_mod, uint32_t& out_prod_idx,

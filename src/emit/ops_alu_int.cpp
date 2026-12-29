@@ -31,6 +31,40 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       const ValueType mad_t = use_u ? ValueType::UINT32 : s_type;
       const auto a = ReadOperand(inst.operands[1], mask, mad_t, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, mad_t, inst_idx, 2, ctx);
+      const std::string ab = StripTopLevelNegParens(WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ctx.mode) + " * " + StripTopLevelNegParens(WrapForPrec(b, ExprPrec::UNARY, ctx.mode), ctx.mode);
+      if (ctx.mode == Mode::READABLE && !inst.saturate && dst.type == dxbc::OperandType::TEMP && inst.operands[3].type == dxbc::OperandType::TEMP && dst.Reg() == inst.operands[3].Reg() && inst.operands[3].modifier == dxbc::OperandModifier::NONE && count > 0) {
+        const auto& pt = ctx.PhaseTypes();
+        StorageBank first_bank = StorageBank::FLOAT32;
+        bool ok = true;
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (inst.operands[3].SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, 3, c) >= 0) {
+            ok = false;
+            break;
+          }
+          const StorageBank db = pt.GetDefBank(inst_idx, 0, c);
+          const StorageBank ub = pt.GetUseBank(inst_idx, 3, c);
+          if (db != ub || BankToValueType(db) != mad_t) {
+            ok = false;
+            break;
+          }
+          if (first) {
+            first_bank = db;
+            first = false;
+          } else if (db != first_bank) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          const std::string lhs = (mask == 0xFu)
+                                      ? TempName(dst.Reg(), first_bank)
+                                      : (TempName(dst.Reg(), first_bank) + "." + MaskSuffix(mask));
+          ctx.Line(lhs + " += " + ab + ";");
+          return true;
+        }
+      }
       const auto c = ReadOperand(inst.operands[3], mask, mad_t, inst_idx, 3, ctx);
       std::string tail;
       if (ctx.mode == Mode::READABLE && use_u && inst.operands[3].type == dxbc::OperandType::IMMEDIATE32 && inst.operands[3].modifier == dxbc::OperandModifier::NONE) {
@@ -53,7 +87,6 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           tail = " + " + WrapParens(c);
         }
       }
-      const std::string ab = StripTopLevelNegParens(WrapForPrec(a, ExprPrec::UNARY, ctx.mode), ctx.mode) + " * " + StripTopLevelNegParens(WrapForPrec(b, ExprPrec::UNARY, ctx.mode), ctx.mode);
       TypedExpr res{ab + tail, mad_t, count, false, false, {}};
       WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);
       return true;
@@ -61,6 +94,39 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     case Op::U_MAD: {
       const auto a = ReadOperand(inst.operands[1], mask, u_type, inst_idx, 1, ctx);
       const auto b = ReadOperand(inst.operands[2], mask, u_type, inst_idx, 2, ctx);
+      if (ctx.mode == Mode::READABLE && !inst.saturate && dst.type == dxbc::OperandType::TEMP && inst.operands[3].type == dxbc::OperandType::TEMP && dst.Reg() == inst.operands[3].Reg() && inst.operands[3].modifier == dxbc::OperandModifier::NONE && count > 0) {
+        const auto& pt = ctx.PhaseTypes();
+        StorageBank first_bank = StorageBank::FLOAT32;
+        bool ok = true;
+        bool first = true;
+        for (uint8_t c = 0; c < 4; ++c) {
+          if ((mask & (1u << c)) == 0) continue;
+          if (inst.operands[3].SourceLane(c) != c || pt.GetFusedDefInst(inst_idx, 3, c) >= 0) {
+            ok = false;
+            break;
+          }
+          const StorageBank db = pt.GetDefBank(inst_idx, 0, c);
+          const StorageBank ub = pt.GetUseBank(inst_idx, 3, c);
+          if (db != ub || BankToValueType(db) != u_type) {
+            ok = false;
+            break;
+          }
+          if (first) {
+            first_bank = db;
+            first = false;
+          } else if (db != first_bank) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          const std::string lhs = (mask == 0xFu)
+                                      ? TempName(dst.Reg(), first_bank)
+                                      : (TempName(dst.Reg(), first_bank) + "." + MaskSuffix(mask));
+          ctx.Line(lhs + " += " + WrapParens(a) + " * " + WrapParens(b) + ";");
+          return true;
+        }
+      }
       const auto c = ReadOperand(inst.operands[3], mask, u_type, inst_idx, 3, ctx);
       TypedExpr res{WrapParens(a) + " * " + WrapParens(b) + " + " + WrapParens(c), u_type, count, false, false, {}};
       WriteOperand(dst, res, inst_idx, 0, false, inst.precise_mask, ctx);

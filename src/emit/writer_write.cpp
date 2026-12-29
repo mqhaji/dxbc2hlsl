@@ -132,6 +132,18 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
                        {},
                        ExprPrec::ADD_SUB});
       }
+      if (t == ValueType::FLOAT32) {
+        std::string pos_vec;
+        if (TryFormatNegatedFloatImmVec(inst.operands[2], emask, ctx, pos_vec)) {
+          return finish({WrapForPrec(lhs, ExprPrec::MUL_DIV, ctx.mode) + " - " + pos_vec,
+                         t,
+                         1,
+                         false,
+                         false,
+                         {},
+                         ExprPrec::ADD_SUB});
+        }
+      }
     }
     std::string l_str = WrapForPrec(lhs, lhs_min, ctx.mode);
     if (is_mul_div && ctx.mode == Mode::READABLE) {
@@ -164,8 +176,25 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
 
   switch (inst.opcode) {
     case Op::ADD: return emit_bin("+", ValueType::FLOAT32);
-    case Op::MUL: return emit_bin("*", ValueType::FLOAT32);
-    case Op::DIV: return emit_bin("/", ValueType::FLOAT32);
+    case Op::MUL:
+      if (ctx.mode == Mode::READABLE && inst.precise_mask == 0) {
+        const uint8_t emask = static_cast<uint8_t>(1u << dst_lane);
+        const uint32_t other =
+            IsUniformImmBits(inst.operands[2], emask, 0x3F800000u)   ? 1u
+            : IsUniformImmBits(inst.operands[1], emask, 0x3F800000u) ? 2u
+                                                                     : 0u;
+        if (other != 0u) {
+          const auto x = ReadOperandLane(inst.operands[other], dst_lane, ValueType::FLOAT32, def_inst_idx, other, ctx);
+          if (x.code.find("asfloat") == std::string::npos) return finish(x);
+        }
+      }
+      return emit_bin("*", ValueType::FLOAT32);
+    case Op::DIV:
+      if (ctx.mode == Mode::READABLE && inst.precise_mask == 0 && IsUniformImmBits(inst.operands[2], static_cast<uint8_t>(1u << dst_lane), 0x3F800000u)) {
+        const auto x = ReadOperandLane(inst.operands[1], dst_lane, ValueType::FLOAT32, def_inst_idx, 1, ctx);
+        if (x.code.find("asfloat") == std::string::npos) return finish(x);
+      }
+      return emit_bin("/", ValueType::FLOAT32);
     case Op::MIN: {
       const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::FLOAT32, def_inst_idx, 1, ctx);
       const auto b = ReadOperandLane(inst.operands[2], dst_lane, ValueType::FLOAT32, def_inst_idx, 2, ctx);
@@ -207,9 +236,17 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
           return finish({"saturate(" + StripTopLevelNegParens(inner, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}});
         }
       }
-      return finish({"min(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", ValueType::FLOAT32, 1, true, false, {}});
+      bool is_atomic = true;
+      const std::string code = FormatMinMaxExpr("min", a, b, ValueType::FLOAT32, ctx.mode, is_atomic);
+      return finish({code, ValueType::FLOAT32, 1, is_atomic, false, {}});
     }
-    case Op::MAX:      return emit_fn2("max", ValueType::FLOAT32);
+    case Op::MAX: {
+      const auto a = ReadOperandLane(inst.operands[1], dst_lane, ValueType::FLOAT32, def_inst_idx, 1, ctx);
+      const auto b = ReadOperandLane(inst.operands[2], dst_lane, ValueType::FLOAT32, def_inst_idx, 2, ctx);
+      bool is_atomic = true;
+      const std::string code = FormatMinMaxExpr("max", a, b, ValueType::FLOAT32, ctx.mode, is_atomic);
+      return finish({code, ValueType::FLOAT32, 1, is_atomic, false, {}});
+    }
     case Op::RCP:      return emit_fn1("rcp", ValueType::FLOAT32, ValueType::FLOAT32);
     case Op::RSQ:      return emit_fn1("rsqrt", ValueType::FLOAT32, ValueType::FLOAT32);
     case Op::SQRT:     return emit_fn1("sqrt", ValueType::FLOAT32, ValueType::FLOAT32);
@@ -396,11 +433,15 @@ TypedExpr FormatFusedComparison(uint32_t def_inst_idx, EmitContext& ctx) {
       : (inst.operands[0].write_mask & 2) ? 1
       : (inst.operands[0].write_mask & 4) ? 2
                                           : 3);
+  const uint8_t cmp_mask = static_cast<uint8_t>(1u << dst_lane);
+  if (ShouldUseUnsignedIntCompare(inst, def_inst_idx, 1, 2, cmp_mask, ctx)) {
+    cmp_type = ValueType::UINT32;
+  }
   const auto lhs =
       ReadOperandLane(inst.operands[1], dst_lane, cmp_type, def_inst_idx, 1, ctx);
   const auto rhs =
       ReadOperandLane(inst.operands[2], dst_lane, cmp_type, def_inst_idx, 2, ctx);
-  return {FormatComparisonPair(inst.operands[1], inst.operands[2], lhs, rhs, op_str, cmp_type, static_cast<uint8_t>(1u << dst_lane), ctx),
+  return {FormatComparisonPair(inst.operands[1], inst.operands[2], lhs, rhs, op_str, cmp_type, cmp_mask, ctx),
           ValueType::BOOL,
           1,
           false,

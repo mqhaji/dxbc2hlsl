@@ -63,6 +63,10 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
             : (def_inst.operands[0].write_mask & 2) ? 1
             : (def_inst.operands[0].write_mask & 4) ? 2
                                                     : 3);
+        const uint8_t cmp_mask = static_cast<uint8_t>(1u << dst_lane);
+        if (ShouldUseUnsignedIntCompare(def_inst, static_cast<uint32_t>(fused), 1, 2, cmp_mask, ctx)) {
+          cmp_type = ValueType::UINT32;
+        }
         const auto lhs =
             ReadOperandLane(def_inst.operands[1], dst_lane, cmp_type,
                             static_cast<uint32_t>(fused), 1, ctx);
@@ -71,7 +75,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
                             static_cast<uint32_t>(fused), 2, ctx);
         return FormatComparisonPair(def_inst.operands[1], def_inst.operands[2],
                                     lhs, rhs, inv_op, cmp_type,
-                                    static_cast<uint8_t>(1u << dst_lane), ctx);
+                                    cmp_mask, ctx);
       }
     }
   }

@@ -220,10 +220,10 @@ bool TryMatchNormalize(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
     const uint8_t rsq_op = swap == 0 ? 1 : 2;
     const uint8_t v_op = swap == 0 ? 2 : 1;
     uint32_t rsq_idx = 0, dp_idx = 0;
-    if (!SameSingleLaneProd(ctx, idx, rsq_op, 1, false, rsq_idx)) continue;
+    if (!SameSingleLaneProd(ctx, idx, rsq_op, mask, 1, false, rsq_idx)) continue;
     const auto& rsq_i = ctx.phase.insts[rsq_idx];
     if (rsq_i.opcode != dxbc::Opcode::RSQ || rsq_i.saturate) continue;
-    if (!SameSingleLaneProd(ctx, rsq_idx, 1, 1, false, dp_idx)) continue;
+    if (!SameSingleLaneProd(ctx, rsq_idx, 1, MaskForOperandWrite(rsq_i.operands[0]), 1, false, dp_idx)) continue;
     const auto& dp_i = ctx.phase.insts[dp_idx];
     const uint8_t dim = DpDim(dp_i.opcode);
     if (dim != cnt || dp_i.saturate) continue;
@@ -285,11 +285,10 @@ bool TryMatchNormalize(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
 // 4. Length / Distance (2-op or 3-op)
 bool TryMatchLengthDistance(const CollapseCtx& ctx, uint32_t idx,
                             uint8_t mask) {
-  (void)mask;
   const auto& inst = ctx.phase.insts[idx];
   if (inst.opcode != dxbc::Opcode::SQRT) return false;
   uint32_t dp_idx = 0;
-  if (!SameSingleLaneProd(ctx, idx, 1, 1, false, dp_idx)) return false;
+  if (!SameSingleLaneProd(ctx, idx, 1, mask, 1, false, dp_idx)) return false;
   const auto& dp_i = ctx.phase.insts[dp_idx];
   const uint8_t dim = DpDim(dp_i.opcode);
   if (dim < 2 || dp_i.saturate) return false;
@@ -351,7 +350,7 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
         const bool t_neg = (inst.operands[t_op].modifier == dxbc::OperandModifier::NEG);
         const bool n_neg = (inst.operands[n_op].modifier == dxbc::OperandModifier::NEG);
         uint32_t add_idx = 0, dp_idx = 0;
-        if (!SameSingleLaneProd(ctx, idx, t_op, 1, t_neg, add_idx)) continue;
+        if (!SameSingleLaneProd(ctx, idx, t_op, mask, 1, t_neg, add_idx)) continue;
         const auto& add_i = ctx.phase.insts[add_idx];
         const uint8_t add_wm = MaskForOperandWrite(add_i.operands[0]);
         const bool is_add_double =
@@ -371,7 +370,7 @@ bool TryMatchMadReflectLerp(const CollapseCtx& ctx, uint32_t idx,
             (add_i.opcode == dxbc::Opcode::ADD)
                 ? 1
                 : ((IsImmScalarBits(add_i.operands[2], add_wm, 0x40000000u) || IsImmScalarBits(add_i.operands[2], add_wm, 0xC0000000u)) ? 1 : 2);
-        if (!SameSingleLaneProd(ctx, add_idx, d_op_in_add,
+        if (!SameSingleLaneProd(ctx, add_idx, d_op_in_add, add_wm,
                                 add_i.opcode == dxbc::Opcode::ADD ? 2 : 1,
                                 is_add_neg, dp_idx)) {
           continue;
@@ -494,9 +493,10 @@ bool TryMatchFaceforward(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
     return false;
   }
   uint32_t ge_idx = 0, dp_idx = 0;
-  if (!SameSingleLaneProd(ctx, idx, 1, 1, false, ge_idx)) return false;
+  if (!SameSingleLaneProd(ctx, idx, 1, mask, 1, false, ge_idx)) return false;
   const auto& ge_i = ctx.phase.insts[ge_idx];
-  if (ge_i.opcode != dxbc::Opcode::GE || !IsImmScalarBits(ge_i.operands[2], MaskForOperandWrite(ge_i.operands[0]), 0u) || !SameSingleLaneProd(ctx, ge_idx, 1, 1, false, dp_idx)) {
+  const uint8_t ge_wm = MaskForOperandWrite(ge_i.operands[0]);
+  if (ge_i.opcode != dxbc::Opcode::GE || !IsImmScalarBits(ge_i.operands[2], ge_wm, 0u) || !SameSingleLaneProd(ctx, ge_idx, 1, ge_wm, 1, false, dp_idx)) {
     return false;
   }
   const auto& dp_i = ctx.phase.insts[dp_idx];

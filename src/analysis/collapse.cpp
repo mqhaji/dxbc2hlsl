@@ -244,16 +244,25 @@ bool FindSingleProducer(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_id
 }
 
 bool SameSingleLaneProd(const CollapseCtx& ctx, uint32_t inst_idx, uint8_t op_idx,
-                        uint32_t expected_use_count, bool allow_neg_mod,
-                        uint32_t& out_prod_idx) {
+                        uint8_t active_mask, uint32_t expected_use_count,
+                        bool allow_neg_mod, uint32_t& out_prod_idx) {
   const auto& op = ctx.phase.insts[inst_idx].operands[op_idx];
   if (op.type != dxbc::OperandType::TEMP) return false;
   if (!allow_neg_mod && op.modifier != dxbc::OperandModifier::NONE) return false;
   if (allow_neg_mod && op.modifier != dxbc::OperandModifier::NEG) return false;
-  const uint8_t sl = op.SourceLane(0);
-  for (uint8_t c = 1; c < 4; ++c) {
-    if (op.sel_mode == dxbc::OperandSelectionMode::SWIZZLE && op.SourceLane(c) != sl) {
-      return false;
+  uint8_t first_lane = 0;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((active_mask & (1u << c)) != 0) {
+      first_lane = c;
+      break;
+    }
+  }
+  const uint8_t sl = op.SourceLane(first_lane);
+  if (op.sel_mode == dxbc::OperandSelectionMode::SWIZZLE) {
+    for (uint8_t c = 0; c < 4; ++c) {
+      if ((active_mask & (1u << c)) != 0 && op.SourceLane(c) != sl) {
+        return false;
+      }
     }
   }
   uint32_t prod = INVALID_ID;

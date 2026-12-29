@@ -135,6 +135,15 @@ bool ShouldUseUnsignedIntArith(const dxbc::Instruction& inst, uint32_t inst_idx,
                                EmitContext& ctx,
                                uint32_t src_c_idx = 0xFFFFFFFFu,
                                bool allow_uint_dst_override = false);
+bool ShouldUseUnsignedIntCompare(const dxbc::Instruction& inst,
+                                 uint32_t inst_idx, uint32_t src_a_idx,
+                                 uint32_t src_b_idx, uint8_t mask,
+                                 EmitContext& ctx);
+bool TryFormatNegatedFloatImmVec(const dxbc::Operand& op, uint8_t mask,
+                                 EmitContext& ctx, std::string& out_pos);
+std::string FormatMinMaxExpr(const char* fn, const TypedExpr& a,
+                             const TypedExpr& b, ValueType type, Mode mode,
+                             bool& out_is_atomic);
 
 std::string FormatComparisonPair(const dxbc::Operand& op_a,
                                  const dxbc::Operand& op_b,

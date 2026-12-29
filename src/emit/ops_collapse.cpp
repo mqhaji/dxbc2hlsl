@@ -26,6 +26,9 @@ TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
       const auto& r1 = cop.args[1];
       const auto& l1_op = phase.insts[l1.inst_idx].operands[l1.op_idx];
       const auto& r1_op = phase.insts[r1.inst_idx].operands[r1.op_idx];
+      if (l1.inst_idx == r1.inst_idx && ShouldUseUnsignedIntCompare(phase.insts[l1.inst_idx], l1.inst_idx, l1.op_idx, r1.op_idx, l1.read_mask, ctx)) {
+        cmp_type = ValueType::UINT32;
+      }
       const auto lhs1 = ReadOperand(l1_op, l1.read_mask, cmp_type, l1.inst_idx,
                                     l1.op_idx, ctx, false);
       const auto rhs1 = ReadOperand(r1_op, r1.read_mask, cmp_type, r1.inst_idx,
@@ -48,6 +51,9 @@ TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
       const auto& r2 = cop.args[3];
       const auto& l2_op = phase.insts[l2.inst_idx].operands[l2.op_idx];
       const auto& r2_op = phase.insts[r2.inst_idx].operands[r2.op_idx];
+      if (l2.inst_idx == r2.inst_idx && ShouldUseUnsignedIntCompare(phase.insts[l2.inst_idx], l2.inst_idx, l2.op_idx, r2.op_idx, l2.read_mask, ctx)) {
+        cmp2_type = ValueType::UINT32;
+      }
       const auto lhs2 = ReadOperand(l2_op, l2.read_mask, cmp2_type, l2.inst_idx,
                                     l2.op_idx, ctx, false);
       const auto rhs2 = ReadOperand(r2_op, r2.read_mask, cmp2_type, r2.inst_idx,
@@ -69,6 +75,9 @@ TypedExpr FormatCollapsedBoolOp(uint32_t inst_idx, EmitContext& ctx) {
   const auto& r_ref = cop.args[1];
   const auto& l_op = phase.insts[l_ref.inst_idx].operands[l_ref.op_idx];
   const auto& r_op = phase.insts[r_ref.inst_idx].operands[r_ref.op_idx];
+  if (l_ref.inst_idx == r_ref.inst_idx && ShouldUseUnsignedIntCompare(phase.insts[l_ref.inst_idx], l_ref.inst_idx, l_ref.op_idx, r_ref.op_idx, l_ref.read_mask, ctx)) {
+    cmp_type = ValueType::UINT32;
+  }
   const auto lhs = ReadOperand(l_op, l_ref.read_mask, cmp_type, l_ref.inst_idx,
                                l_ref.op_idx, ctx, false);
   const auto rhs = ReadOperand(r_op, r_ref.read_mask, cmp_type, r_ref.inst_idx,
