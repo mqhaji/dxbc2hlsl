@@ -175,7 +175,19 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
   };
 
   switch (inst.opcode) {
-    case Op::ADD: return emit_bin("+", ValueType::FLOAT32);
+    case Op::ADD:
+      if (ctx.mode == Mode::READABLE && inst.precise_mask == 0) {
+        const uint8_t emask = static_cast<uint8_t>(1u << dst_lane);
+        const uint32_t other =
+            IsUniformImmBits(inst.operands[2], emask, 0x80000000u)   ? 1u
+            : IsUniformImmBits(inst.operands[1], emask, 0x80000000u) ? 2u
+                                                                     : 0u;
+        if (other != 0u) {
+          const auto x = ReadOperandLane(inst.operands[other], dst_lane, ValueType::FLOAT32, def_inst_idx, other, ctx);
+          if (x.code.find("asfloat") == std::string::npos) return finish(x);
+        }
+      }
+      return emit_bin("+", ValueType::FLOAT32);
     case Op::MUL:
       if (ctx.mode == Mode::READABLE && inst.precise_mask == 0) {
         const uint8_t emask = static_cast<uint8_t>(1u << dst_lane);
@@ -498,7 +510,16 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
       }
       if (same_bank) {
         const ValueType target_type = BankToValueType(first_bank);
-        const bool safe_bits = (target_type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
+        bool all_alu_only = (ctx.mode == Mode::READABLE);
+        if (all_alu_only) {
+          for (uint8_t c = 0; c < 4; ++c) {
+            if ((mask & (1u << c)) != 0 && !pt.IsDefFloatAluOnly(inst_idx, dst_slot, c)) {
+              all_alu_only = false;
+              break;
+            }
+          }
+        }
+        const bool safe_bits = !all_alu_only && (target_type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
         const auto val = Coerce(rhs, target_type, ctx, safe_bits);
         const std::string lhs = (ctx.mode == Mode::READABLE && mask == 0xFu)
                                     ? TempName(dst.Reg(), first_bank)
@@ -534,7 +555,7 @@ void WriteOperand(const dxbc::Operand& dst, const TypedExpr& rhs_in,
         lane.lanes = 1;
         lane.is_atomic = true;
         lane.code = count == 1 ? tmp_name : (tmp_name + "." + LaneChar(sub));
-        const bool safe_bits = (target_type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
+        const bool safe_bits = !(ctx.mode == Mode::READABLE && pt.IsDefFloatAluOnly(inst_idx, dst_slot, c)) && (target_type == ValueType::FLOAT32 && (rhs.type == ValueType::UINT32 || rhs.type == ValueType::SINT32));
         ctx.Line(TempLaneExpr(dst.Reg(), b, c) + " = " + StripOuterBalancedParens(StripTopLevelNegParens(Coerce(lane, target_type, ctx, safe_bits).code, ctx.mode), ctx.mode) + ";");
         ++sub;
       }

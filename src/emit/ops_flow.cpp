@@ -3,6 +3,8 @@
 
 #include "emit/writer.h"
 
+#include "analysis/collapse.h"
+
 namespace dxbc2hlsl::emit {
 
 namespace {
@@ -12,7 +14,109 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
   const bool test_non_zero = invert ? !inst.test_non_zero : inst.test_non_zero;
   if (ctx.mode == Mode::READABLE && !test_non_zero && inst.operands[0].type == dxbc::OperandType::TEMP) {
     const uint8_t sl = inst.operands[0].SourceLane(0);
-    const int32_t fused = ctx.PhaseTypes().GetFusedDefInst(inst_idx, 0, sl);
+    const auto& pt = ctx.PhaseTypes();
+    const int32_t fused = pt.GetFusedDefInst(inst_idx, 0, sl);
+    if (fused >= 0 && static_cast<size_t>(fused) < pt.has_collapse.size() && pt.has_collapse[fused]) {
+      const auto cit = pt.collapsed_ops.find(static_cast<uint32_t>(fused));
+      if (cit != pt.collapsed_ops.end() && !cit->second.select_one_float && (cit->second.kind == analysis::CollapseKind::BOOL_AND || cit->second.kind == analysis::CollapseKind::BOOL_OR)) {
+        const auto& cop = cit->second;
+        const auto& phase = ctx.shader.phases[ctx.phase_idx];
+        auto invert_op = [](dxbc::Opcode op, const char*& out_op, ValueType& out_type) {
+          switch (op) {
+            case dxbc::Opcode::EQ:
+              out_op = "!=";
+              out_type = ValueType::FLOAT32;
+              return true;
+            case dxbc::Opcode::NE:
+              out_op = "==";
+              out_type = ValueType::FLOAT32;
+              return true;
+            case dxbc::Opcode::I_EQ:
+              out_op = "!=";
+              out_type = ValueType::SINT32;
+              return true;
+            case dxbc::Opcode::I_NE:
+              out_op = "==";
+              out_type = ValueType::SINT32;
+              return true;
+            case dxbc::Opcode::I_LT:
+              out_op = ">=";
+              out_type = ValueType::SINT32;
+              return true;
+            case dxbc::Opcode::I_GE:
+              out_op = "<";
+              out_type = ValueType::SINT32;
+              return true;
+            case dxbc::Opcode::U_LT:
+              out_op = ">=";
+              out_type = ValueType::UINT32;
+              return true;
+            case dxbc::Opcode::U_GE:
+              out_op = "<";
+              out_type = ValueType::UINT32;
+              return true;
+            default: return false;
+          }
+        };
+        auto invert_arm = [&](uint16_t cmp_opc, uint8_t a_idx, uint8_t b_idx, std::string& out) -> bool {
+          if (cmp_opc != 0) {
+            const char* inv_op = nullptr;
+            ValueType cmp_type = ValueType::SINT32;
+            if (!invert_op(static_cast<dxbc::Opcode>(cmp_opc), inv_op, cmp_type)) return false;
+            const auto& l_ref = cop.args[a_idx];
+            const auto& r_ref = cop.args[b_idx];
+            const auto& l_op = phase.insts[l_ref.inst_idx].operands[l_ref.op_idx];
+            const auto& r_op = phase.insts[r_ref.inst_idx].operands[r_ref.op_idx];
+            const auto mp = l_op.min_precision != dxbc::MinPrecision::DEFAULT ? l_op.min_precision : r_op.min_precision;
+            cmp_type = MinPrecToValueType(mp, cmp_type);
+            if (l_ref.inst_idx == r_ref.inst_idx && ShouldUseUnsignedIntCompare(phase.insts[l_ref.inst_idx], l_ref.inst_idx, l_ref.op_idx, r_ref.op_idx, l_ref.read_mask, ctx)) {
+              cmp_type = ValueType::UINT32;
+            }
+            const auto lhs = ReadOperand(l_op, l_ref.read_mask, cmp_type, l_ref.inst_idx, l_ref.op_idx, ctx, false);
+            const auto rhs = ReadOperand(r_op, r_ref.read_mask, cmp_type, r_ref.inst_idx, r_ref.op_idx, ctx, false);
+            out = FormatComparisonPair(l_op, r_op, lhs, rhs, inv_op, cmp_type, l_ref.read_mask, ctx);
+            return true;
+          }
+          const auto& ref = cop.args[a_idx];
+          const auto be = ReadOperand(phase.insts[ref.inst_idx].operands[ref.op_idx],
+                                      ref.read_mask, ValueType::BOOL, ref.inst_idx, ref.op_idx, ctx, false);
+          const std::string inner = StripOuterBalancedParens(be.code, ctx.mode);
+          const bool simple = (inner.find("&&") == std::string::npos && inner.find("||") == std::string::npos && inner.find('?') == std::string::npos);
+          if (simple) {
+            const size_t ne_u = inner.rfind(" != 0u");
+            if (ne_u != std::string::npos && ne_u + 6 == inner.size()) {
+              out = inner.substr(0, ne_u) + " == 0u";
+              return true;
+            }
+            const size_t eq_u = inner.rfind(" == 0u");
+            if (eq_u != std::string::npos && eq_u + 6 == inner.size()) {
+              out = inner.substr(0, eq_u) + " != 0u";
+              return true;
+            }
+            const size_t ne_i = inner.rfind(" != 0");
+            if (ne_i != std::string::npos && ne_i + 5 == inner.size()) {
+              out = inner.substr(0, ne_i) + " == 0";
+              return true;
+            }
+            const size_t eq_i = inner.rfind(" == 0");
+            if (eq_i != std::string::npos && eq_i + 5 == inner.size()) {
+              out = inner.substr(0, eq_i) + " != 0";
+              return true;
+            }
+          }
+          if (be.is_atomic) {
+            out = "!" + inner;
+            return true;
+          }
+          return false;
+        };
+        std::string inv1, inv2;
+        if (invert_arm(cop.cmp_opcode, 0, 1, inv1) && invert_arm(cop.cmp_opcode2, 2, 3, inv2)) {
+          const char* logic = (cop.kind == analysis::CollapseKind::BOOL_AND) ? " || " : " && ";
+          return inv1 + logic + inv2;
+        }
+      }
+    }
     if (fused >= 0) {
       const auto& def_inst = ctx.shader.phases[ctx.phase_idx].insts[fused];
       // Invert integer comparisons and float equality (never float </<=/>/>= due to NaN!).

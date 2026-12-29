@@ -220,6 +220,9 @@ bool EmitCollapsedInst(uint32_t inst_idx, EmitContext& ctx) {
         const auto& r_ref = cop.args[1];
         const auto& l_op = phase.insts[l_ref.inst_idx].operands[l_ref.op_idx];
         const auto& r_op = phase.insts[r_ref.inst_idx].operands[r_ref.op_idx];
+        if (l_ref.inst_idx == r_ref.inst_idx && ShouldUseUnsignedIntCompare(phase.insts[l_ref.inst_idx], l_ref.inst_idx, l_ref.op_idx, r_ref.op_idx, l_ref.read_mask, ctx)) {
+          cmp_type = ValueType::UINT32;
+        }
         const auto lhs = ReadOperand(l_op, l_ref.read_mask, cmp_type, l_ref.inst_idx,
                                      l_ref.op_idx, ctx, l_ref.is_scalar);
         const auto rhs = ReadOperand(r_op, r_ref.read_mask, cmp_type, r_ref.inst_idx,

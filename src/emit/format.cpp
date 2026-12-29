@@ -20,7 +20,7 @@ std::string HexU32(uint32_t v) {
 }
 
 bool IsUniformImmBits(const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
-  if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+  if (mask == 0 || op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
     return false;
   }
   for (uint8_t c = 0; c < 4; ++c) {

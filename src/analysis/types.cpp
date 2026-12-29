@@ -97,6 +97,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   info.fused_def_skip.assign(n, 0);
   info.inst_has_fused_use.assign(n, 0);
   info.mad_needs_precise.assign(n, 0);
+  info.def_float_alu_only.assign(static_cast<size_t>(n) * 8u, 0);
 
   if (n == 0 || temp_count == 0) return info;
 
@@ -119,6 +120,51 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   const uint32_t num_blocks = static_cast<uint32_t>(cfg.blocks.size());
   const uint32_t num_lanes = temp_count * 4u;
 
+  // In READABLE mode (without subroutines), skip exact self-no-op instructions
+  // before def/use collection so they cannot poison BOOL webs or block fusion
+  // / compound assignments (e.g. FXC 9.29 `and r0.z, r0.z, 0xffffffff`).
+  if (mode == Mode::READABLE && !info.has_subroutines) {
+    auto is_uniform_imm = [](const dxbc::Operand& op, uint8_t mask, uint32_t bits) {
+      if (op.type != dxbc::OperandType::IMMEDIATE32 || op.modifier != dxbc::OperandModifier::NONE) {
+        return false;
+      }
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) != 0 && op.imm32[op.SourceLane(c)] != bits) {
+          return false;
+        }
+      }
+      return true;
+    };
+    auto is_self_identity = [](const dxbc::Operand& dst, const dxbc::Operand& src, uint8_t mask) {
+      if (src.type != dxbc::OperandType::TEMP || src.Reg() != dst.Reg() || src.modifier != dxbc::OperandModifier::NONE || src.min_precision != dxbc::MinPrecision::DEFAULT) {
+        return false;
+      }
+      for (uint8_t c = 0; c < 4; ++c) {
+        if ((mask & (1u << c)) != 0 && src.SourceLane(c) != c) return false;
+      }
+      return true;
+    };
+    for (uint32_t i = 0; i < n; ++i) {
+      const auto& inst = phase.insts[i];
+      if (inst.saturate || inst.precise_mask != 0 || inst.num_operands < 2) continue;
+      const auto& dst = inst.operands[0];
+      if (dst.type != dxbc::OperandType::TEMP || dst.min_precision != dxbc::MinPrecision::DEFAULT) {
+        continue;
+      }
+      const uint8_t mask = MaskForOperandWrite(dst);
+      if (mask == 0) continue;
+      bool is_noop = false;
+      if (inst.opcode == dxbc::Opcode::MOV) {
+        is_noop = is_self_identity(dst, inst.operands[1], mask);
+      } else if (inst.opcode == dxbc::Opcode::AND && inst.num_operands >= 3) {
+        is_noop = (is_uniform_imm(inst.operands[2], mask, 0xFFFFFFFFu) && is_self_identity(dst, inst.operands[1], mask)) || (is_uniform_imm(inst.operands[1], mask, 0xFFFFFFFFu) && is_self_identity(dst, inst.operands[2], mask));
+      } else if ((inst.opcode == dxbc::Opcode::OR || inst.opcode == dxbc::Opcode::XOR) && inst.num_operands >= 3) {
+        is_noop = (is_uniform_imm(inst.operands[2], mask, 0u) && is_self_identity(dst, inst.operands[1], mask)) || (is_uniform_imm(inst.operands[1], mask, 0u) && is_self_identity(dst, inst.operands[2], mask));
+      }
+      if (is_noop) info.fused_def_skip[i] = 1;
+    }
+  }
+
   constexpr uint32_t k_invalid_id = std::numeric_limits<uint32_t>::max();
   std::vector<TypeDefRec> defs;
   defs.reserve(static_cast<size_t>(n) * 2u);
@@ -127,6 +173,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
 
   // Step 1: Collect all temp defs in ascending instIdx order.
   for (uint32_t i = 0; i < n; ++i) {
+    if (info.fused_def_skip[i]) continue;
     const auto& inst = phase.insts[i];
     const uint32_t num_dst = NumDestOperands(inst);
     const auto hints = ClassifyOpcode(inst.opcode);
@@ -240,12 +287,14 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           }
         } else if (inst.opcode == dxbc::Opcode::LD_STRUCTURED || inst.opcode == dxbc::Opcode::LD_STRUCTURED_S) {
           bool is_int_elem = true;
-          if (inst.num_operands >= 4 && inst.operands[3].type == dxbc::OperandType::RESOURCE) {
-            if (const auto* srv = layout.FindSrv(inst.operands[3].Reg())) {
+          const uint32_t off_oi = (inst.opcode == dxbc::Opcode::LD_STRUCTURED_S) ? 3u : 2u;
+          const uint32_t res_oi = off_oi + 1u;
+          if (inst.num_operands > res_oi && inst.operands[res_oi].type == dxbc::OperandType::RESOURCE) {
+            if (const auto* srv = layout.FindSrv(inst.operands[res_oi].Reg())) {
               if (srv->rdef_struct && !srv->rdef_struct->vars.empty()) {
                 CBufferMemberRef ref;
-                const uint32_t off = inst.operands[2].type == dxbc::OperandType::IMMEDIATE32
-                                         ? inst.operands[2].imm32[0] + c * 4u
+                const uint32_t off = inst.operands[off_oi].type == dxbc::OperandType::IMMEDIATE32
+                                         ? inst.operands[off_oi].imm32[0] + inst.operands[res_oi].SourceLane(c) * 4u
                                          : 0u;
                 if (ResolveCBufferMemberAtByteOffset(*srv->rdef_struct, off, ref)) {
                   is_int_elem = (ref.base_type == ValueType::UINT32 || ref.base_type == ValueType::SINT32);
@@ -255,7 +304,11 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
           }
           dr.flags = is_int_elem ? FLAG_U : FLAG_F;
           dr.has_raw_bits = is_int_elem;
-        } else if (inst.opcode == dxbc::Opcode::LD_RAW || inst.opcode == dxbc::Opcode::LD_RAW_S || inst.opcode == dxbc::Opcode::F32TO_F16 || inst.opcode == dxbc::Opcode::D_ADD || inst.opcode == dxbc::Opcode::D_MUL || inst.opcode == dxbc::Opcode::D_MIN || inst.opcode == dxbc::Opcode::D_MAX || inst.opcode == dxbc::Opcode::D_DIV || inst.opcode == dxbc::Opcode::D_RCP || inst.opcode == dxbc::Opcode::D_FMA || inst.opcode == dxbc::Opcode::D_MOV || inst.opcode == dxbc::Opcode::D_MOV_C || inst.opcode == dxbc::Opcode::FTO_D || inst.opcode == dxbc::Opcode::ITO_D || inst.opcode == dxbc::Opcode::UTO_D || hints.def_flags == FLAG_U || hints.def_flags == FLAG_S) {
+          if (d == 0) dr.is_raw_load = true;
+        } else if (inst.opcode == dxbc::Opcode::LD_RAW || inst.opcode == dxbc::Opcode::LD_RAW_S) {
+          dr.has_raw_bits = true;
+          if (d == 0) dr.is_raw_load = true;
+        } else if (inst.opcode == dxbc::Opcode::F32TO_F16 || inst.opcode == dxbc::Opcode::D_ADD || inst.opcode == dxbc::Opcode::D_MUL || inst.opcode == dxbc::Opcode::D_MIN || inst.opcode == dxbc::Opcode::D_MAX || inst.opcode == dxbc::Opcode::D_DIV || inst.opcode == dxbc::Opcode::D_RCP || inst.opcode == dxbc::Opcode::D_FMA || inst.opcode == dxbc::Opcode::D_MOV || inst.opcode == dxbc::Opcode::D_MOV_C || inst.opcode == dxbc::Opcode::FTO_D || inst.opcode == dxbc::Opcode::ITO_D || inst.opcode == dxbc::Opcode::UTO_D || hints.def_flags == FLAG_U || hints.def_flags == FLAG_S) {
           dr.has_raw_bits = true;
         }
 
@@ -281,6 +334,7 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   for (uint32_t b = 0; b < num_blocks; ++b) {
     const auto& blk = cfg.blocks[b];
     for (uint32_t i = blk.start; i < blk.end; ++i) {
+      if (info.fused_def_skip[i]) continue;
       const auto& inst = phase.insts[i];
       const uint32_t num_dst = NumDestOperands(inst);
       const uint8_t dst_mask = [&]() -> uint8_t {
@@ -439,6 +493,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     bool has_raw_bits = false;
     bool any_non_bool_use = false;
     bool all_defs_cmp = true;
+    bool all_defs_float_or_raw_load = true;
+    bool any_raw_load_def = false;
+    bool any_copy_or_non_float_alu_use = false;
     bool has_any_def = false;
     bool has_any_use = false;
     bool is_precise = false;
@@ -451,6 +508,11 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     w.has_raw_bits |= defs[d].has_raw_bits;
     w.is_precise |= defs[d].is_precise;
     if (!defs[d].is_cmp) w.all_defs_cmp = false;
+    if (defs[d].is_raw_load) {
+      w.any_raw_load_def = true;
+    } else if (defs[d].has_raw_bits || defs[d].is_cmp || defs[d].flags != FLAG_F) {
+      w.all_defs_float_or_raw_load = false;
+    }
   }
   for (const auto& u : uses) {
     if (u.reaching_defs.empty()) continue;
@@ -459,6 +521,11 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
     w.use_flags |= u.flags;
     if (!u.bool_only_use) w.any_non_bool_use = true;
     if (u.wants_raw_bits) w.has_raw_bits = true;
+    const auto uop = phase.insts[u.inst_idx].opcode;
+    const auto uh = ClassifyOpcode(uop);
+    if (u.is_rel_index || u.wants_raw_bits || u.flags != FLAG_F || uh.is_copy || uop == dxbc::Opcode::MOV || uop == dxbc::Opcode::MOV_C || uop == dxbc::Opcode::SWAP_C) {
+      w.any_copy_or_non_float_alu_use = true;
+    }
   }
 
   bool prop_changed = true;
@@ -495,15 +562,23 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   }
 
   std::vector<StorageBank> web_bank(defs.size(), StorageBank::FLOAT32);
+  std::vector<uint8_t> web_raw_load_float_alu(defs.size(), 0);
   for (uint32_t d = 0; d < defs.size(); ++d) {
     if (uf.Find(d) != d) continue;
     const auto& w = webs[d];
     const uint8_t all_flags = w.def_flags | w.use_flags;
+    const bool is_float_alu_raw_load =
+        mode == Mode::READABLE && w.has_any_def && w.has_any_use && w.any_raw_load_def && w.all_defs_float_or_raw_load && !w.any_copy_or_non_float_alu_use && w.use_flags == FLAG_F;
+    if (is_float_alu_raw_load) {
+      web_raw_load_float_alu[d] = 1;
+    }
 
     if (w.all_defs_cmp && w.has_any_def && w.has_any_use && !w.any_non_bool_use && !w.has_raw_bits) {
       web_bank[d] = StorageBank::BOOL;
     } else if (w.all_defs_cmp && w.has_any_def && w.any_non_bool_use) {
       web_bank[d] = StorageBank::UINT32;
+    } else if (is_float_alu_raw_load) {
+      web_bank[d] = StorageBank::FLOAT32;
     } else if (!w.has_raw_bits && w.def_flags == FLAG_MF && (w.use_flags == 0 || w.use_flags == FLAG_MF)) {
       web_bank[d] = StorageBank::MIN16_FLOAT;
     } else if (!w.has_raw_bits && w.def_flags == FLAG_MI && (w.use_flags == 0 || w.use_flags == FLAG_MI)) {
@@ -524,8 +599,13 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
   }
 
   for (uint32_t d = 0; d < defs.size(); ++d) {
-    const StorageBank bank = web_bank[uf.Find(d)];
-    info.def_bank[DefSlotIdx(defs[d].inst_idx, defs[d].dst_slot, defs[d].lane)] = bank;
+    const uint32_t root = uf.Find(d);
+    const StorageBank bank = web_bank[root];
+    const size_t slot = DefSlotIdx(defs[d].inst_idx, defs[d].dst_slot, defs[d].lane);
+    info.def_bank[slot] = bank;
+    if (defs[d].is_raw_load && web_raw_load_float_alu[root]) {
+      info.def_float_alu_only[slot] = 1;
+    }
     if (defs[d].reg < temp_count && defs[d].is_precise) {
       info.temp_bank_precise[defs[d].reg] |= static_cast<uint8_t>(1u << static_cast<uint8_t>(bank));
     }
@@ -624,7 +704,9 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         const auto cit = info.collapsed_ops.find(defs[d].inst_idx);
         const bool is_bool_collapse =
             cit != info.collapsed_ops.end() && !cit->second.select_one_float && (cit->second.kind == CollapseKind::ANY_CMP || cit->second.kind == CollapseKind::ALL_CMP || cit->second.kind == CollapseKind::BOOL_AND || cit->second.kind == CollapseKind::BOOL_OR);
-        if (!is_bool_collapse) {
+        const bool is_promotable_cmp =
+            defs[d].is_cmp && phase.insts[defs[d].inst_idx].opcode != dxbc::Opcode::CHECK_ACCESS_FULLY_MAPPED;
+        if (!is_bool_collapse && !is_promotable_cmp) {
           any_all_collapse[root] = 0;
         }
       }
@@ -635,7 +717,24 @@ PhaseTypeInfo AnalyzePhase(const dxbc::DecodedShader& shader,
         }
         const uint32_t root = uf.Find(u.reaching_defs[0]);
         if (!any_has_def[root]) continue;
-        if (u.is_rel_index || !u.bool_only_use) {
+        bool is_collapsed_bool_cond = false;
+        if (!u.is_rel_index) {
+          const auto cit = info.collapsed_ops.find(u.inst_idx);
+          if (cit != info.collapsed_ops.end()) {
+            const auto& cop = cit->second;
+            if ((cop.kind == CollapseKind::BOOL_AND || cop.kind == CollapseKind::BOOL_OR)) {
+              if (cop.cmp_opcode == 0 && cop.args[0].inst_idx == u.inst_idx && cop.args[0].op_idx == u.op_idx) {
+                is_collapsed_bool_cond = true;
+              }
+              if (cop.cmp_opcode2 == 0 && cop.args[2].inst_idx == u.inst_idx && cop.args[2].op_idx == u.op_idx) {
+                is_collapsed_bool_cond = true;
+              }
+            } else if (cop.kind == CollapseKind::SELECT_ZERO && cop.cmp_opcode == 0 && cop.args[0].inst_idx == u.inst_idx && cop.args[0].op_idx == u.op_idx) {
+              is_collapsed_bool_cond = true;
+            }
+          }
+        }
+        if (u.is_rel_index || (!u.bool_only_use && !is_collapsed_bool_cond)) {
           any_all_bool_use[root] = 0;
         }
       }
@@ -826,6 +925,12 @@ StorageBank PhaseTypeInfo::GetRelUseBank(uint32_t inst_idx, uint32_t op_idx,
 
 bool PhaseTypeInfo::IsDefSkipped(uint32_t inst_idx) const {
   return inst_idx < fused_def_skip.size() && fused_def_skip[inst_idx] != 0;
+}
+
+bool PhaseTypeInfo::IsDefFloatAluOnly(uint32_t inst_idx, uint32_t dst_slot,
+                                      uint8_t lane) const {
+  const size_t idx = DefSlotIdx(inst_idx, dst_slot, lane);
+  return idx < def_float_alu_only.size() && def_float_alu_only[idx] != 0;
 }
 
 bool PhaseTypeInfo::MadNeedsPrecise(uint32_t inst_idx) const {

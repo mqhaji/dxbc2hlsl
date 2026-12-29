@@ -667,6 +667,22 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
     }
 
     case Op::ADD:
+      if (ctx.mode == Mode::READABLE && f_type == ValueType::FLOAT32 && inst.precise_mask == 0) {
+        const uint32_t other =
+            IsUniformImmBits(inst.operands[2], mask, 0x80000000u)   ? 1u
+            : IsUniformImmBits(inst.operands[1], mask, 0x80000000u) ? 2u
+                                                                    : 0u;
+        if (other != 0u) {
+          const auto x = ReadOperand(inst.operands[other], mask, f_type, inst_idx, other, ctx);
+          if (x.code.find("asfloat") == std::string::npos) {
+            if (!inst.saturate && IsNoOpSelfCopy(inst, inst_idx, other, ctx.PhaseTypes())) {
+              return true;
+            }
+            WriteOperand(dst, x, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+            return true;
+          }
+        }
+      }
       if (!TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", f_type, ctx, false, true)) {
         WriteOperand(dst, {EmitAluBinaryOp(inst, inst_idx, "+", f_type, ctx), f_type, count, false, false, {}}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
       }
@@ -708,6 +724,35 @@ bool EmitAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       }
       return true;
     case Op::MAD: {
+      if (ctx.mode == Mode::READABLE && f_type == ValueType::FLOAT32 && inst.precise_mask == 0 && !ctx.PhaseTypes().MadNeedsPrecise(inst_idx)) {
+        const uint32_t other_mul =
+            IsUniformImmBits(inst.operands[2], mask, 0x3F800000u)   ? 1u
+            : IsUniformImmBits(inst.operands[1], mask, 0x3F800000u) ? 2u
+                                                                    : 0u;
+        if (other_mul != 0u) {
+          const auto check_a = ReadOperand(inst.operands[other_mul], mask, f_type, inst_idx, other_mul, ctx);
+          if (check_a.code.find("asfloat") == std::string::npos) {
+            if (TryEmitAluCompoundBinary(inst, inst_idx, "+=", "+", f_type, ctx, false, true, 0, other_mul, 3)) {
+              return true;
+            }
+            const uint8_t fl = FirstMaskLane(mask);
+            uint8_t dl = 0;
+            const bool a_sp = count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, other_mul, mask, ctx, dl);
+            const bool c_sp = count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 3, mask, ctx, dl);
+            const auto a_e = (a_sp && !c_sp) ? ReadOperandLane(inst.operands[other_mul], fl, f_type, inst_idx, other_mul, ctx) : check_a;
+            const auto c_e = (c_sp && !a_sp) ? ReadOperandLane(inst.operands[3], fl, f_type, inst_idx, 3, ctx) : ReadOperand(inst.operands[3], mask, f_type, inst_idx, 3, ctx);
+            const bool c_neg = (c_e.code.size() > 1 && c_e.code[0] == '-') || (c_e.code.size() > 2 && c_e.code[0] == '(' && c_e.code[1] == '-');
+            std::string add_code;
+            if (c_e.is_immediate && c_e.code.size() > 1 && c_e.code[0] == '-' && c_e.code[1] != '(' && c_e.code != "-0.0" && c_e.code.find(',') == std::string::npos) {
+              add_code = WrapForPrec(a_e, ExprPrec::MUL_DIV, ctx.mode) + " - " + c_e.code.substr(1);
+            } else {
+              add_code = WrapForPrec(a_e, ExprPrec::MUL_DIV, ctx.mode) + " + " + (c_neg ? WrapParens(c_e) : WrapForPrec(c_e, ExprPrec::MUL_DIV, ctx.mode));
+            }
+            WriteOperand(dst, {add_code, f_type, count, false, false, {}, ExprPrec::ADD_SUB}, inst_idx, 0, inst.saturate, inst.precise_mask, ctx);
+            return true;
+          }
+        }
+      }
       const uint8_t first_lane = FirstMaskLane(mask);
       uint8_t dummy_lane = 0;
       const bool a_splat = ctx.mode == Mode::READABLE && count > 1 && IsEffectiveSplattedScalar(inst, inst_idx, 1, mask, ctx, dummy_lane);

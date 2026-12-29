@@ -59,6 +59,10 @@ struct PhaseTypeInfo {
   // driver/hardware FFMA reassociation against preceding mul/mad or phis.
   std::vector<uint8_t> mad_needs_precise;
 
+  // Per-def-slot flag: raw/structured load whose every live use is pure float ALU
+  // (Mode::Readable only), allowing `asfloat(...)` instead of `asfloatbits(...)`.
+  std::vector<uint8_t> def_float_alu_only;
+
   // Multi-instruction bit-exact intrinsic collapses (Mode::Readable only).
   std::vector<uint8_t> has_collapse;
   std::unordered_map<uint32_t, CollapsedOp> collapsed_ops;
@@ -73,6 +77,7 @@ struct PhaseTypeInfo {
   StorageBank GetRelUseBank(uint32_t inst_idx, uint32_t op_idx, uint32_t dim,
                             uint8_t lane) const;
   bool IsDefSkipped(uint32_t inst_idx) const;
+  bool IsDefFloatAluOnly(uint32_t inst_idx, uint32_t dst_slot, uint8_t lane) const;
   bool MadNeedsPrecise(uint32_t inst_idx) const;
   int32_t GetFusedDefInst(uint32_t inst_idx, uint32_t op_idx, uint8_t lane) const;
   bool IsTempBankUsed(uint32_t reg, StorageBank bank) const;

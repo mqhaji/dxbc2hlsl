@@ -2464,5 +2464,159 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
       const auto h_norm = run_ps({dp3_w, rsq_w, mul_yzw});
       CHECK(h_norm.find("normalize(cb0[0].xyz)") != std::string::npos);
     }
+
+    // Batch 2: self-no-op and 0xffffffff before discard, SELECT_ZERO uint
+    // compare, mad(x, 1.0, c), add x, -0.0, De Morgan inversion, and
+    // float-ALU LD_RAW asfloat (no asfloatbits).
+    {
+      // 1. Self-no-op `and r0.z, r0.z, 0xffffffff` before discard vanishes and
+      // keeps the comparison in BOOL.
+      dxbc::Instruction lt_d;
+      lt_d.opcode = dxbc::Opcode::LT;
+      lt_d.num_operands = 3;
+      lt_d.operands[0] = make_temp(0, 4);
+      lt_d.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      lt_d.operands[2] = make_imm(0u);
+      dxbc::Instruction and_id;
+      and_id.opcode = dxbc::Opcode::AND;
+      and_id.num_operands = 3;
+      and_id.operands[0] = make_temp(0, 4);
+      and_id.operands[1] = make_temp(0, 0, true, 2);
+      and_id.operands[2] = make_imm(0xFFFFFFFFu);
+      dxbc::Instruction disc;
+      disc.opcode = dxbc::Opcode::DISCARD;
+      disc.test_non_zero = true;
+      disc.num_operands = 1;
+      disc.operands[0] = make_temp(0, 0, true, 2);
+      dxbc::Instruction out_d;
+      out_d.opcode = dxbc::Opcode::MOV;
+      out_d.num_operands = 2;
+      out_d.operands[0] = make_out_m(0, 1);
+      out_d.operands[1] = make_imm(0x3F800000u);
+      const auto h_disc = run_ps({lt_d, and_id, disc, out_d});
+      CHECK(h_disc.find("0xffffffffu") == std::string::npos);
+      CHECK(h_disc.find("if (cb0[0].x < 0.0) discard;") != std::string::npos);
+
+      // 2. mad(r0.y, 1.0, 0.5) -> r0.y += 0.5; and add x, -0.0 omitted.
+      dxbc::Instruction init_y;
+      init_y.opcode = dxbc::Opcode::ADD;
+      init_y.num_operands = 3;
+      init_y.operands[0] = make_temp(0, 2);
+      init_y.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      init_y.operands[2] = make_cb(0, 0, 1, 1, 1, 1);
+      dxbc::Instruction mad1;
+      mad1.opcode = dxbc::Opcode::MAD;
+      mad1.num_operands = 4;
+      mad1.operands[0] = make_temp(0, 2);
+      mad1.operands[1] = make_temp(0, 0, true, 1);
+      mad1.operands[2] = make_imm(0x3F800000u);
+      mad1.operands[3] = make_imm(0x3F000000u);
+      dxbc::Instruction add_neg0;
+      add_neg0.opcode = dxbc::Opcode::ADD;
+      add_neg0.num_operands = 3;
+      add_neg0.operands[0] = make_out_m(0, 2);
+      add_neg0.operands[1] = make_temp(0, 0, true, 1);
+      add_neg0.operands[2] = make_imm(0x80000000u);
+      const auto h_m1 = run_ps({init_y, mad1, add_neg0});
+      CHECK(h_m1.find("mad(") == std::string::npos);
+      CHECK(h_m1.find("r0.y += 0.5;") != std::string::npos);
+      CHECK(h_m1.find("-0.0") == std::string::npos);
+
+      // 3. SELECT_ZERO with unsigned I_EQ -> no asint(...).
+      dxbc::Instruction u_load;
+      u_load.opcode = dxbc::Opcode::FTO_U;
+      u_load.num_operands = 2;
+      u_load.operands[0] = make_temp(0, 1);
+      u_load.operands[1] = make_cb(0, 0, 0, 0, 0, 0);
+      dxbc::Instruction ieq;
+      ieq.opcode = dxbc::Opcode::I_EQ;
+      ieq.num_operands = 3;
+      ieq.operands[0] = make_temp(1, 1);
+      ieq.operands[1] = make_temp(0, 0, true, 0);
+      ieq.operands[2] = make_imm(2u);
+      dxbc::Instruction sel1;
+      sel1.opcode = dxbc::Opcode::AND;
+      sel1.num_operands = 3;
+      sel1.operands[0] = make_out_m(0, 1);
+      sel1.operands[1] = make_temp(1, 0, true, 0);
+      sel1.operands[2] = make_imm(0x3F800000u);
+      const auto h_sz = run_ps({u_load, ieq, sel1});
+      CHECK(h_sz.find("asint(") == std::string::npos);
+      CHECK(h_sz.find("== 2u") != std::string::npos);
+
+      // 4. De Morgan inversion on integer BOOL_AND inside BREAK_C.
+      dxbc::Instruction lp;
+      lp.opcode = dxbc::Opcode::LOOP;
+      dxbc::Instruction c_a;
+      c_a.opcode = dxbc::Opcode::U_LT;
+      c_a.num_operands = 3;
+      c_a.operands[0] = make_temp(0, 1);
+      c_a.operands[1] = make_temp(2, 0, true, 0);
+      c_a.operands[2] = make_imm(4u);
+      dxbc::Instruction c_b;
+      c_b.opcode = dxbc::Opcode::I_NE;
+      c_b.num_operands = 3;
+      c_b.operands[0] = make_temp(0, 2);
+      c_b.operands[1] = make_temp(2, 0, true, 1);
+      c_b.operands[2] = make_imm(9u);
+      dxbc::Instruction b_and;
+      b_and.opcode = dxbc::Opcode::AND;
+      b_and.num_operands = 3;
+      b_and.operands[0] = make_temp(0, 1);
+      b_and.operands[1] = make_temp(0, 0, true, 0);
+      b_and.operands[2] = make_temp(0, 0, true, 1);
+      dxbc::Instruction brk_z;
+      brk_z.opcode = dxbc::Opcode::BREAK_C;
+      brk_z.test_non_zero = false;
+      brk_z.num_operands = 1;
+      brk_z.operands[0] = make_temp(0, 0, true, 0);
+      dxbc::Instruction elp;
+      elp.opcode = dxbc::Opcode::END_LOOP;
+      dxbc::Instruction init_r2;
+      init_r2.opcode = dxbc::Opcode::MOV;
+      init_r2.num_operands = 2;
+      init_r2.operands[0] = make_temp(2, 3);
+      init_r2.operands[1] = make_imm(0u);
+      dxbc::Instruction step_r2;
+      step_r2.opcode = dxbc::Opcode::I_ADD;
+      step_r2.num_operands = 3;
+      step_r2.operands[0] = make_temp(2, 1);
+      step_r2.operands[1] = make_temp(2, 0, true, 0);
+      step_r2.operands[2] = make_imm(1u);
+      dxbc::Instruction out_dm;
+      out_dm.opcode = dxbc::Opcode::UTO_F;
+      out_dm.num_operands = 2;
+      out_dm.operands[0] = make_out_m(0, 1);
+      out_dm.operands[1] = make_temp(2, 0, true, 0);
+      const auto h_dm = run_ps({init_r2, lp, c_a, c_b, b_and, brk_z, step_r2, elp, out_dm});
+      CHECK(h_dm.find("!(") == std::string::npos);
+
+      // 5. LD_RAW feeding pure float ALU uses asfloat(...) instead of asfloatbits(...).
+      dxbc::Declaration raw_srv;
+      raw_srv.opcode = dxbc::Opcode::DCL_RESOURCE_RAW;
+      raw_srv.num_operands = 1;
+      raw_srv.operands[0].type = dxbc::OperandType::RESOURCE;
+      raw_srv.operands[0].index_dims = 1;
+      raw_srv.operands[0].indices[0].imm = 0;
+      dxbc::Instruction ldr;
+      ldr.opcode = dxbc::Opcode::LD_RAW;
+      ldr.num_operands = 3;
+      ldr.operands[0] = make_temp(0, 1);
+      ldr.operands[1] = make_imm(0u);
+      ldr.operands[2].type = dxbc::OperandType::RESOURCE;
+      ldr.operands[2].num_components = 4;
+      ldr.operands[2].sel_mode = dxbc::OperandSelectionMode::SWIZZLE;
+      ldr.operands[2].index_dims = 1;
+      ldr.operands[2].indices[0].imm = 0;
+      dxbc::Instruction fmul;
+      fmul.opcode = dxbc::Opcode::MUL;
+      fmul.num_operands = 3;
+      fmul.operands[0] = make_out_m(0, 1);
+      fmul.operands[1] = make_temp(0, 0, true, 0);
+      fmul.operands[2] = make_imm(0x40000000u);
+      const auto h_ldr = run_ps({ldr, fmul}, {raw_srv});
+      CHECK(h_ldr.find("asfloatbits(") == std::string::npos);
+      CHECK(h_ldr.find("asfloat(") != std::string::npos);
+    }
   }
 }

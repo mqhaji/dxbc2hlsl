@@ -925,9 +925,9 @@ void TestWave8ExtraCollapsesIfAndRdefComments() {
       // Must NOT inline the clobbered comparison operand past `r3.x = cb0[2].x;`.
       CHECK(h.find("cb0[2].x > 0.0") == std::string::npos);
       CHECK(h.find("0.0 < cb0[2].x") == std::string::npos);
-      CHECK(h.find("r1_u.x = (cb0[0].x > 0.0)") != std::string::npos);
+      CHECK(h.find("r1_b.x = cb0[0].x > 0.0;") != std::string::npos);
       CHECK(h.find("r3.x = cb0[2].x;") != std::string::npos);
-      CHECK(h.find("o0.x = (r1_u.x != 0u) ? sqrt(r3.x) : 0.0;") != std::string::npos);
+      CHECK(h.find("o0.x = r1_b.x ? sqrt(r3.x) : 0.0;") != std::string::npos);
     }
 
     // #4: lerp on dynamically-indexed cbuffer

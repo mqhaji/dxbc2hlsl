@@ -46,6 +46,7 @@ struct TypeDefRec {
   bool has_raw_bits = false;
   bool is_precise = false;
   bool is_cmp = false;
+  bool is_raw_load = false;
 };
 
 // Inline small vector for reaching-def IDs (avoids heap alloc for 1-2 defs).
