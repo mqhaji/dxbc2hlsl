@@ -3,6 +3,7 @@
 
 #include "analysis/collapse_internal.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace dxbc2hlsl::analysis {
@@ -72,6 +73,41 @@ bool TryMatchSmoothstep(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   return false;
 }
 
+namespace {
+
+// FXC lowers pow(x, k) for k in {-4..-1, -0.5, 0, 0.5, 1..6, 8} to mul chains,
+// rsq/div, or mov/1.0 instead of log; mul; exp, which changes negative-base NaN
+// behavior and rounding. Guard constant bases and those exponents so pow()
+// collapse stays bit-exact.
+bool IsUnsafePowConstantExp(const dxbc::Operand& op, uint8_t mask) {
+  if (op.type != dxbc::OperandType::IMMEDIATE32) return false;
+  for (uint8_t c = 0; c < 4; ++c) {
+    if ((mask & (1u << c)) == 0) continue;
+    const uint32_t bits = op.imm32[op.SourceLane(c)];
+    float v = 0.0f;
+    std::memcpy(&v, &bits, sizeof(v));
+    switch (op.modifier) {
+      case dxbc::OperandModifier::ABS:
+        v = std::fabs(v);
+        break;
+      case dxbc::OperandModifier::NEG:
+        v = -v;
+        break;
+      case dxbc::OperandModifier::ABS_NEG:
+        v = -std::fabs(v);
+        break;
+      default:
+        break;
+    }
+    if (!std::isfinite(v)) return true;
+    const float av = std::fabs(v);
+    if (av == 0.5f || (av <= 8.0f && std::floor(av) == av)) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
 // 2. Pow (3-op), Exp (2-op), Log (2-op)
 bool TryMatchExpPowLog(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
   const auto& inst = ctx.phase.insts[idx];
@@ -91,6 +127,9 @@ bool TryMatchExpPowLog(const CollapseCtx& ctx, uint32_t idx, uint8_t mask) {
           }
           const auto& log_i = ctx.phase.insts[log_idx];
           if (log_i.opcode != dxbc::Opcode::LOG || log_i.saturate) continue;
+          if (log_i.operands[1].type == dxbc::OperandType::IMMEDIATE32 || IsUnsafePowConstantExp(mul_i.operands[b_op], mul_mask)) {
+            continue;
+          }
           const uint32_t skip[2] = {log_idx, mul_idx};
           if (HasClobberBetween(ctx.phase, log_idx, idx, log_i, 1, skip, 2) || HasClobberBetween(ctx.phase, mul_idx, idx, mul_i, b_op, skip, 2)) {
             continue;

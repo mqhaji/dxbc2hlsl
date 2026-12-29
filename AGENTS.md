@@ -3,7 +3,7 @@
 Contributor and automation guidance for `dxbc2hlsl`.
 
 ## Scope
-Clean-slate **DXBC (SM 4.0–5.1) -> HLSL** decompiler in C++20.
+**DXBC (SM 4.0–5.1) -> HLSL** decompiler in C++20.
 - Targets `dxbc2hlsl_lib` (static library), `dxbc2hlsl` (shared DLL with C ABI), and `dxbc2hlsl.exe` (multi-threaded CLI).
 - Out of scope: DX9 (`vs_1_1`–`ps_3_0`), shader assemblers, and DXIL (SM 6.0+).
 

@@ -178,6 +178,24 @@ void TestWave6InstructionCollapses() {
     ex.operands[1] = make_temp(0, 0, true);
     const auto h = emit_from({lg, ml, ex}, Mode::READABLE);
     CHECK(h.find("pow(cb0[0].xyz, cb0[1].xyz)") != std::string::npos);
+
+    // Negative tests: FXC special-cases constant exponents like 6.0 and 0.5
+    // (mul chains / rsq+div instead of log; mul; exp), so they must not
+    // collapse to pow().
+    ml.operands[2] = make_imm(0x40C00000u);  // 6.0f
+    const auto h6 = emit_from({lg, ml, ex}, Mode::READABLE);
+    CHECK(h6.find("pow(") == std::string::npos);
+    CHECK(h6.find("log2(") != std::string::npos && h6.find("exp2(") != std::string::npos);
+
+    ml.operands[2] = make_imm(0x3F000000u);  // 0.5f
+    const auto h05 = emit_from({lg, ml, ex}, Mode::READABLE);
+    CHECK(h05.find("pow(") == std::string::npos);
+    CHECK(h05.find("log2(") != std::string::npos && h05.find("exp2(") != std::string::npos);
+
+    // Non-special-cased fractional constant exponent (2.2f) still collapses.
+    ml.operands[2] = make_imm(0x400CCCCDu);  // 2.2f
+    const auto h22 = emit_from({lg, ml, ex}, Mode::READABLE);
+    CHECK(h22.find("pow(cb0[0].xyz, 2.2") != std::string::npos);
   }
   // 5. Lerp
   {
