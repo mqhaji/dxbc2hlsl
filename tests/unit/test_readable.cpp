@@ -3199,6 +3199,23 @@ void TestDynamicNamedCBufferAndRenoDxFormatting() {
         CHECK(emit::EmitHlsl(ifs, i_layout, i_sigs, i_types, i_ifce, i_dbg, i_opts, i_hlsl, i_err));
         CHECK(i_hlsl.find("uint _in_vCoverage: SV_Coverage") != std::string::npos);
         CHECK(i_hlsl.find("vCoverage = _in_vCoverage;") != std::string::npos);
+        CHECK(i_hlsl.find("void fp0_m0();") != std::string::npos);
+        CHECK(i_hlsl.find("fp0.fp0_m0();") != std::string::npos);
+
+        // Preserve real IFCE class names when present (and support shared classes across interfaces).
+        dxbc::IfceInfo named_ifce;
+        named_ifce.valid = true;
+        dxbc::ClassTypeInfo ct;
+        ct.name = "MyShaderClass";
+        ct.id = 0;
+        ct.cb_stride = 2;
+        named_ifce.class_types.push_back(ct);
+        named_ifce.table_id_to_type_id[0] = 0;
+        std::string i_named_hlsl, i_named_err;
+        CHECK(emit::EmitHlsl(ifs, i_layout, i_sigs, i_types, named_ifce, i_dbg, i_opts, i_named_hlsl, i_named_err));
+        CHECK(i_named_hlsl.find("class MyShaderClass : IFp0 {") != std::string::npos);
+        CHECK(i_named_hlsl.find("float4 _this_cb[2];") != std::string::npos);
+        CHECK(i_named_hlsl.find("void fp0_m0() {") != std::string::npos);
 
         // 10f. Multi-lane immediate shift drops redundant & 31u; multi-lane I_SHR casts to uintN.
         {

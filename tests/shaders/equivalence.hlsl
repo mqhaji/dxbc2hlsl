@@ -2019,4 +2019,74 @@ void eq_cs_double2_dmovc(uint3 tid : SV_DispatchThreadID) {
     eqD2OutD[tid.x] = r0 + r1 + fd + sd + ud;
     eqD2OutU[tid.x] = uint2(cmp.x ? 1u : 0u, cmp.y ? 2u : 0u);
 }
+
+#elif defined(EQ_CS_BITFIELD_AND_VEC_SHIFT)
+cbuffer EqBfCb : register(b0) {
+    int4 bfS;
+    uint4 bfU;
+};
+RWStructuredBuffer<uint4> eqBfOut : register(u0);
+[numthreads(8, 1, 1)]
+void eq_cs_bitfield_and_vec_shift(uint3 tid : SV_DispatchThreadID) {
+    int2 sVec = int2(bfS.x - (int)tid.x * 1021 - 50000,
+                     bfS.y - (int)tid.x * 773 - 100000);
+    uint2 shVec = uint2((bfU.x + tid.x) & 15u,
+                        (bfU.y + tid.x * 3u) & 15u);
+    int2 sar2 = sVec >> shVec;
+
+    uint3 uVec = uint3(bfU.x ^ tid.x,
+                       bfU.y + tid.x * 7u,
+                       bfU.z ^ (tid.x * 0x10101u));
+    uint3 ushr3 = uVec >> uint3(4u, 11u, 23u);
+
+    uint u0 = bfU.x ^ (tid.x * 0x04030201u);
+    uint u1 = bfU.y + (tid.x * 0x0105090du);
+    uint ub0 = u0 & 0xffu;
+    uint ub1 = (u0 >> 6u) & 0xffu;
+    uint ub2 = u0 >> 20u;
+    int ib0 = ((int)(u0 << 20u)) >> 24u;
+    int ib1 = ((int)u0) >> 22u;
+    uint b0 = (u0 & ~0xffu) | (u1 & 0xffu);
+    uint b1 = (u0 & ~0xff00u) | ((u1 << 8u) & 0xff00u);
+    uint b2 = (u0 & 0x00ffffffu) | (u1 << 24u);
+
+    uint2 fbuIn = uint2((tid.x == 0u) ? 0u : ((tid.x == 1u) ? 1u : u0),
+                        (tid.x == 2u) ? 0x80000000u : u1);
+    int2 fbsIn = int2((tid.x == 0u) ? 0 : ((tid.x == 1u) ? -1 : sVec.x),
+                      (tid.x == 2u) ? -2147483647 : sVec.y);
+    int2 fbu = firstbithigh(fbuIn);
+    int2 fbs = firstbithigh(fbsIn);
+
+    uint base = tid.x * 2u;
+    eqBfOut[base + 0u] = uint4(asuint(sar2.x) ^ ushr3.x,
+                               asuint(sar2.y) ^ ushr3.y,
+                               ushr3.z ^ ub0 ^ ub1 ^ ub2,
+                               asuint(ib0 ^ ib1));
+    eqBfOut[base + 1u] = uint4(b0, b1 ^ b2,
+                               asuint(fbu.x ^ fbu.y),
+                               asuint(fbs.x ^ fbs.y));
+}
+
+#elif defined(EQ_PS_SDBG_DEBUG_INFO)
+cbuffer EqDbgCb : register(b0) {
+    float4 dbgScale;
+    float4 dbgBias;
+};
+
+float3 HelperScale(float3 v, float3 s) {
+    float3 r = v * s;
+    return r / (1.0 + abs(r) * 0.25);
+}
+
+float3 HelperTint(float3 v, float3 t) {
+    float luma = dot(v, float3(0.2126, 0.7152, 0.0722));
+    return lerp(float3(luma, luma, luma), v, t.x) + t * 0.125;
+}
+
+float4 eq_ps_sdbg_debug_info(float4 pos : SV_Position, float4 uv : TEXCOORD0) : SV_Target0 {
+    float3 base = uv.xyz + pos.xyz * 0.01;
+    float3 scaled = HelperScale(base, dbgScale.xyz);
+    float3 tinted = HelperTint(scaled, dbgBias.xyz);
+    return float4(tinted, saturate(dbgScale.w + uv.w * 0.5));
+}
 #endif

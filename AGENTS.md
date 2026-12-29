@@ -32,10 +32,13 @@ Contributor and automation guidance for `dxbc2hlsl`.
   Must build with **0 errors and 0 `/W4` warnings**.
 - **Unit tests**:
   `bin\Release\unit_tests.exe`
-- **Equivalence suite** (190 tests: 94 HLSL x full/stripped + 2 binary fixtures, 0-ULP on WARP):
+- **Equivalence suite** (194 tests: 96 HLSL x full/stripped + 2 binary fixtures, 0-ULP on WARP):
   `powershell -ExecutionPolicy Bypass -File tests\verify.ps1`
   `powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -DecompileMode exact`
+  `powershell -ExecutionPolicy Bypass -File tests\verify.ps1 -DoubleRoundtrip`
   Add `-Filter <regex>` to iterate on a single test, `-Mode full|stripped` for one reflection mode, or `-Hardware` to run on a hardware GPU.
+- **CLI integration tests**:
+  `powershell -ExecutionPolicy Bypass -File tests\cli_test.ps1`
 - **Optional external corpus check** (writes only to gitignored `build\corpus_tmp\`):
   `powershell -ExecutionPolicy Bypass -File tests\corpus_check.ps1 -PerGame 400 -VerifyPerGame 30`
   Supply shader dump directories via environment variables or script flags; never write into external dump folders.

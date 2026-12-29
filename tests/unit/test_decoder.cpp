@@ -425,3 +425,17 @@ void TestSharedLibraryDllExports() {
   FreeLibrary(dll);
 #endif
 }
+
+void TestSpdbLargeChunkSourceScan() {
+  // Verify ParseDebugInfo finds a source path located past 64 KB inside SPDB.
+  const std::string path = R"(C:\shaders\deep_spdb_sample.hlsl)";
+  std::vector<uint8_t> chunk(82000u, 0x20u);
+  const size_t pos = 80000u;
+  std::copy(path.begin(), path.end(), chunk.begin() + static_cast<std::ptrdiff_t>(pos));
+  chunk[pos + path.size()] = 0;
+
+  dxbc2hlsl::dxbc::DebugInfo info;
+  CHECK(dxbc2hlsl::dxbc::ParseDebugInfo(chunk, dxbc2hlsl::dxbc::FOURCC_SPDB, info, false));
+  CHECK(info.valid);
+  CHECK(info.source_file == path);
+}

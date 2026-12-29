@@ -149,7 +149,7 @@ std::string ReadCBufferIndex(const dxbc::Operand& op, uint32_t dim,
   if (idx.rep == dxbc::IndexRep::IMM32 || idx.rep == dxbc::IndexRep::IMM64) {
     return std::to_string(idx.imm);
   }
-  const std::string rel_code = ReadCBufferRelOnlyIndex(op, dim, inst_idx, op_idx, ctx);
+  std::string rel_code = ReadCBufferRelOnlyIndex(op, dim, inst_idx, op_idx, ctx);
   if (idx.rep == dxbc::IndexRep::RELATIVE || idx.imm == 0) {
     return rel_code;
   }

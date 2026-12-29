@@ -85,7 +85,7 @@ std::string SwizzleForDst(const dxbc::Operand& res_op, uint8_t dst_mask) {
 
 std::string ResExpr(const dxbc::Operand& op, const analysis::SrvLayout* srv,
                     uint32_t inst_idx, uint32_t op_idx, EmitContext& ctx) {
-  const std::string name = srv ? srv->name : ("t" + std::to_string(op.Reg()));
+  std::string name = srv ? srv->name : ("t" + std::to_string(op.Reg()));
   if (!srv) return name;
   return FormatResourceAccess(name, op, srv->bind_slot, srv->upper_bound,
                               inst_idx, op_idx, ctx);
@@ -93,7 +93,7 @@ std::string ResExpr(const dxbc::Operand& op, const analysis::SrvLayout* srv,
 
 std::string UavExpr(const dxbc::Operand& op, const analysis::UavLayout* uav,
                     uint32_t inst_idx, uint32_t op_idx, EmitContext& ctx) {
-  const std::string name = uav ? uav->name : ("u" + std::to_string(op.Reg()));
+  std::string name = uav ? uav->name : ("u" + std::to_string(op.Reg()));
   if (!uav) return name;
   return FormatResourceAccess(name, op, uav->bind_slot, uav->upper_bound,
                               inst_idx, op_idx, ctx);
@@ -102,7 +102,7 @@ std::string UavExpr(const dxbc::Operand& op, const analysis::UavLayout* uav,
 std::string SampExpr(const dxbc::Operand& op,
                      const analysis::SamplerLayout* samp,
                      uint32_t inst_idx, uint32_t op_idx, EmitContext& ctx) {
-  const std::string name = samp ? samp->name : ("s" + std::to_string(op.Reg()));
+  std::string name = samp ? samp->name : ("s" + std::to_string(op.Reg()));
   if (!samp) return name;
   return FormatResourceAccess(name, op, samp->bind_slot, samp->upper_bound,
                               inst_idx, op_idx, ctx);
@@ -690,9 +690,19 @@ bool EmitTexInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         first = false;
         const uint8_t sl = res_op.SourceLane(c) & 3u;
         if (sl == 0) {
-          expr += res_name + ".CalculateLevelOfDetail(" + samp_name + ", " + coord_code + ")";
+          expr += res_name;
+          expr += ".CalculateLevelOfDetail(";
+          expr += samp_name;
+          expr += ", ";
+          expr += coord_code;
+          expr.push_back(')');
         } else if (sl == 1) {
-          expr += res_name + ".CalculateLevelOfDetailUnclamped(" + samp_name + ", " + coord_code + ")";
+          expr += res_name;
+          expr += ".CalculateLevelOfDetailUnclamped(";
+          expr += samp_name;
+          expr += ", ";
+          expr += coord_code;
+          expr.push_back(')');
         } else {
           expr += "0.0";
         }

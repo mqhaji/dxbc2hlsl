@@ -313,7 +313,7 @@ bool IsUnsupportedDx9Error(std::string_view err) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int RunCli(int argc, char** argv) {
   const bool explorer_drop = IsExplorerDropLaunch();
   if (argc < 2) {
     PrintUsage();
@@ -769,4 +769,16 @@ int main(int argc, char** argv) {
     PauseIfExplorerDrop(true);
   }
   return fails == 0 ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+  try {
+    return RunCli(argc, argv);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "Fatal error: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "Fatal unknown error\n");
+    return 1;
+  }
 }

@@ -152,7 +152,15 @@ jobs:
           & build\consumer_smoke\build\Release\consumer_c.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify 0-ULP equivalence on WARP (both modes)
+      - name: Run CLI integration tests
+        shell: pwsh
+        run: |
+          $fxc = Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\fxc.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          & .\tests\cli_test.ps1 -Decompiler .\bin\Release\dxbc2hlsl.exe -Fxc $fxc
+
+      - name: Verify 0-ULP equivalence on WARP (both modes + double roundtrip)
         shell: pwsh
         run: |
           $fxc = Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\fxc.exe" |
@@ -161,7 +169,6 @@ jobs:
           if (-not $fxc) { Write-Error "fxc.exe not found"; exit 1 }
           Write-Host "Using FXC: $fxc"
           New-Item -ItemType Directory -Force build\verify | Out-Null
-          Set-Content -Path build\verify\dxbc2hlsl_exact.cmd -Value '@"%~dp0..\..\bin\Release\dxbc2hlsl.exe" --mode exact %*' -Encoding ASCII
           & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Jobs 4 -WarpJobs 1 *>&1 | Tee-Object -Variable verifyOut
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $summaryLine = $verifyOut | Select-String -Pattern 'SUMMARY: total=(\d+) EXACT=(\d+)' | Select-Object -Last 1
@@ -170,7 +177,9 @@ jobs:
           $exact = [int]$summaryLine.Matches[0].Groups[2].Value
           if ($exact -ne $total -or $total -le 0) { Write-Error "Unexpected verified count: $exact/$total"; exit 1 }
           "$exact/$total" | Set-Content -Path build\verify\verified_count.txt -Encoding ASCII
-          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -Decompiler build\verify\dxbc2hlsl_exact.cmd -Jobs 4 -WarpJobs 1 -SkipOrigCompile
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -DecompileMode exact -Jobs 4 -WarpJobs 1 -SkipOrigCompile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\tests\verify.ps1 -Milestone 0 -Fxc $fxc -DoubleRoundtrip -Jobs 4 -WarpJobs 1 -SkipOrigCompile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package win64 artifact
@@ -245,10 +254,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install ninja-build and clang-format
+      - name: Install ninja-build, clang-format, and clang-tidy
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build clang-format
+          sudo apt-get install -y ninja-build clang-format clang-tidy
 
       - name: Check formatting with clang-format
         run: |
@@ -259,6 +268,14 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
+
+      - name: Check src/ with clang-tidy (bugprone, performance, clang-analyzer)
+        run: |
+          clang-tidy --version
+          git ls-files 'src/*.cpp' 'src/**/*.cpp' | xargs -r clang-tidy -p build --quiet \
+            --config="Checks: '-*,bugprone-*,performance-*,clang-analyzer-*,-bugprone-branch-clone,-bugprone-easily-swappable-parameters,-bugprone-narrowing-conversions,-bugprone-implicit-widening-of-multiplication-result'" \
+            --header-filter='^(src|include)/' \
+            --warnings-as-errors='*'
 
       - name: Run unit_tests and --version
         run: |
@@ -304,3 +321,20 @@ jobs:
           cmake --build build/consumer_smoke/build
           ./build/consumer_smoke/build/consumer_cpp
           LD_LIBRARY_PATH="$PWD/build/install_smoke/lib" ./build/consumer_smoke/build/consumer_c
+
+      - name: Run CLI integration tests
+        shell: pwsh
+        run: ./tests/cli_test.ps1 -Decompiler ./bin/dxbc2hlsl -SkipValidate
+
+      - name: Build and run unit_tests under ASan + UBSan
+        run: |
+          cmake -S . -B build-asan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/build-asan/bin" \
+            -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$PWD/build-asan/bin" \
+            -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY="$PWD/build-asan/lib" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-asan --target unit_tests dxbc2hlsl
+          ctest --test-dir build-asan --output-on-failure

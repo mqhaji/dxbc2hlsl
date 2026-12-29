@@ -52,6 +52,7 @@ void TestDecodeAsmEdgeOps(const char* path, bool expect_rdef);
 void TestSdbgParser();
 void TestSdbgExtractInspectAndCAbi();
 void TestSharedLibraryDllExports();
+void TestSpdbLargeChunkSourceScan();
 
 // test_types.cpp
 void TestLiveRangeSplittingAndNoOpCoerce();

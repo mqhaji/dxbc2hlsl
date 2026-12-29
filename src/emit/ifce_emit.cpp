@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_set>
 
 namespace dxbc2hlsl::emit {
 
@@ -178,23 +179,56 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
   }
   out_hlsl.push_back('\n');
 
-  // Interfaces & concrete class implementations
+  // Interfaces & concrete class implementations (preserve real IFCE class names
+  // when available so class-table reordering across FXC recompiles stays valid).
   for (const auto& id : ifaces) {
     out_hlsl += "interface IFp" + std::to_string(id.id) + " {\n";
     for (uint32_t m = 0; m < id.num_methods; ++m) {
-      out_hlsl += "  void m" + std::to_string(m) + "();\n";
+      out_hlsl += "  void fp" + std::to_string(id.id) + "_m" + std::to_string(m) + "();\n";
     }
     out_hlsl += "};\n\n";
   }
-  for (const auto& id : ifaces) {
+  auto is_valid_class_name = [](std::string_view s) {
+    if (s.empty()) return false;
+    const auto is_start = [](unsigned char c) {
+      return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    };
+    const auto is_rest = [&](unsigned char c) {
+      return is_start(c) || (c >= '0' && c <= '9');
+    };
+    if (!is_start(static_cast<unsigned char>(s[0]))) return false;
+    for (char ch : s) {
+      if (!is_rest(static_cast<unsigned char>(ch))) return false;
+    }
+    if (s == "class" || s == "interface" || s == "struct" || s == "void" || s == "main" || s == "o" || s == "float" || s == "uint" || s == "int" || s == "bool" || s == "cbuffer" || s == "return" || s == "PSOut" || s == "VSOut" || s == "DSOut" || s.starts_with("IFp")) {
+      return false;
+    }
+    return true;
+  };
+  struct ClassImplEntry {
+    std::string class_name;
+    uint32_t stride = 0;
+    std::vector<std::pair<size_t, uint32_t>> impls;  // (iface_idx, ft_id)
+  };
+  std::vector<ClassImplEntry> class_impls;
+  std::unordered_map<uint16_t, size_t> type_id_to_impl;
+  std::unordered_set<std::string> used_class_names;
+  for (size_t i_idx = 0; i_idx < ifaces.size(); ++i_idx) {
+    const auto& id = ifaces[i_idx];
     for (uint32_t ft_id : id.table_ids) {
       uint32_t stride = 0;
+      uint16_t type_id = 0xFFFFu;
+      std::string valid_name;
       if (ctx.ifce && ctx.ifce->valid) {
         const auto tit = ctx.ifce->table_id_to_type_id.find(ft_id);
         if (tit != ctx.ifce->table_id_to_type_id.end() && tit->second < ctx.ifce->class_types.size()) {
+          type_id = tit->second;
           stride = std::max(
               stride,
-              static_cast<uint32_t>(ctx.ifce->class_types[tit->second].cb_stride));
+              static_cast<uint32_t>(ctx.ifce->class_types[type_id].cb_stride));
+          if (is_valid_class_name(ctx.ifce->class_types[type_id].name)) {
+            valid_name = ctx.ifce->class_types[type_id].name;
+          }
         }
       }
       const auto fti = func_tables.find(ft_id);
@@ -203,19 +237,68 @@ bool EmitInterfaceShader(EmitContext& ctx, std::string& out_hlsl,
           stride = std::max(stride, body_max_this_cb[fb_id]);
         }
       }
-      out_hlsl += "class CFt" + std::to_string(ft_id) + " : IFp" + std::to_string(id.id) + " {\n";
-      if (stride > 0) {
-        out_hlsl += "  float4 _this_cb[" + std::to_string(stride) + "];\n";
+      bool grouped = false;
+      if (!valid_name.empty() && type_id != 0xFFFFu) {
+        const auto git = type_id_to_impl.find(type_id);
+        if (git != type_id_to_impl.end()) {
+          auto& existing = class_impls[git->second];
+          bool dup_iface = false;
+          for (const auto& [ei, eft] : existing.impls) {
+            if (ei == i_idx) {
+              dup_iface = true;
+              break;
+            }
+          }
+          if (!dup_iface) {
+            existing.stride = std::max(existing.stride, stride);
+            existing.impls.emplace_back(i_idx, ft_id);
+            grouped = true;
+          }
+        } else {
+          std::string cname = valid_name;
+          uint32_t suffix = 1;
+          while (used_class_names.count(cname) > 0) {
+            cname = valid_name + "_" + std::to_string(suffix++);
+          }
+          used_class_names.insert(cname);
+          type_id_to_impl[type_id] = class_impls.size();
+          class_impls.push_back({std::move(cname), stride, {{i_idx, ft_id}}});
+          grouped = true;
+        }
       }
+      if (!grouped) {
+        std::string cname = "CFt" + std::to_string(ft_id);
+        uint32_t suffix = 1;
+        while (used_class_names.count(cname) > 0) {
+          cname = "CFt" + std::to_string(ft_id) + "_" + std::to_string(suffix++);
+        }
+        used_class_names.insert(cname);
+        class_impls.push_back({std::move(cname), stride, {{i_idx, ft_id}}});
+      }
+    }
+  }
+  for (const auto& cls : class_impls) {
+    out_hlsl += "class " + cls.class_name + " : ";
+    for (size_t k = 0; k < cls.impls.size(); ++k) {
+      if (k > 0) out_hlsl += ", ";
+      out_hlsl += "IFp" + std::to_string(ifaces[cls.impls[k].first].id);
+    }
+    out_hlsl += " {\n";
+    if (cls.stride > 0) {
+      out_hlsl += "  float4 _this_cb[" + std::to_string(cls.stride) + "];\n";
+    }
+    for (const auto& [i_idx, ft_id] : cls.impls) {
+      const auto& id = ifaces[i_idx];
+      const auto fti = func_tables.find(ft_id);
       for (uint32_t m = 0; m < id.num_methods; ++m) {
-        out_hlsl += "  void m" + std::to_string(m) + "() {\n";
+        out_hlsl += "  void fp" + std::to_string(id.id) + "_m" + std::to_string(m) + "() {\n";
         if (fti != func_tables.end() && m < fti->second.size()) {
           out_hlsl += label_code[fti->second[m]];
         }
         out_hlsl += "  }\n";
       }
-      out_hlsl += "};\n\n";
     }
+    out_hlsl += "};\n\n";
   }
   for (const auto& id : ifaces) {
     out_hlsl += "IFp" + std::to_string(id.id) + " fp" + std::to_string(id.id);

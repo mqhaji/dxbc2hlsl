@@ -186,7 +186,7 @@ std::string FormatBoolCond(const dxbc::Instruction& inst, uint32_t inst_idx,
   const auto cond =
       ReadOperandLane(inst.operands[0], 0, ValueType::BOOL, inst_idx, 0, ctx);
   if (ctx.mode == Mode::READABLE) {
-    const std::string inner = StripOuterBalancedParens(cond.code, ctx.mode);
+    std::string inner = StripOuterBalancedParens(cond.code, ctx.mode);
     if (test_non_zero) return inner;
     // Flip simple (x != 0u) -> x == 0u or (x != 0) -> x == 0 safely.
     const bool is_simple = (inner.find("&&") == std::string::npos && inner.find("||") == std::string::npos && inner.find('?') == std::string::npos);
@@ -355,7 +355,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
       const auto it = ctx.iface_array_sizes.find(fp_id);
       const uint32_t arr_size = it != ctx.iface_array_sizes.end() ? it->second : 1u;
       if (arr_size <= 1u) {
-        ctx.Line("fp" + std::to_string(fp_id) + ".m" + std::to_string(inst.func_index) + "();");
+        ctx.Line("fp" + std::to_string(fp_id) + ".fp" + std::to_string(fp_id) + "_m" + std::to_string(inst.func_index) + "();");
       } else {
         std::string idx_code = "0u";
         if (op.index_dims >= 2) {
@@ -387,7 +387,7 @@ bool EmitFlowInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             }
           }
         }
-        ctx.Line("fp" + std::to_string(fp_id) + "[" + idx_code + "].m" + std::to_string(inst.func_index) + "();");
+        ctx.Line("fp" + std::to_string(fp_id) + "[" + idx_code + "].fp" + std::to_string(fp_id) + "_m" + std::to_string(inst.func_index) + "();");
       }
       return true;
     }

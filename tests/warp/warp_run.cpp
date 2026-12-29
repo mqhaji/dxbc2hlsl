@@ -218,17 +218,20 @@ CompareResult VerifyD3D11InterfacePair(const std::vector<uint8_t>& orig_bc, cons
         }
       }
       const std::string& orig_name = orig_ifce.class_types[orig_type_id].name;
-      const std::string new_name = "CFt" + std::to_string(orig_table_id);
+      const std::string fallback_name = "CFt" + std::to_string(orig_table_id);
       hr = orig_linkage->CreateClassInstance(orig_name.c_str(), cb_slot, cb_off, 0, 0, &orig_insts[slot]);
       if (FAILED(hr)) {
         overall.status = CompareResult::SKIP;
         overall.detail = "orig CreateClassInstance(" + orig_name + ") " + FormatHR(hr);
         return overall;
       }
-      hr = new_linkage->CreateClassInstance(new_name.c_str(), cb_slot, cb_off, 0, 0, &new_insts[slot]);
+      hr = new_linkage->CreateClassInstance(orig_name.c_str(), cb_slot, cb_off, 0, 0, &new_insts[slot]);
+      if (FAILED(hr)) {
+        hr = new_linkage->CreateClassInstance(fallback_name.c_str(), cb_slot, cb_off, 0, 0, &new_insts[slot]);
+      }
       if (FAILED(hr)) {
         overall.status = CompareResult::FAIL;
-        overall.detail = "new CreateClassInstance(" + new_name + ") " + FormatHR(hr);
+        overall.detail = "new CreateClassInstance(" + orig_name + "/" + fallback_name + ") " + FormatHR(hr);
         return overall;
       }
       orig_inst_ptrs[slot] = orig_insts[slot].Get();

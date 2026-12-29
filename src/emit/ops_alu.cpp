@@ -321,8 +321,8 @@ std::string FormatMinMaxExpr(const char* fn, const TypedExpr& a,
       const std::string r = body.substr(rs);
       return l == needle || r == needle;
     };
-    if (contains_arg(b_s, a_s)) return b_s;
-    if (contains_arg(a_s, b_s)) return a_s;
+    if (contains_arg(b_s, a_s)) return std::string(b_s);
+    if (contains_arg(a_s, b_s)) return std::string(a_s);
   }
   return fn_s + "(" + a_s + ", " + b_s + ")";
 }

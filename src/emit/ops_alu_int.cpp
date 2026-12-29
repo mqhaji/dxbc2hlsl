@@ -538,9 +538,17 @@ bool EmitIntAluInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           if (i > 0) expr += ", ";
           const std::string ac = StripTopLevelNegParens(args[i].code, ctx.mode);
           if (all_atomic) {
-            expr += "(" + ac + " == 0 || " + ac + " == -1) ? -1 : 31 - firstbithigh(" + ac + ")";
+            expr.push_back('(');
+            expr += ac;
+            expr += " == 0 || ";
+            expr += ac;
+            expr += " == -1) ? -1 : 31 - firstbithigh(";
+            expr += ac;
+            expr.push_back(')');
           } else {
-            expr += "dxbc_firstbit_shi(" + ac + ")";
+            expr += "dxbc_firstbit_shi(";
+            expr += ac;
+            expr.push_back(')');
           }
         }
         expr.push_back(')');

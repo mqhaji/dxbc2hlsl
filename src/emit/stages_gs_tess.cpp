@@ -185,10 +185,13 @@ void EmitUnpackArray(const char* dst_arr, const char* idx_var, uint32_t slots,
     const ValueType rt = reg_types[f.reg];
     std::string val = std::string(src_elem) + "." + f.field_name + (f.is_array1 ? "[0]" : "");
     if (rt != f.type) {
-      if (rt == ValueType::UINT32)
-        val = "asuint(" + val + ")";
-      else if (rt == ValueType::FLOAT32)
-        val = "asfloat(" + val + ")";
+      if (rt == ValueType::UINT32) {
+        val.insert(0, "asuint(");
+        val.push_back(')');
+      } else if (rt == ValueType::FLOAT32) {
+        val.insert(0, "asfloat(");
+        val.push_back(')');
+      }
     }
     out += "    " + std::string(dst_arr) + "[" + idx_var + "][" + std::to_string(f.reg) + "]." + FieldSwiz(f) + " = " + val + ";\n";
   }
@@ -203,10 +206,13 @@ void EmitUnpack1D(const char* dst_arr, const char* src_struct,
     const ValueType rt = reg_types[f.reg];
     std::string val = std::string(src_struct) + "." + f.field_name + (f.is_array1 ? "[0]" : "");
     if (rt != f.type) {
-      if (rt == ValueType::UINT32)
-        val = "asuint(" + val + ")";
-      else if (rt == ValueType::FLOAT32)
-        val = "asfloat(" + val + ")";
+      if (rt == ValueType::UINT32) {
+        val.insert(0, "asuint(");
+        val.push_back(')');
+      } else if (rt == ValueType::FLOAT32) {
+        val.insert(0, "asfloat(");
+        val.push_back(')');
+      }
     }
     out += "  " + std::string(dst_arr) + "[" + std::to_string(f.reg) + "]." + FieldSwiz(f) + " = " + val + ";\n";
   }

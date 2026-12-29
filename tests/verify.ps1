@@ -1,16 +1,26 @@
+[CmdletBinding()]
 param(
-    [string]$Decompiler = "$PSScriptRoot\..\bin\Release\dxbc2hlsl.exe",
+    [string]$Decompiler = "",
     [string]$Fxc = "",
-    [string]$WarpVerify = "$PSScriptRoot\..\bin\Release\warp_verify.exe",
+    [string]$WarpVerify = "",
     [int]$Milestone = 0,
     [string]$Filter = "",
     [ValidateSet("both", "full", "stripped")][string]$Mode = "both",
+    [ValidateSet("readable", "exact")][string]$DecompileMode = "readable",
+    [switch]$DoubleRoundtrip,
     [switch]$Hardware,
     [switch]$StopOnFail,
     [int]$Jobs = 1,
     [int]$WarpJobs = 1,
     [switch]$SkipOrigCompile
 )
+
+if (-not $Decompiler) {
+    $Decompiler = Join-Path $PSScriptRoot "..\bin\Release\dxbc2hlsl.exe"
+}
+if (-not $WarpVerify) {
+    $WarpVerify = Join-Path $PSScriptRoot "..\bin\Release\warp_verify.exe"
+}
 
 if (-not $Fxc) {
     $kitRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
@@ -149,6 +159,8 @@ $cases = @(
     @(4, "cs_4_1", "eq_cs_41_struct_tgsm", "hlsl"),
     @(4, "cs_5_0", "eq_cs_uav_resinfo", "hlsl"),
     @(4, "cs_5_0", "eq_cs_double2_dmovc", "hlsl"),
+    @(4, "cs_5_0", "eq_cs_bitfield_and_vec_shift", "hlsl"),
+    @(4, "ps_5_0", "eq_ps_sdbg_debug_info", "hlsl"),
     @(4, "cs_5_0", "asm_edge_ops", "fixture")
 )
 
@@ -206,13 +218,19 @@ if ($useParallel) {
         $Decompiler = $using:Decompiler
         $sRoot = $using:scriptRoot
         $skipOrig = $using:SkipOrigCompile
+        $decMode = $using:DecompileMode
+        $doubleRt = $using:DoubleRoundtrip
+        $modeArgs = if ($decMode -eq "exact") { @("--mode", "exact") } else { @() }
 
         $file = "$dir\$id.cso"
         $origAsm = "$file.asm"
         $hlslPath = "$dir\$id.hlsl"
         $newCso = "$file.new.cso"
         $newAsm = "$file.new.asm"
-        Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm -ErrorAction SilentlyContinue
+        $hlsl2Path = "$file.r2.hlsl"
+        $newCso2 = "$file.r2.cso"
+        $newAsm2 = "$file.r2.asm"
+        Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm, $hlsl2Path, $newCso2, $newAsm2 -ErrorAction SilentlyContinue
 
         $res = [pscustomobject]@{
             OrigFail   = 0
@@ -238,6 +256,7 @@ if ($useParallel) {
                 $source = if ($entry.StartsWith("eq_")) { "shaders\equivalence.hlsl" } elseif ($entry.Length -eq 2) { "shaders\roundtrip.hlsl" } else { "shaders\edgecases.hlsl" }
                 $flags = @()
                 if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
+                if ($entry -eq "eq_ps_sdbg_debug_info" -and $m -eq "full") { $flags += "/Zi" }
                 if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
                 if ($entry -eq "cs") { $flags += "/DCOMPUTE=1" }
                 if ($entry.StartsWith("eq_")) {
@@ -260,7 +279,7 @@ if ($useParallel) {
             }
         }
 
-        $decOut = & $Decompiler $file -o $hlslPath 2>&1
+        $decOut = & $Decompiler $file @modeArgs -o $hlslPath 2>&1
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hlslPath)) {
             $res.DecompFail = 1
             $msg = ($decOut -join " ") -replace "\s+", " "
@@ -298,13 +317,38 @@ if ($useParallel) {
             $structErr = "Integer indexable temp x0 denorm-flushed or not uint4"
         } elseif ($entry -eq "eq_hs_join_phase" -and ($newAsmText -notmatch 'hs_join_phase' -or $newAsmText -match 'vicp\[0\]\[1\]\.y')) {
             $structErr = "Lost hs_join_phase or folded dynamic vicp index"
+        } elseif ($entry -eq "eq_ps_sdbg_debug_info" -and $m -eq "full" -and $decMode -eq "readable" -and $hlslText -notmatch '// Source:') {
+            $structErr = "Missing /Zi debug // Source: header"
         }
         if ($structErr) {
             $res.StructFail = 1
             $res.Failures.Add("STRUCTURAL_FAIL`t$id`t$structErr")
         }
 
-        $res.WarpPair = "$file`t$newCso"
+        if ($doubleRt) {
+            $decOut2 = & $Decompiler $newCso @modeArgs -o $hlsl2Path 2>&1
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hlsl2Path)) {
+                $res.DecompFail = 1
+                $msg = ($decOut2 -join " ") -replace "\s+", " "
+                $res.Failures.Add("DECOMPILE_R2_FAIL`t$id`t$msg")
+                return $res
+            }
+            $fxcOut2 = & $Fxc /nologo /T $profile /E main /O3 @optFlags /Fc $newAsm2 /Fo $newCso2 $hlsl2Path 2>&1
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $newCso2)) {
+                $res.FxcFail = 1
+                $msg = ($fxcOut2 | Where-Object { $_ -match "error " } | Select-Object -First 2) -join " | "
+                $res.Failures.Add("FXC_R2_FAIL`t$id`t$msg")
+                return $res
+            }
+            $sigNew2 = Get-Sig $newAsm2
+            if ((-not $sigOrig -and -not $profile.StartsWith("cs_")) -or ($sigOrig -ne $sigNew2)) {
+                $res.SigFail = 1
+                $res.Failures.Add("SIG_R2_MISMATCH`t$id")
+            }
+            $res.WarpPair = "$file`t$newCso2"
+        } else {
+            $res.WarpPair = "$file`t$newCso"
+        }
         return $res
     }
 
@@ -318,6 +362,7 @@ if ($useParallel) {
         if ($r.WarpPair) { $warpPairs.Add($r.WarpPair) }
     }
 } else {
+    $modeArgs = if ($DecompileMode -eq "exact") { @("--mode", "exact") } else { @() }
     foreach ($item in $workItems) {
         $profile = $item.Profile
         $entry = $item.Entry
@@ -330,7 +375,10 @@ if ($useParallel) {
         $hlslPath = "$dir\$id.hlsl"
         $newCso = "$file.new.cso"
         $newAsm = "$file.new.asm"
-        Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm -ErrorAction SilentlyContinue
+        $hlsl2Path = "$file.r2.hlsl"
+        $newCso2 = "$file.r2.cso"
+        $newAsm2 = "$file.r2.asm"
+        Remove-Item -LiteralPath $hlslPath, $newCso, $newAsm, $hlsl2Path, $newCso2, $newAsm2 -ErrorAction SilentlyContinue
 
         if (-not ($SkipOrigCompile -and (Test-Path -LiteralPath $file) -and (Test-Path -LiteralPath $origAsm))) {
             if ($kind -eq "fixture") {
@@ -347,6 +395,7 @@ if ($useParallel) {
                 $source = if ($entry.StartsWith("eq_")) { "shaders\equivalence.hlsl" } elseif ($entry.Length -eq 2) { "shaders\roundtrip.hlsl" } else { "shaders\edgecases.hlsl" }
                 $flags = @()
                 if ($m -eq "stripped") { $flags += "/Qstrip_reflect" }
+                if ($entry -eq "eq_ps_sdbg_debug_info" -and $m -eq "full") { $flags += "/Zi" }
                 if ($entry -eq "combinedSampler") { $flags += "/Gec", "/DLEGACY_SAMPLER=1" }
                 if ($entry -eq "cs") { $flags += "/DCOMPUTE=1" }
                 if ($entry.StartsWith("eq_")) {
@@ -370,7 +419,7 @@ if ($useParallel) {
             }
         }
 
-        $decOut = & $Decompiler $file -o $hlslPath 2>&1
+        $decOut = & $Decompiler $file @modeArgs -o $hlslPath 2>&1
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hlslPath)) {
             $decompileFail++
             $msg = ($decOut -join " ") -replace "\s+", " "
@@ -410,13 +459,40 @@ if ($useParallel) {
             $structErr = "Integer indexable temp x0 denorm-flushed or not uint4"
         } elseif ($entry -eq "eq_hs_join_phase" -and ($newAsmText -notmatch 'hs_join_phase' -or $newAsmText -match 'vicp\[0\]\[1\]\.y')) {
             $structErr = "Lost hs_join_phase or folded dynamic vicp index"
+        } elseif ($entry -eq "eq_ps_sdbg_debug_info" -and $m -eq "full" -and $DecompileMode -eq "readable" -and $hlslText -notmatch '// Source:') {
+            $structErr = "Missing /Zi debug // Source: header"
         }
         if ($structErr) {
             $structuralFail++
             $failures.Add("STRUCTURAL_FAIL`t$id`t$structErr")
         }
 
-        $warpPairs.Add("$file`t$newCso")
+        if ($DoubleRoundtrip) {
+            $decOut2 = & $Decompiler $newCso @modeArgs -o $hlsl2Path 2>&1
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hlsl2Path)) {
+                $decompileFail++
+                $msg = ($decOut2 -join " ") -replace "\s+", " "
+                $failures.Add("DECOMPILE_R2_FAIL`t$id`t$msg")
+                if ($StopOnFail) { break }
+                continue
+            }
+            $fxcOut2 = & $Fxc /nologo /T $profile /E main /O3 @optFlags /Fc $newAsm2 /Fo $newCso2 $hlsl2Path 2>&1
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $newCso2)) {
+                $fxcRecompileFail++
+                $msg = ($fxcOut2 | Where-Object { $_ -match "error " } | Select-Object -First 2) -join " | "
+                $failures.Add("FXC_R2_FAIL`t$id`t$msg")
+                if ($StopOnFail) { break }
+                continue
+            }
+            $sigNew2 = Get-ShaderSignature $newAsm2
+            if ((-not $sigOrig -and -not $profile.StartsWith("cs_")) -or ($sigOrig -ne $sigNew2)) {
+                $sigMismatch++
+                $failures.Add("SIG_R2_MISMATCH`t$id")
+            }
+            $warpPairs.Add("$file`t$newCso2")
+        } else {
+            $warpPairs.Add("$file`t$newCso")
+        }
         if ($StopOnFail -and $failures.Count -gt 0) { break }
     }
 }

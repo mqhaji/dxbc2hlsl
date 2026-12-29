@@ -33,6 +33,7 @@ int main() {
   TestDynamicNamedCBufferAndRenoDxFormatting();
   TestExtraCollapsesIfAndRdefComments();
   TestSharedLibraryDllExports();
+  TestSpdbLargeChunkSourceScan();
   TestFuzzDecoderAndCAbi();
   if (g_failures > 0) {
     std::fprintf(stderr, "unit_tests: %d failure(s)\n", g_failures);

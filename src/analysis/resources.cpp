@@ -292,7 +292,7 @@ ShaderLayout BuildShaderLayout(const dxbc::DecodedShader& shader,
           x.count = decl.indexable_temp_count;
           x.components = decl.indexable_temp_components ? decl.indexable_temp_components : 4u;
           x.storage_type = ValueType::FLOAT32;
-          layout.indexable_temps.push_back(std::move(x));
+          layout.indexable_temps.push_back(x);
           break;
         }
         default:

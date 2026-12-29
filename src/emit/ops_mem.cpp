@@ -72,7 +72,7 @@ std::string FormatDwordIndex(const TypedExpr& byte_off, uint32_t lane_off,
   if (IsConstDwordOffset(byte_off, mode)) {
     return std::to_string((byte_off.imm_bits[0] >> 2) + lane_off) + "u";
   }
-  const std::string base =
+  std::string base =
       byte_off.is_atomic ? (byte_off.code + " >> 2") : ("(" + byte_off.code + ") >> 2");
   if (lane_off == 0u) return base;
   return "(" + base + ") + " + std::to_string(lane_off) + "u";
@@ -227,7 +227,7 @@ std::string FormatAtomicTarget(const dxbc::Operand& dst_op,
                                bool& out_is_raw_uav) {
   out_is_signed_target = false;
   out_is_raw_uav = false;
-  const std::string name = ResOrUavName(dst_op, inst_idx, res_op_idx, ctx);
+  std::string name = ResOrUavName(dst_op, inst_idx, res_op_idx, ctx);
 
   if (dst_op.type == dxbc::OperandType::THREAD_GROUP_SHARED_MEMORY) {
     const auto* g = ctx.layout.FindTgsm(dst_op.Reg());
@@ -568,7 +568,19 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
             const std::string dst_idx =
                 simple_addr ? FormatDwordIndex(addr, i, ctx.mode)
                             : (i == 0 ? std::string("_ra") : ("_ra + " + std::to_string(i) + "u"));
-            ctx.Line(name + "[" + dst_idx + "] = " + (is_signed_arr ? ("asint(" + rhs + ")") : rhs) + ";");
+            std::string line = name;
+            line.push_back('[');
+            line += dst_idx;
+            line += "] = ";
+            if (is_signed_arr) {
+              line += "asint(";
+              line += rhs;
+              line.push_back(')');
+            } else {
+              line += rhs;
+            }
+            line.push_back(';');
+            ctx.Line(line);
           }
           if (need_block) {
             ctx.indent--;
@@ -715,7 +727,21 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                   ? lane_vals[i]
                   : (count == 1 ? "_sv" : ("_sv." + std::string(1, LaneChar(i))));
           const bool sg = SlotIsSigned(*typed_slots, sl);
-          ctx.Line(name + "[" + idx_expr + "].f" + std::to_string(sl) + " = " + (sg ? ("asint(" + rhs + ")") : rhs) + ";");
+          std::string line = name;
+          line.push_back('[');
+          line += idx_expr;
+          line += "].f";
+          line += std::to_string(sl);
+          line += " = ";
+          if (sg) {
+            line += "asint(";
+            line += rhs;
+            line.push_back(')');
+          } else {
+            line += rhs;
+          }
+          line.push_back(';');
+          ctx.Line(line);
         }
         if (need_block) {
           ctx.indent--;
@@ -760,7 +786,15 @@ bool EmitMemInst(const dxbc::Instruction& inst, uint32_t inst_idx,
           const std::string off_expr =
               simple_off ? FormatDwordIndex(off, i, ctx.mode)
                          : (i == 0 ? std::string("_so") : ("_so + " + std::to_string(i) + "u"));
-          ctx.Line(name + "[" + idx_expr + "].d[" + off_expr + "] = " + rhs + ";");
+          std::string line = name;
+          line.push_back('[');
+          line += idx_expr;
+          line += "].d[";
+          line += off_expr;
+          line += "] = ";
+          line += rhs;
+          line.push_back(';');
+          ctx.Line(line);
         }
         if (need_block) {
           ctx.indent--;

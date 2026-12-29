@@ -162,11 +162,6 @@ TypedExpr FormatFusedExpr(uint32_t def_inst_idx, EmitContext& ctx,
     const auto a = ReadOperandLane(inst.operands[1], dst_lane, st, def_inst_idx, 1, ctx);
     return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ")", dt, 1, true, false, {}});
   };
-  auto emit_fn2 = [&](const char* fn, ValueType t) {
-    const auto a = ReadOperandLane(inst.operands[1], dst_lane, t, def_inst_idx, 1, ctx);
-    const auto b = ReadOperandLane(inst.operands[2], dst_lane, t, def_inst_idx, 2, ctx);
-    return finish({std::string(fn) + "(" + StripTopLevelNegParens(a.code, ctx.mode) + ", " + StripTopLevelNegParens(b.code, ctx.mode) + ")", t, 1, true, false, {}});
-  };
   auto emit_dot = [&](uint8_t dim) {
     const uint8_t rm = static_cast<uint8_t>((1u << dim) - 1u);
     const auto a = ReadOperand(inst.operands[1], rm, ValueType::FLOAT32, def_inst_idx, 1, ctx);

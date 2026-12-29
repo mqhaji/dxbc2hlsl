@@ -623,7 +623,7 @@ bool DecodeShader(std::span<const uint8_t> shdr_chunk, DecodedShader& out,
       if (!DecodeInst(tokens + pos, inst_len, out, inst, error)) {
         return false;
       }
-      current_phase.insts.push_back(std::move(inst));
+      current_phase.insts.push_back(inst);
     }
     pos += inst_len;
   }

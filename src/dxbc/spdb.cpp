@@ -216,7 +216,7 @@ bool ParseSpdb(std::span<const uint8_t> chunk, DebugInfo& out) {
   // SPDB embeds a PDB/MSF container; safely scan for a null-terminated source
   // filename ending in a known shader extension.
   if (chunk.size() < 16) return false;
-  const size_t scan_limit = std::min<size_t>(chunk.size(), 65536u);
+  const size_t scan_limit = std::min<size_t>(chunk.size(), 1024u * 1024u);
   static constexpr std::string_view EXTS[] = {".hlsl", ".fx", ".shdr", ".usf"};
   for (size_t i = 0; i + 5 < scan_limit; ++i) {
     if (chunk[i] != '.') continue;

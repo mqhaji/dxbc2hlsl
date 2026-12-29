@@ -51,9 +51,31 @@ void EmitDoublePairsWrite(const dxbc::Operand& dst, bool do_lo, bool do_hi,
   for (uint8_t slot = 0; slot < 2; ++slot) {
     if ((slot == 0 && !do_lo) || (slot == 1 && !do_hi)) continue;
     const std::string si = std::to_string(p);
-    ctx.Line(pfx + "double _dr" + si + " = " + exprs[p] + ";");
-    ctx.Line(pfx + "uint _dl" + si + ", _dh" + si + ";");
-    ctx.Line("asuint(_dr" + si + ", _dl" + si + ", _dh" + si + ");");
+    std::string line;
+    line += pfx;
+    line += "double _dr";
+    line += si;
+    line += " = ";
+    line += exprs[p];
+    line.push_back(';');
+    ctx.Line(line);
+    line.clear();
+    line += pfx;
+    line += "uint _dl";
+    line += si;
+    line += ", _dh";
+    line += si;
+    line.push_back(';');
+    ctx.Line(line);
+    line.clear();
+    line += "asuint(_dr";
+    line += si;
+    line += ", _dl";
+    line += si;
+    line += ", _dh";
+    line += si;
+    line += ");";
+    ctx.Line(line);
     ++p;
   }
   if (pairs == 2) {
@@ -93,16 +115,33 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         if ((slot == 0 && !do_lo) || (slot == 1 && !do_hi)) continue;
         const std::string a = ReadDoublePair(inst.operands[1], slot, inst_idx, 1, ctx);
         const std::string b = ReadDoublePair(inst.operands[2], slot, inst_idx, 2, ctx);
-        if (inst.opcode == Op::D_ADD)
-          exprs[p] = a + " + " + b;
-        else if (inst.opcode == Op::D_MUL)
-          exprs[p] = a + " * " + b;
-        else if (inst.opcode == Op::D_DIV)
-          exprs[p] = a + " / " + b;
-        else if (inst.opcode == Op::D_MIN)
-          exprs[p] = "min(" + a + ", " + b + ")";
-        else
-          exprs[p] = "max(" + a + ", " + b + ")";
+        std::string& ex = exprs[p];
+        ex.clear();
+        if (inst.opcode == Op::D_ADD) {
+          ex += a;
+          ex += " + ";
+          ex += b;
+        } else if (inst.opcode == Op::D_MUL) {
+          ex += a;
+          ex += " * ";
+          ex += b;
+        } else if (inst.opcode == Op::D_DIV) {
+          ex += a;
+          ex += " / ";
+          ex += b;
+        } else if (inst.opcode == Op::D_MIN) {
+          ex += "min(";
+          ex += a;
+          ex += ", ";
+          ex += b;
+          ex.push_back(')');
+        } else {
+          ex += "max(";
+          ex += a;
+          ex += ", ";
+          ex += b;
+          ex.push_back(')');
+        }
         ++p;
       }
       EmitDoublePairsWrite(dst, do_lo, do_hi, is_precise, exprs, inst_idx,
@@ -130,7 +169,14 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         const std::string a = ReadDoublePair(inst.operands[1], slot, inst_idx, 1, ctx);
         const std::string b = ReadDoublePair(inst.operands[2], slot, inst_idx, 2, ctx);
         const std::string c = ReadDoublePair(inst.operands[3], slot, inst_idx, 3, ctx);
-        exprs[p++] = "fma(" + a + ", " + b + ", " + c + ")";
+        std::string& ex = exprs[p++];
+        ex = "fma(";
+        ex += a;
+        ex += ", ";
+        ex += b;
+        ex += ", ";
+        ex += c;
+        ex.push_back(')');
       }
       EmitDoublePairsWrite(dst, do_lo, do_hi, is_precise, exprs, inst_idx,
                            inst.precise_mask, ctx);
@@ -165,7 +211,14 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
                                        ValueType::BOOL, inst_idx, 1, ctx);
         const std::string a = ReadDoublePair(inst.operands[2], slot, inst_idx, 2, ctx);
         const std::string b = ReadDoublePair(inst.operands[3], slot, inst_idx, 3, ctx);
-        exprs[p++] = "(" + WrapParens(c) + " ? " + a + " : " + b + ")";
+        std::string& ex = exprs[p++];
+        ex = "(";
+        ex += WrapParens(c);
+        ex += " ? ";
+        ex += a;
+        ex += " : ";
+        ex += b;
+        ex.push_back(')');
       }
       EmitDoublePairsWrite(dst, do_lo, do_hi, is_precise, exprs, inst_idx,
                            inst.precise_mask, ctx);
@@ -193,7 +246,13 @@ bool EmitDoubleInst(const dxbc::Instruction& inst, uint32_t inst_idx,
         first = false;
         const std::string a = ReadDoublePair(inst.operands[1], pair, inst_idx, 1, ctx);
         const std::string b = ReadDoublePair(inst.operands[2], pair, inst_idx, 2, ctx);
-        expr += "(" + a + " " + op_str + " " + b + ")";
+        expr.push_back('(');
+        expr += a;
+        expr.push_back(' ');
+        expr += op_str;
+        expr.push_back(' ');
+        expr += b;
+        expr.push_back(')');
         ++pair;
       }
       if (count > 1) expr.push_back(')');
